@@ -171,4 +171,3 @@ def test_external_task_cancellation_is_reflected_in_round_state() -> None:
         assert runtime.controller.get_round("round-1").state is RoundState.INTERRUPTED  # type: ignore[union-attr]
 
     asyncio.run(scenario())
-

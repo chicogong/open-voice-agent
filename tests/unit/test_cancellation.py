@@ -47,4 +47,3 @@ def test_scope_validates_arguments() -> None:
             await CancellationScope("round-1").cancel(timeout_s=-1)
 
     asyncio.run(scenario())
-

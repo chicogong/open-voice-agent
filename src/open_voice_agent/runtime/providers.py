@@ -21,4 +21,3 @@ class LLMProvider(Protocol):
 class TTSProvider(Protocol):
     def synthesize(self, text: str, *, round_id: str) -> AsyncIterator[AudioFrame]:
         """Yield acknowledgeable audio frames for a text chunk."""
-

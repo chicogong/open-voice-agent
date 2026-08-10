@@ -22,4 +22,3 @@ class AudioFrame:
             raise ValueError("frame_id must not be empty")
         if self.duration_ms <= 0:
             raise ValueError("duration_ms must be positive")
-

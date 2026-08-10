@@ -49,4 +49,3 @@ class CancellationScope:
         for task in pending:
             task.cancel()
         return CancellationReport(requested=len(tasks), completed=len(done), pending=len(pending))
-

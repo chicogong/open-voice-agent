@@ -85,4 +85,3 @@ class PlaybackLedger:
             return self._rounds[round_id][frame_id]
         except KeyError as error:
             raise PlaybackInvariantError(f"unknown frame: {round_id}/{frame_id}") from error
-

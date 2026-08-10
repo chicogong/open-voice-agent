@@ -81,4 +81,3 @@ class CollectingAudioSink:
     async def __call__(self, frame: AudioFrame) -> None:
         await asyncio.sleep(self.delay_s)
         self.frames.append(frame)
-

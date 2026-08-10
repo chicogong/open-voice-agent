@@ -76,4 +76,3 @@ def test_interrupted_round_rejects_new_generated_or_sent_audio() -> None:
 def test_audio_frame_validates_identity_and_duration(kwargs: dict[str, object], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         AudioFrame(payload=b"", **kwargs)  # type: ignore[arg-type]
-
