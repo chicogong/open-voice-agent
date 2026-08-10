@@ -61,9 +61,14 @@ Only the third fact contributes to `played_text`.
 
 ## VAD pipeline
 
-The VAD input contract is exactly 512 samples of mono, little-endian PCM16 at
-16kHz: one 32ms frame. `SileroVadOnnx` owns recurrent model state and emits one
-speech probability per frame. `AdaptiveVadPolicy` owns conversation policy:
+`StreamingPcmNormalizer` accepts mono or stereo, little-endian PCM16 streams.
+It preserves partial interleaved samples across arbitrary transport chunks,
+downmixes before a stateful SoXR conversion, and emits exactly 512 samples of
+mono PCM16 at 16kHz per frame. Resampler state belongs to one continuous audio
+stream and is reset at a stream boundary, never at a WebSocket chunk boundary.
+
+`SileroVadOnnx` owns recurrent model state and emits one speech probability per
+32ms frame. `AdaptiveVadPolicy` owns conversation policy:
 
 - separate start and end thresholds provide hysteresis;
 - a rolling start ratio rejects isolated probability spikes;
@@ -72,6 +77,10 @@ speech probability per frame. `AdaptiveVadPolicy` owns conversation policy:
 - minimum speech and trailing silence determine the endpoint.
 
 Model state and policy state reset together between independent streams.
+
+Acoustic VAD answers whether speech is present. It does not decide whether the
+speaker has semantically completed a turn. Semantic completion remains a later,
+replaceable detector feeding the round controller.
 
 Endpoint behavior is selected through named profiles. The production default
 remains `responsive`; historical parameter sets are evaluation-only controls.

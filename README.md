@@ -8,7 +8,8 @@ Open Voice Agent focuses on the parts that make a voice conversation correct and
 
 The `v0.1 Correct Turns` runtime is implemented with deterministic providers.
 `v0.2 Adaptive Conversation` has started with a pinned Silero ONNX adapter,
-canonical PCM frames, adaptive endpoint policy, and model-backed replay tests.
+streaming 48kHz input normalization, canonical PCM frames, adaptive endpoint
+policy, and model-backed replay tests.
 
 ```bash
 uv sync --extra dev
@@ -32,6 +33,7 @@ its audio, and prints a machine-readable isolation summary.
 - [Testing strategy](docs/testing.md)
 - [VAD validation](docs/vad-validation.md)
 - [Provider candidates](docs/resources.md)
+- [Open-source landscape](docs/open-source-landscape.md)
 
 ## Why another project?
 

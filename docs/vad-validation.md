@@ -54,6 +54,28 @@ Observed on 2026-08-10 using an Apple M3 Pro, Python 3.11.11, ONNX Runtime
 The model gate also passed an all-zero silence frame and 100 deterministic
 broadband-noise frames; neither crossed the 0.5 speech threshold.
 
+## Streaming 48kHz input normalization
+
+The official sample was converted from 16kHz to 48kHz, split into intentionally
+unaligned 1,379-byte chunks, then streamed through the normalizer back to the
+model contract. Observed on the same Apple M3 Pro:
+
+| Metric | Result |
+|---|---:|
+| Output | 1,875 frames / 960,000 samples / 60 seconds |
+| Normalization time | 27.381ms |
+| Normalization realtime factor | 0.000456 |
+| Mean VAD probability difference vs direct 16kHz | 0.000489 |
+| Maximum VAD probability difference | 0.038380 |
+| Decisions at threshold 0.5 | 1,875 / 1,875 identical |
+| Speech-positive frames | 1,452 direct / 1,452 normalized |
+
+Synthetic DSP controls additionally verify duration preservation, at most two
+PCM integer levels of chunk-boundary variance, 1kHz amplitude within 2%, more
+than 40dB rejection for a 12kHz stop-band tone, stereo downmix, EOF padding,
+and stream reset behavior. These tests validate implementation invariants; they
+do not replace browser hardware or labeled speech testing.
+
 ## Current interpretation
 
 This verifies model integrity, ONNX execution, stateful 32ms streaming,

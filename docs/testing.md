@@ -46,7 +46,8 @@ Run the executable acceptance scenario with `uv run ova demo`.
 The default unit suite validates frame shape, endpoint policy, noise-floor
 adaptation, pre-roll, model acquisition, and WAV replay without a model file.
 The model gate additionally runs the real Silero ONNX graph against silence,
-deterministic broadband noise, and the pinned official speech sample.
+deterministic broadband noise, the pinned official speech sample, and a
+chunked 48kHz round trip through the streaming input normalizer.
 
 ```bash
 OVA_SILERO_MODEL=/path/to/silero_vad.onnx \

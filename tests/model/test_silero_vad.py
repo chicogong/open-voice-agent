@@ -1,10 +1,14 @@
 import os
 import random
 import struct
+import wave
 from pathlib import Path
 
+import numpy as np
 import pytest
+import soxr
 
+from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
 from open_voice_agent.vad.comparison import VadModelSpec, compare_vad
 from open_voice_agent.vad.evaluation import validate_wave
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
@@ -69,3 +73,37 @@ def test_real_model_compares_all_parameter_profiles() -> None:
     assert all(result.segment_count > 0 for result in results)
     assert all(result.model_speech_coverage > 0.95 for result in results)
     assert results[-1].policy_diagnostics["final_level"] >= 1
+
+
+@pytest.mark.skipif(not MODEL_PATH or not SAMPLE_PATH, reason="model validation paths are not set")
+def test_real_model_preserves_decisions_after_streaming_48khz_round_trip() -> None:
+    with wave.open(str(SAMPLE_PATH), "rb") as source:
+        assert source.getparams()[:3] == (1, 2, 16_000)
+        canonical = source.readframes(source.getnframes())
+
+    canonical_samples = np.frombuffer(canonical, dtype="<i2")
+    browser_samples = soxr.resample(canonical_samples, 16_000, 48_000, quality="HQ").astype("<i2")
+    normalizer = StreamingPcmNormalizer(PcmInputFormat(48_000))
+    normalized_frames = []
+    browser_pcm = browser_samples.tobytes()
+    for offset in range(0, len(browser_pcm), 1_379):
+        normalized_frames.extend(normalizer.push(browser_pcm[offset : offset + 1_379]))
+    normalized_frames.extend(normalizer.flush())
+
+    direct_model = SileroVadOnnx(Path(MODEL_PATH or ""))
+    normalized_model = SileroVadOnnx(Path(MODEL_PATH or ""))
+    direct_probabilities = []
+    normalized_probabilities = []
+    for sequence, normalized_frame in enumerate(normalized_frames):
+        direct_frame = PcmFrame(
+            sequence=sequence,
+            data=canonical[sequence * PCM_FRAME_BYTES : (sequence + 1) * PCM_FRAME_BYTES],
+        )
+        direct_probabilities.append(direct_model.probability(direct_frame))
+        normalized_probabilities.append(normalized_model.probability(normalized_frame))
+
+    direct_decisions = np.asarray(direct_probabilities) >= 0.5
+    normalized_decisions = np.asarray(normalized_probabilities) >= 0.5
+    assert len(normalized_frames) == 1_875
+    assert np.array_equal(direct_decisions, normalized_decisions)
+    assert np.mean(np.abs(np.asarray(direct_probabilities) - normalized_probabilities)) < 0.001

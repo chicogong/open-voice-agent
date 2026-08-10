@@ -18,7 +18,7 @@ completes a fourth round without cross-round text or audio.
 - [x] canonical PCM frame contract;
 - [x] pinned Silero VAD ONNX adapter;
 - [x] adaptive noise floor, separate start/end thresholds, hysteresis and pre-roll;
-- [ ] input normalization and resampling;
+- [x] streaming PCM16 mono/stereo normalization and 48kHz-to-16kHz resampling;
 - [ ] labeled noisy-speech replay corpus and threshold calibration;
 - first real ASR/LLM/TTS adapters;
 - browser playback acknowledgements;
