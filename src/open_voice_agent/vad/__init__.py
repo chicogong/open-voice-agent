@@ -1,5 +1,6 @@
 """Voice activity detection contracts, policies, and model adapters."""
 
+from open_voice_agent.vad.comparison import VadComparisonResult, VadModelSpec, compare_vad
 from open_voice_agent.vad.evaluation import VadValidationReport, validate_wave
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PCM_FRAME_MS, PCM_SAMPLES_PER_FRAME, PcmFrame
 from open_voice_agent.vad.model_store import SILERO_VAD_SHA256, SILERO_VAD_VERSION, ensure_silero_model
@@ -11,6 +12,7 @@ from open_voice_agent.vad.policy import (
     VadState,
 )
 from open_voice_agent.vad.processor import VadProcessor
+from open_voice_agent.vad.profiles import COMPARISON_PROFILES, VadProfile
 from open_voice_agent.vad.silero import SileroVadOnnx
 
 __all__ = [
@@ -21,13 +23,18 @@ __all__ = [
     "SILERO_VAD_VERSION",
     "AdaptiveVadConfig",
     "AdaptiveVadPolicy",
+    "COMPARISON_PROFILES",
     "PcmFrame",
     "SileroVadOnnx",
+    "VadComparisonResult",
     "VadEvent",
     "VadEventType",
+    "VadModelSpec",
+    "VadProfile",
     "VadProcessor",
     "VadState",
     "VadValidationReport",
+    "compare_vad",
     "ensure_silero_model",
     "validate_wave",
 ]

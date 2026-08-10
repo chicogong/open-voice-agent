@@ -2,8 +2,10 @@ import asyncio
 import sys
 from pathlib import Path
 
+import pytest
+
 import open_voice_agent.cli as cli
-from open_voice_agent.cli import build_parser, main, run_demo
+from open_voice_agent.cli import build_parser, main, parse_vad_model_spec, run_demo
 
 
 def test_build_parser_accepts_info() -> None:
@@ -12,6 +14,9 @@ def test_build_parser_accepts_info() -> None:
     vad_args = build_parser().parse_args(["vad", "validate", "sample.wav", "--model", "model.onnx"])
     assert vad_args.command == "vad"
     assert vad_args.vad_command == "validate"
+    compare_args = build_parser().parse_args(["vad", "compare", "sample.wav", "--model", "old=model.onnx"])
+    assert compare_args.vad_command == "compare"
+    assert compare_args.model == ["old=model.onnx"]
 
 
 def test_info_command_prints_version(monkeypatch, capsys) -> None:
@@ -60,3 +65,19 @@ def test_vad_validate_command_prints_report(monkeypatch, capsys) -> None:
     main()
 
     assert '"processed_frames": 10' in capsys.readouterr().out
+
+
+def test_vad_compare_command_prints_results(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cli, "run_vad_comparison", lambda wav, models: [{"profile": "responsive"}])
+    monkeypatch.setattr(sys, "argv", ["ova", "vad", "compare", "sample.wav"])
+
+    main()
+
+    assert '"profile": "responsive"' in capsys.readouterr().out
+
+
+def test_parse_vad_model_spec() -> None:
+    assert parse_vad_model_spec("old=/tmp/old.onnx") == cli.VadModelSpec("old", Path("/tmp/old.onnx"))
+    for invalid in ("missing-separator", "=missing-label", "missing-path="):
+        with pytest.raises(ValueError, match="LABEL=PATH"):
+            parse_vad_model_spec(invalid)

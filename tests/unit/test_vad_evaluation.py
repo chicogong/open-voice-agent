@@ -50,6 +50,10 @@ def test_wave_replay_reports_probabilities_and_segments(tmp_path: Path) -> None:
     assert report.probability_min == 0.1
     assert report.probability_max == 0.8
     assert report.speech_frames == 4
+    assert report.model_speech_covered_frames == 4
+    assert report.model_speech_coverage == 1.0
+    assert report.detected_audio_ms == 256
+    assert report.extra_audio_ms == 128
     assert len(report.segments) == 2
     assert report.segments[0].end_ms <= report.segments[1].start_ms
     assert report.as_dict()["segments"][0]["start_ms"] == 0

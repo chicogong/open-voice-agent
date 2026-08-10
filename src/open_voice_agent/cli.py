@@ -12,7 +12,14 @@ from open_voice_agent import __version__
 from open_voice_agent.runtime.events import RoundState
 from open_voice_agent.runtime.session import SessionRuntime
 from open_voice_agent.testing import CollectingAudioSink, FakeASR, FakeLLM, FakeTTS
-from open_voice_agent.vad import SileroVadOnnx, VadProcessor, ensure_silero_model, validate_wave
+from open_voice_agent.vad import (
+    SileroVadOnnx,
+    VadModelSpec,
+    VadProcessor,
+    compare_vad,
+    ensure_silero_model,
+    validate_wave,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,6 +34,15 @@ def build_parser() -> argparse.ArgumentParser:
     validate_parser = vad_commands.add_parser("validate", help="replay a canonical PCM WAV through the model")
     validate_parser.add_argument("wav", type=Path)
     validate_parser.add_argument("--model", type=Path)
+    compare_parser = vad_commands.add_parser("compare", help="compare VAD models and endpoint profiles")
+    compare_parser.add_argument("wav", type=Path)
+    compare_parser.add_argument(
+        "--model",
+        action="append",
+        default=[],
+        metavar="LABEL=PATH",
+        help="model label and local ONNX path; repeat for multiple models",
+    )
     return parser
 
 
@@ -78,6 +94,21 @@ def run_vad_validation(wav_path: Path, model_path: Path | None = None) -> dict[s
     return validate_wave(wav_path, processor).as_dict()
 
 
+def parse_vad_model_spec(value: str) -> VadModelSpec:
+    label, separator, raw_path = value.partition("=")
+    if not separator or not label or not raw_path:
+        raise ValueError("model must use LABEL=PATH")
+    return VadModelSpec(label=label, path=Path(raw_path))
+
+
+def run_vad_comparison(wav_path: Path, model_values: list[str]) -> list[dict[str, Any]]:
+    if model_values:
+        models = tuple(parse_vad_model_spec(value) for value in model_values)
+    else:
+        models = (VadModelSpec(label="official-v6.2.1", path=ensure_silero_model()),)
+    return [result.as_dict() for result in compare_vad(wav_path, models)]
+
+
 def main() -> None:
     args = build_parser().parse_args()
     if args.command == "info":
@@ -88,3 +119,5 @@ def main() -> None:
         print(ensure_silero_model(args.destination))
     elif args.command == "vad" and args.vad_command == "validate":
         print(json.dumps(run_vad_validation(args.wav, args.model), indent=2))
+    elif args.command == "vad" and args.vad_command == "compare":
+        print(json.dumps(run_vad_comparison(args.wav, args.model), indent=2))

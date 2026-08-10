@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from open_voice_agent.vad.comparison import VadModelSpec, compare_vad
 from open_voice_agent.vad.evaluation import validate_wave
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
 from open_voice_agent.vad.processor import VadProcessor
@@ -50,3 +51,15 @@ def test_real_model_replays_official_speech_sample() -> None:
     assert report.speech_frames > 1_000
     assert len(report.segments) >= 1
     assert report.realtime_factor < 0.1
+
+
+@pytest.mark.skipif(not MODEL_PATH or not SAMPLE_PATH, reason="model validation paths are not set")
+def test_real_model_compares_all_parameter_profiles() -> None:
+    results = compare_vad(
+        Path(SAMPLE_PATH or ""),
+        (VadModelSpec(label="model", path=Path(MODEL_PATH or "")),),
+    )
+
+    assert [result.profile for result in results] == ["responsive", "historical-base", "historical-promoted"]
+    assert all(result.segment_count > 0 for result in results)
+    assert all(result.model_speech_coverage > 0.95 for result in results)

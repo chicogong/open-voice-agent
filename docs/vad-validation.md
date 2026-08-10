@@ -64,3 +64,58 @@ do not establish false-accept rate, false-reject rate, or endpoint accuracy.
 Those quality claims require a separately licensed, labeled corpus covering
 quiet speech, far-field speech, short utterances, keyboard noise, music,
 overlapping speakers, changing background noise, and barge-in.
+
+## Historical parameter comparison
+
+Three evaluation-only endpoint profiles are available:
+
+| Profile | Start | End | Minimum speech | Pre-roll | Energy gate |
+|---|---|---|---:|---:|---|
+| `responsive` | 160ms, ratio 0.6 | 640ms, ratio 0.0 | 320ms | 192ms | adaptive noise floor + 8dB |
+| `historical-base` | 512ms, ratio 0.1 | effective 672ms, ratio 0.1 | effective 1024ms | effective 704ms | disabled |
+| `historical-promoted` | 512ms, ratio 0.3 | effective 672ms, ratio 0.1 | effective 1024ms | effective 704ms | disabled |
+
+The historical millisecond values are represented at the actual 32ms frame
+precision. DRC, noise injection, remote overrides, and the energy-promotion
+controller are explicitly reported as unsupported; the comparison does not
+pretend to reproduce their effect.
+
+### Official 60-second sample
+
+Using the official v6.2.1 model, all profiles selected all 1,452 frames where
+the model probability was at least 0.5:
+
+| Profile | Segments | Selected audio | Model-positive coverage | Extra context |
+|---|---:|---:|---:|---:|
+| `responsive` | 7 | 56,352ms | 100% | 9,888ms |
+| `historical-base` | 7 | 57,984ms | 100% | 11,520ms |
+| `historical-promoted` | 7 | 57,792ms | 100% | 11,328ms |
+
+On this sample the historical profiles retained 1,440–1,632ms more audio than
+the responsive profile without increasing model-positive frame coverage.
+
+### Acoustic controls
+
+The matrix was also executed with three model binaries and three profiles:
+
+- 10 seconds all-zero silence;
+- 10 seconds deterministic broadband noise at about -12dBFS peak;
+- 10 seconds 440Hz tone at about -12dBFS peak;
+- macOS `Tingting` synthesized Mandarin long and short utterances, each with
+  one second of inserted silence before and after speech.
+
+Silence, noise, and tone produced zero segments in all 27 model/profile
+combinations. For the official model, speech results were:
+
+| Scenario | Profile | Segment | Selected audio | Coverage | Extra context |
+|---|---|---|---:|---:|---:|
+| long utterance | `responsive` | 896–9,312ms | 8,416ms | 100% | 1,312ms |
+| long utterance | `historical-base` | 352–9,280ms | 8,928ms | 100% | 1,824ms |
+| long utterance | `historical-promoted` | 448–9,280ms | 8,832ms | 100% | 1,728ms |
+| short “你好” | `responsive` | 864–2,112ms | 1,248ms | 100% | 768ms |
+| short “你好” | `historical-base` | 320–2,080ms | 1,760ms | 100% | 1,280ms |
+| short “你好” | `historical-promoted` | 416–2,144ms | 1,728ms | 100% | 1,248ms |
+
+These controls show behavior and regression differences, not human speech
+accuracy. Synthesized speech and model probabilities are not a substitute for
+manually labeled microphone recordings.

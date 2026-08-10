@@ -1,0 +1,63 @@
+"""Named VAD parameter sets for controlled comparison."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from open_voice_agent.vad.policy import AdaptiveVadConfig
+
+
+@dataclass(frozen=True, slots=True)
+class VadProfile:
+    name: str
+    description: str
+    config: AdaptiveVadConfig
+    unsupported_parameters: tuple[str, ...] = ()
+
+
+RESPONSIVE_PROFILE = VadProfile(
+    name="responsive",
+    description="Current low-latency defaults with an adaptive energy gate.",
+    config=AdaptiveVadConfig(),
+)
+
+HISTORICAL_BASE_PROFILE = VadProfile(
+    name="historical-base",
+    description="Historical base probability and endpoint parameters, represented at 32ms frame precision.",
+    config=AdaptiveVadConfig(
+        start_threshold=0.5,
+        end_threshold=0.35,
+        start_window_ms=512,
+        start_ratio=0.1,
+        end_silence_ms=672,
+        end_ratio=0.1,
+        min_speech_ms=1024,
+        pre_roll_ms=704,
+        min_snr_db=None,
+    ),
+    unsupported_parameters=("DRC", "noise injection", "remote overrides"),
+)
+
+HISTORICAL_PROMOTED_PROFILE = VadProfile(
+    name="historical-promoted",
+    description="Historical promoted probability ratio without the unavailable DRC transformation.",
+    config=AdaptiveVadConfig(
+        start_threshold=0.5,
+        end_threshold=0.35,
+        start_window_ms=512,
+        start_ratio=0.3,
+        end_silence_ms=672,
+        end_ratio=0.1,
+        min_speech_ms=1024,
+        pre_roll_ms=704,
+        min_snr_db=None,
+    ),
+    unsupported_parameters=(
+        "DRC thresholds -25/-22/-20 dBFS",
+        "noise weights 0.005/0.02",
+        "energy promotion controller",
+        "remote overrides",
+    ),
+)
+
+COMPARISON_PROFILES = (RESPONSIVE_PROFILE, HISTORICAL_BASE_PROFILE, HISTORICAL_PROMOTED_PROFILE)

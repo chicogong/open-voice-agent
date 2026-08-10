@@ -56,3 +56,15 @@ uv run pytest -m model
 
 See [VAD validation](vad-validation.md) for provenance, checksums, results, and
 the claims these tests do and do not support.
+
+Multiple local model binaries can be compared against all endpoint profiles:
+
+```bash
+uv run ova vad compare sample.wav \
+  --model official=/path/to/official.onnx \
+  --model candidate=/path/to/candidate.onnx
+```
+
+The output includes model-positive frame coverage, selected audio duration,
+extra context duration, segment boundaries, model checksum, and unsupported
+profile parameters.

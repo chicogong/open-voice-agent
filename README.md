@@ -19,6 +19,7 @@ uv run ova info
 uv run ova demo
 uv sync --extra vad
 uv run ova vad download
+uv run ova vad compare /path/to/pcm16-16k.wav
 ```
 
 The demo interrupts three consecutive rounds, completes a fourth, acknowledges

@@ -32,6 +32,10 @@ class VadValidationReport:
     probability_p95: float
     probability_max: float
     speech_frames: int
+    detected_audio_ms: int
+    model_speech_covered_frames: int
+    model_speech_coverage: float
+    extra_audio_ms: int
     segments: tuple[VadSegment, ...]
 
     def as_dict(self) -> dict[str, Any]:
@@ -73,7 +77,18 @@ def validate_wave(path: Path, processor: VadProcessor) -> VadValidationReport:
     if not probabilities:
         raise ValueError("WAV contains no audio frames")
 
+    segments = [
+        VadSegment(start_ms=min(segment.start_ms, audio_duration_ms), end_ms=min(segment.end_ms, audio_duration_ms))
+        for segment in segments
+    ]
     ordered = sorted(probabilities)
+    speech_frames = sum(probability >= 0.5 for probability in probabilities)
+    covered_speech_frames = sum(
+        probability >= 0.5
+        and any(segment.start_ms <= index * 32 < segment.end_ms for segment in segments)
+        for index, probability in enumerate(probabilities)
+    )
+    detected_audio_ms = sum(segment.end_ms - segment.start_ms for segment in segments)
     return VadValidationReport(
         audio_path=str(path),
         audio_duration_ms=audio_duration_ms,
@@ -84,6 +99,10 @@ def validate_wave(path: Path, processor: VadProcessor) -> VadValidationReport:
         probability_p50=statistics.median(probabilities),
         probability_p95=ordered[min(len(ordered) - 1, round(0.95 * (len(ordered) - 1)))],
         probability_max=max(probabilities),
-        speech_frames=sum(probability >= 0.5 for probability in probabilities),
+        speech_frames=speech_frames,
+        detected_audio_ms=detected_audio_ms,
+        model_speech_covered_frames=covered_speech_frames,
+        model_speech_coverage=covered_speech_frames / speech_frames if speech_frames else 1.0,
+        extra_audio_ms=max(0, detected_audio_ms - covered_speech_frames * 32),
         segments=tuple(segments),
     )

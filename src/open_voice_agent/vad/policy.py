@@ -26,10 +26,11 @@ class AdaptiveVadConfig:
     start_window_ms: int = 160
     start_ratio: float = 0.6
     end_silence_ms: int = 640
+    end_ratio: float = 0.0
     min_speech_ms: int = 320
     pre_roll_ms: int = 192
     initial_noise_floor_dbfs: float = -60.0
-    min_snr_db: float = 8.0
+    min_snr_db: float | None = 8.0
     noise_ema_alpha: float = 0.05
 
     def __post_init__(self) -> None:
@@ -37,6 +38,8 @@ class AdaptiveVadConfig:
             raise ValueError("thresholds must satisfy 0 <= end < start <= 1")
         if not 0.0 < self.start_ratio <= 1.0:
             raise ValueError("start_ratio must be in (0, 1]")
+        if not 0.0 <= self.end_ratio < 1.0:
+            raise ValueError("end_ratio must be in [0, 1)")
         for name in ("start_window_ms", "end_silence_ms", "min_speech_ms", "pre_roll_ms"):
             value = getattr(self, name)
             if value < 0 or value % PCM_FRAME_MS:
@@ -81,7 +84,7 @@ class AdaptiveVadPolicy:
         self._state = VadState.IDLE
         self._noise_floor_dbfs = self.config.initial_noise_floor_dbfs
         self._speech_frames = 0
-        self._silence_frames = 0
+        self._end_speech_hits: deque[bool] = deque(maxlen=self.config.end_silence_ms // PCM_FRAME_MS)
         self._start_hits.clear()
         self._pre_roll.clear()
 
@@ -97,13 +100,15 @@ class AdaptiveVadPolicy:
 
         if self._state is VadState.IDLE:
             self._pre_roll.append(frame)
-            clears_noise_gate = energy >= self._noise_floor_dbfs + self.config.min_snr_db
+            clears_noise_gate = (
+                self.config.min_snr_db is None or energy >= self._noise_floor_dbfs + self.config.min_snr_db
+            )
             self._start_hits.append(probability >= self.config.start_threshold and clears_noise_gate)
             required = self._start_hits.maxlen or 1
             if len(self._start_hits) == required and sum(self._start_hits) / required >= self.config.start_ratio:
                 self._state = VadState.SPEAKING
                 self._speech_frames = 1
-                self._silence_frames = 0
+                self._end_speech_hits.clear()
                 event = VadEvent(
                     type=VadEventType.SPEECH_START,
                     frame_sequence=frame.sequence,
@@ -118,15 +123,13 @@ class AdaptiveVadPolicy:
             return None
 
         self._speech_frames += 1
-        if probability >= self.config.end_threshold:
-            self._silence_frames = 0
-        else:
-            self._silence_frames += 1
+        self._end_speech_hits.append(probability >= self.config.end_threshold)
 
         speech_duration_ms = self._speech_frames * PCM_FRAME_MS
+        end_window_frames = self._end_speech_hits.maxlen or 1
         if (
-            self._silence_frames > 0
-            and self._silence_frames * PCM_FRAME_MS >= self.config.end_silence_ms
+            len(self._end_speech_hits) == end_window_frames
+            and sum(self._end_speech_hits) / end_window_frames <= self.config.end_ratio
             and speech_duration_ms >= self.config.min_speech_ms
         ):
             event = VadEvent(
@@ -139,7 +142,7 @@ class AdaptiveVadPolicy:
             )
             self._state = VadState.IDLE
             self._speech_frames = 0
-            self._silence_frames = 0
+            self._end_speech_hits.clear()
             self._start_hits.clear()
             self._pre_roll.clear()
             return event

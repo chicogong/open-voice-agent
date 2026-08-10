@@ -72,3 +72,7 @@ speech probability per frame. `AdaptiveVadPolicy` owns conversation policy:
 - minimum speech and trailing silence determine the endpoint.
 
 Model state and policy state reset together between independent streams.
+
+Endpoint behavior is selected through named profiles. The production default
+remains `responsive`; historical parameter sets are evaluation-only controls.
+They do not silently change runtime behavior.
