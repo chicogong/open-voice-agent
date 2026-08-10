@@ -76,6 +76,27 @@ than 40dB rejection for a 12kHz stop-band tone, stereo downmix, EOF padding,
 and stream reset behavior. These tests validate implementation invariants; they
 do not replace browser hardware or labeled speech testing.
 
+### Device-format and endurance rerun
+
+A separate streaming run used deliberately unaligned chunk sizes across 8kHz
+mono, 16kHz mono, 44.1kHz mono, and 48kHz stereo. Every case produced the exact
+expected 16kHz duration. The longest case processed 30 minutes of 48kHz stereo:
+
+| Metric | Result |
+|---|---:|
+| Normalized samples | 28,800,000 expected / 28,800,000 actual |
+| Sample drift | 0 |
+| Complete VAD frames | 56,250 |
+| Processing time | 2.061 seconds |
+| Realtime factor | 0.001145 |
+| Process maximum RSS | 39.64 MiB |
+
+A fresh Mandarin system-voice sample with one second of leading and trailing
+silence was also replayed as 48kHz PCM. Normal level, -24dB attenuation, and a
+deterministic 0dB-SNR noise mix each produced one speech-start and one
+speech-end event. This is a repeatable acoustic control, not a microphone or
+human-labeled accuracy result.
+
 ## Current interpretation
 
 This verifies model integrity, ONNX execution, stateful 32ms streaming,

@@ -106,3 +106,20 @@ def test_flush_rejects_incomplete_interleaved_sample() -> None:
 
     with pytest.raises(ValueError, match="complete interleaved sample"):
         normalizer.flush()
+
+
+@pytest.mark.parametrize(("sample_rate", "channels"), [(8_000, 1), (44_100, 1), (48_000, 2)])
+def test_preserves_duration_across_common_device_formats(sample_rate: int, channels: int) -> None:
+    seconds = 10
+    normalizer = StreamingPcmNormalizer(PcmInputFormat(sample_rate, channels))
+    block = bytes(sample_rate // 10 * channels * 2)
+    frame_count = 0
+
+    for _ in range(seconds * 10):
+        frame_count += len(normalizer.push(block[:1]))
+        frame_count += len(normalizer.push(block[1:509]))
+        frame_count += len(normalizer.push(block[509:]))
+    frame_count += len(normalizer.flush())
+
+    normalized_samples = frame_count * 512 + normalizer.buffered_output_samples
+    assert normalized_samples == seconds * 16_000
