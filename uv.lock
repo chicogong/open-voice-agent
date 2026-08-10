@@ -1321,6 +1321,9 @@ dev = [
 e2e = [
     { name = "playwright" },
 ]
+llm = [
+    { name = "aiohttp" },
+]
 vad = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
@@ -1333,6 +1336,7 @@ vad = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'browser'", specifier = ">=3.12" },
+    { name = "aiohttp", marker = "extra == 'llm'", specifier = ">=3.12" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.15" },
     { name = "numpy", marker = "extra == 'asr'", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'browser'", specifier = ">=1.26" },
@@ -1348,7 +1352,7 @@ requires-dist = [
     { name = "soxr", marker = "extra == 'browser'", specifier = ">=0.5.0" },
     { name = "soxr", marker = "extra == 'vad'", specifier = ">=0.5.0" },
 ]
-provides-extras = ["dev", "vad", "browser", "e2e", "asr"]
+provides-extras = ["dev", "vad", "browser", "llm", "e2e", "asr"]
 
 [[package]]
 name = "packaging"

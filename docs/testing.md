@@ -101,6 +101,24 @@ uv run ova asr validate /path/to/pcm.wav --model-dir /path/to/x-asr-model
 The Chromium gate enables full transcription by adding `--asr` to the browser
 server and setting `OVA_EXPECT_ASR=1` for the E2E process.
 
+## Streaming LLM model gate
+
+The default suite covers Ollama NDJSON parsing and per-WebSocket generation
+ownership against deterministic adapters. The optional gate executes the real
+local model:
+
+```bash
+uv sync --extra dev --extra llm
+ollama pull qwen3:4b-instruct
+
+OVA_OLLAMA_URL=http://127.0.0.1:11434 \
+uv run pytest -m llm_model
+```
+
+The full browser server adds `--llm`; startup prewarms the model. Set
+`OVA_EXPECT_LLM=1` in the browser E2E process to require a completed streamed
+assistant response. See [Streaming LLM validation](llm-validation.md).
+
 Multiple local model binaries can be compared against all endpoint profiles:
 
 ```bash

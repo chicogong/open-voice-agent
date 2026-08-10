@@ -43,6 +43,9 @@ browser = [
     "onnxruntime>=1.20",
     "soxr>=0.5.0",
 ]
+llm = [
+    "aiohttp>=3.12",
+]
 e2e = [
     "playwright>=1.54",
 ]
@@ -68,6 +71,7 @@ addopts = "--strict-markers --strict-config"
 markers = [
     "asr_model: tests that execute an optional local ASR model",
     "e2e: tests that execute a real browser and local server",
+    "llm_model: tests that execute an optional local LLM",
     "model: tests that execute an optional local model",
 ]
 

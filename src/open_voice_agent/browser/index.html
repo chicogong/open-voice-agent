@@ -66,6 +66,18 @@
         <div id="transcriptList" class="transcript-list" aria-label="最终转写记录"></div>
       </section>
 
+      <section class="assistant-stage" aria-labelledby="assistantTitle">
+        <div class="transcript-heading">
+          <div>
+            <p class="section-label">流式回答</p>
+            <h2 id="assistantTitle">本地模型正在说什么</h2>
+          </div>
+          <span id="llmStatus" class="asr-status">LLM 未启用</span>
+        </div>
+        <p id="liveAssistant" class="live-assistant" aria-live="polite">使用 --llm 启动服务后，回答会逐字出现在这里。</p>
+        <div id="assistantList" class="transcript-list" aria-label="最终回答记录"></div>
+      </section>
+
       <section class="event-tape" aria-labelledby="eventTitle">
         <div class="event-heading">
           <div>

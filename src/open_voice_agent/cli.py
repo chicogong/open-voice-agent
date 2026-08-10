@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
     browser_parser.add_argument("--model", type=Path)
     browser_parser.add_argument("--asr", action="store_true", help="enable the pinned local streaming ASR model")
     browser_parser.add_argument("--asr-model-dir", type=Path)
+    browser_parser.add_argument("--llm", action="store_true", help="enable streaming responses through local Ollama")
+    browser_parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    browser_parser.add_argument("--llm-model", default="qwen3:4b-instruct")
     asr_parser = subparsers.add_parser("asr", help="download and validate a streaming ASR model")
     asr_commands = asr_parser.add_subparsers(dest="asr_command", required=True)
     asr_download = asr_commands.add_parser("download", help="download the pinned X-ASR model")
@@ -40,6 +44,12 @@ def build_parser() -> argparse.ArgumentParser:
     asr_validate = asr_commands.add_parser("validate", help="stream a PCM WAV through the local ASR model")
     asr_validate.add_argument("wav", type=Path)
     asr_validate.add_argument("--model-dir", type=Path)
+    llm_parser = subparsers.add_parser("llm", help="validate a streaming Ollama model")
+    llm_commands = llm_parser.add_subparsers(dest="llm_command", required=True)
+    llm_validate = llm_commands.add_parser("validate", help="stream one prompt and report latency")
+    llm_validate.add_argument("prompt")
+    llm_validate.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    llm_validate.add_argument("--model", default="qwen3:4b-instruct")
     vad_parser = subparsers.add_parser("vad", help="download and validate the VAD model")
     vad_commands = vad_parser.add_subparsers(dest="vad_command", required=True)
     download_parser = vad_commands.add_parser("download", help="download the pinned Silero ONNX model")
@@ -128,10 +138,49 @@ def run_browser(
     model_path: Path | None,
     asr_model_dir: Path | None,
     enable_asr: bool,
+    enable_llm: bool,
+    ollama_url: str,
+    llm_model: str,
 ) -> None:
     from open_voice_agent.transport import run_browser_server
 
-    run_browser_server(host, port, model_path, asr_model_dir, enable_asr=enable_asr)
+    run_browser_server(
+        host,
+        port,
+        model_path,
+        asr_model_dir,
+        enable_asr=enable_asr,
+        enable_llm=enable_llm,
+        ollama_url=ollama_url,
+        llm_model=llm_model,
+    )
+
+
+async def run_llm_validation(prompt: str, ollama_url: str, model: str) -> dict[str, Any]:
+    from open_voice_agent.llm import OllamaStreamingLlm
+
+    provider = OllamaStreamingLlm(base_url=ollama_url, model=model)
+    started = time.perf_counter()
+    first_chunk_at: float | None = None
+    chunks: list[str] = []
+    async for chunk in provider.stream(prompt):
+        if first_chunk_at is None:
+            first_chunk_at = time.perf_counter()
+        chunks.append(chunk)
+    finished = time.perf_counter()
+    metrics = provider.last_metrics
+    return {
+        "model": model,
+        "response": "".join(chunks),
+        "chunks": len(chunks),
+        "first_chunk_ms": round((first_chunk_at - started) * 1000, 1) if first_chunk_at is not None else None,
+        "total_ms": round((finished - started) * 1000, 1),
+        "prompt_tokens": metrics.prompt_tokens if metrics is not None else None,
+        "completion_tokens": metrics.completion_tokens if metrics is not None else None,
+        "tokens_per_second": round(metrics.tokens_per_second, 2)
+        if metrics is not None and metrics.tokens_per_second is not None
+        else None,
+    }
 
 
 def run_asr_validation(wav_path: Path, model_dir: Path | None) -> dict[str, Any]:
@@ -149,13 +198,25 @@ def main() -> None:
     elif args.command == "demo":
         print(json.dumps(asyncio.run(run_demo()), indent=2))
     elif args.command == "browser":
-        run_browser(args.host, args.port, args.model, args.asr_model_dir, args.asr)
+        run_browser(
+            args.host,
+            args.port,
+            args.model,
+            args.asr_model_dir,
+            args.asr,
+            args.llm,
+            args.ollama_url,
+            args.llm_model,
+        )
     elif args.command == "asr" and args.asr_command == "download":
         from open_voice_agent.asr import ensure_x_asr_model
 
         print(ensure_x_asr_model(args.destination))
     elif args.command == "asr" and args.asr_command == "validate":
         print(json.dumps(run_asr_validation(args.wav, args.model_dir), ensure_ascii=False, indent=2))
+    elif args.command == "llm" and args.llm_command == "validate":
+        result = asyncio.run(run_llm_validation(args.prompt, args.ollama_url, args.model))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.command == "vad" and args.vad_command == "download":
         print(ensure_silero_model(args.destination))
     elif args.command == "vad" and args.vad_command == "validate":

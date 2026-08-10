@@ -12,7 +12,19 @@ def test_build_parser_accepts_info() -> None:
     assert build_parser().parse_args(["info"]).command == "info"
     assert build_parser().parse_args(["demo"]).command == "demo"
     browser_args = build_parser().parse_args(
-        ["browser", "--port", "9000", "--model", "model.onnx", "--asr", "--asr-model-dir", "asr-model"]
+        [
+            "browser",
+            "--port",
+            "9000",
+            "--model",
+            "model.onnx",
+            "--asr",
+            "--asr-model-dir",
+            "asr-model",
+            "--llm",
+            "--llm-model",
+            "local-model",
+        ]
     )
     assert browser_args.command == "browser"
     assert browser_args.host == "127.0.0.1"
@@ -20,6 +32,8 @@ def test_build_parser_accepts_info() -> None:
     assert browser_args.model == Path("model.onnx")
     assert browser_args.asr_model_dir == Path("asr-model")
     assert browser_args.asr is True
+    assert browser_args.llm is True
+    assert browser_args.llm_model == "local-model"
     asr_args = build_parser().parse_args(["asr", "validate", "sample.wav", "--model-dir", "asr-model"])
     assert asr_args.asr_command == "validate"
     assert asr_args.model_dir == Path("asr-model")
@@ -65,15 +79,15 @@ def test_browser_command_starts_local_server(monkeypatch) -> None:
     monkeypatch.setattr(
         cli,
         "run_browser",
-        lambda host, port, model, asr_model, enable_asr: calls.append(
-            (host, port, model, asr_model, enable_asr)
+        lambda host, port, model, asr_model, enable_asr, enable_llm, ollama_url, llm_model: calls.append(
+            (host, port, model, asr_model, enable_asr, enable_llm, ollama_url, llm_model)
         ),
     )
     monkeypatch.setattr(sys, "argv", ["ova", "browser", "--host", "localhost", "--port", "9001"])
 
     main()
 
-    assert calls == [("localhost", 9001, None, None, False)]
+    assert calls == [("localhost", 9001, None, None, False, False, "http://127.0.0.1:11434", "qwen3:4b-instruct")]
 
 
 def test_asr_validate_command_prints_unicode_result(monkeypatch, capsys) -> None:
@@ -83,6 +97,20 @@ def test_asr_validate_command_prints_unicode_result(monkeypatch, capsys) -> None
     main()
 
     assert '"final_text": "你好"' in capsys.readouterr().out
+
+
+def test_llm_validate_command_prints_stream_metrics(monkeypatch, capsys) -> None:
+    async def validate(prompt, url, model):
+        return {"model": model, "response": f"回答：{prompt}", "first_chunk_ms": 12.3}
+
+    monkeypatch.setattr(cli, "run_llm_validation", validate)
+    monkeypatch.setattr(sys, "argv", ["ova", "llm", "validate", "你好", "--model", "local"])
+
+    main()
+
+    output = capsys.readouterr().out
+    assert '"model": "local"' in output
+    assert '"response": "回答：你好"' in output
 
 
 def test_vad_download_command_prints_verified_path(monkeypatch, capsys) -> None:

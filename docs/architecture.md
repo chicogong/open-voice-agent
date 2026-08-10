@@ -112,6 +112,13 @@ as replaceable `transcript` partials. On `speech_end`, trailing silence is fed
 once, the stream is finished, and one final transcript is emitted. A connection
 stop also finalizes an active utterance before returning totals.
 
+When the LLM is enabled, each WebSocket also owns one
+`StreamingTurnCoordinator`. A final transcript starts a numbered generation.
+New `speech_start` cancels the active HTTP stream and invalidates the generation
+number, so a late chunk cannot enter the current turn. Partial and final
+assistant messages remain text-only until TTS and playback acknowledgement are
+added.
+
 Unexpected origins, invalid control order, unsupported formats, and chunks over
 256KiB are rejected. The browser stops rather than silently dropping audio if
 its WebSocket send buffer grows beyond 512KiB. The default bind address is

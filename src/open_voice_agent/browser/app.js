@@ -12,6 +12,9 @@ const elements = {
   asrStatus: document.querySelector("#asrStatus"),
   liveTranscript: document.querySelector("#liveTranscript"),
   transcriptList: document.querySelector("#transcriptList"),
+  llmStatus: document.querySelector("#llmStatus"),
+  liveAssistant: document.querySelector("#liveAssistant"),
+  assistantList: document.querySelector("#assistantList"),
   errors: document.querySelector("#errorMessage"),
   events: document.querySelector("#eventList"),
   canvas: document.querySelector("#waveform"),
@@ -102,6 +105,11 @@ function handleServerMessage(message) {
     elements.liveTranscript.textContent = message.asr.enabled
       ? "请开始说话…"
       : "使用 --asr-model-dir 启动服务后可查看实时转写。";
+    elements.llmStatus.textContent = message.llm.enabled ? "LLM 在线" : "LLM 未启用";
+    elements.llmStatus.classList.toggle("enabled", message.llm.enabled);
+    elements.liveAssistant.textContent = message.llm.enabled
+      ? "等待一句完整的转写…"
+      : "使用 --llm 启动服务后，回答会逐字出现在这里。";
     capture.connect(mute).connect(context.destination);
   } else if (message.type === "level") {
     elements.probability.textContent = message.probability.toFixed(3);
@@ -121,11 +129,26 @@ function handleServerMessage(message) {
     } else {
       elements.liveTranscript.textContent = message.text;
     }
+  } else if (message.type === "assistant") {
+    elements.llmStatus.textContent = message.is_final ? "回答完成" : message.text ? "正在回答" : "正在思考";
+    elements.liveAssistant.textContent = message.text || "正在生成第一段文字…";
+    if (message.is_final) {
+      const paragraph = document.createElement("p");
+      const timestamp = document.createElement("small");
+      timestamp.textContent = `TURN ${message.turn_id}`;
+      paragraph.append(timestamp, document.createTextNode(message.text || "（模型未返回文字）"));
+      elements.assistantList.prepend(paragraph);
+      elements.liveAssistant.textContent = "等待下一句话…";
+    }
+  } else if (message.type === "assistant_cancelled") {
+    elements.llmStatus.textContent = "已被新语音打断";
+    elements.liveAssistant.textContent = "已停止上一轮回答，正在听你说…";
   } else if (message.type === "stopped") {
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
     cleanup("已停止");
   } else if (message.type === "error") {
     setError(message.message);
+    if (message.stage === "llm") elements.llmStatus.textContent = "LLM 错误";
   }
 }
 

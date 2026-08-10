@@ -9,6 +9,8 @@
 | python-soxr / libsoxr | optional LGPL-2.1+ streaming sample-rate conversion used by the `vad` extra |
 | sherpa-onnx 1.13.x | Apache-2.0 true-streaming ASR runtime; macOS also pins its native core wheel explicitly |
 | X-ASR zh/en 160ms int8 | Apache-2.0 Chinese/English Zipformer transducer, pinned archive and file checksums |
+| Ollama 0.32.x | MIT-licensed local HTTP runner with NDJSON streaming and client-close cancellation |
+| Qwen3 4B Instruct | Apache-2.0 local Chinese/English non-reasoning LLM; current low-latency default |
 
 Candidates are evaluated on streaming support, cancellation semantics, latency,
 quality, deployment model, cost, and license compatibility before integration.

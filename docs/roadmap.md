@@ -22,7 +22,8 @@ completes a fourth round without cross-round text or audio.
 - [x] local browser microphone, AudioWorklet, WebSocket, and live VAD diagnostics;
 - [ ] labeled noisy-speech replay corpus and threshold calibration;
 - [x] first real local streaming ASR adapter and browser partial/final transcript;
-- first real LLM/TTS adapters;
+- [x] first real streaming LLM adapter, warmup, browser output, and barge-in cancellation;
+- first real streaming TTS adapter;
 - browser playback acknowledgements;
 - replay corpus and end-to-end latency timeline.
 

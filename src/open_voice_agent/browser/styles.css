@@ -189,11 +189,33 @@ button.secondary { background: transparent; color: var(--ink); }
 .metrics dt { color: var(--muted); font-size: 12px; }
 .metrics dd { margin: 10px 0 0; font-family: "SFMono-Regular", Consolas, monospace; font-size: 20px; }
 
-.transcript-stage {
+.transcript-stage,
+.assistant-stage {
   margin-top: 42px;
   padding: 28px 30px 32px;
   border: 1px solid var(--rule);
   background: rgba(248, 250, 251, 0.64);
+}
+.assistant-stage {
+  margin-top: 18px;
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--panel);
+}
+.assistant-stage .section-label { color: #93a0a9; }
+.assistant-stage .asr-status { border-color: #56636c; color: #aab4ba; }
+.assistant-stage .asr-status.enabled { border-color: var(--signal); color: var(--signal); }
+.assistant-stage .transcript-list { border-top-color: #56636c; }
+.assistant-stage .transcript-list p { border-bottom-color: #56636c; }
+.live-assistant {
+  min-height: 1.3em;
+  margin: 32px 0 0;
+  color: var(--panel);
+  font-family: "Avenir Next Condensed", "Arial Narrow", sans-serif;
+  font-size: clamp(28px, 4vw, 48px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1.16;
 }
 .asr-status {
   padding: 7px 10px;

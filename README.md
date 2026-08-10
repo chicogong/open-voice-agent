@@ -10,6 +10,8 @@ The `v0.1 Correct Turns` runtime is implemented with deterministic providers.
 `v0.2 Adaptive Conversation` has started with a pinned Silero ONNX adapter,
 streaming 48kHz input normalization, canonical PCM frames, adaptive endpoint
 policy, local true-streaming Chinese/English ASR, and model-backed browser tests.
+The browser path also streams final ASR text into a cancellable local Ollama
+adapter and rejects output from an interrupted turn.
 
 ```bash
 uv sync --extra dev
@@ -26,6 +28,9 @@ uv run ova browser
 uv sync --extra browser --extra asr
 uv run ova asr download
 uv run ova browser --asr
+uv sync --extra browser --extra asr --extra llm
+ollama pull qwen3:4b-instruct
+uv run ova browser --asr --llm
 ```
 
 The demo interrupts three consecutive rounds, completes a fourth, acknowledges
@@ -39,6 +44,7 @@ its audio, and prints a machine-readable isolation summary.
 - [VAD validation](docs/vad-validation.md)
 - [Browser input validation](docs/browser-validation.md)
 - [Streaming ASR validation](docs/asr-validation.md)
+- [Streaming LLM validation](docs/llm-validation.md)
 - [Provider candidates](docs/resources.md)
 - [Open-source landscape](docs/open-source-landscape.md)
 

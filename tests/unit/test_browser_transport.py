@@ -171,3 +171,110 @@ def test_aiohttp_server_serves_assets_and_streams_websocket() -> None:
             await runner.cleanup()
 
     asyncio.run(scenario())
+
+
+def test_browser_server_starts_llm_after_final_transcript() -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+
+    class FastLlm:
+        async def stream(self, transcript):
+            yield f"收到：{transcript}"
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        app = create_browser_app(
+            model_factory=EnergyModel,
+            asr_factory=RecordingAsr,
+            llm_provider=FastLlm(),
+        )
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            async with aiohttp.ClientSession() as client:
+                websocket = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
+                await websocket.send_str(json.dumps(_hello()))
+                ready = await websocket.receive_json()
+                assert ready["llm"] == {"enabled": True}
+                speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
+                silence = bytes(PCM_FRAME_BYTES * 20)
+                await websocket.send_bytes(speech + silence)
+                messages = []
+                while True:
+                    payload = await websocket.receive_json()
+                    messages.append(payload)
+                    if payload.get("type") == "assistant" and payload.get("is_final"):
+                        break
+                assert any(item.get("text") == "你好" for item in messages if item["type"] == "transcript")
+                assert messages[-1]["text"] == "收到：你好"
+                await websocket.close()
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())
+
+
+def test_browser_speech_start_cancels_active_llm_turn() -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+
+    class SlowLlm:
+        def __init__(self):
+            self.cancelled = 0
+
+        async def stream(self, transcript):
+            try:
+                yield f"开始回答：{transcript}"
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                self.cancelled += 1
+                raise
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        llm = SlowLlm()
+        app = create_browser_app(
+            model_factory=EnergyModel,
+            asr_factory=RecordingAsr,
+            llm_provider=llm,
+        )
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            async with aiohttp.ClientSession() as client:
+                websocket = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
+                await websocket.send_str(json.dumps(_hello()))
+                await websocket.receive_json()
+                speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
+                silence = bytes(PCM_FRAME_BYTES * 20)
+                await websocket.send_bytes(speech + silence)
+                first_turn_id = None
+                while first_turn_id is None:
+                    payload = await websocket.receive_json()
+                    if payload.get("type") == "assistant" and payload.get("delta"):
+                        first_turn_id = payload["turn_id"]
+
+                await websocket.send_bytes(speech)
+                messages = []
+                while not any(item.get("type") == "assistant_cancelled" for item in messages):
+                    messages.append(await websocket.receive_json())
+                cancelled = next(item for item in messages if item.get("type") == "assistant_cancelled")
+                assert cancelled == {
+                    "type": "assistant_cancelled",
+                    "turn_id": first_turn_id,
+                    "reason": "user_speech",
+                }
+                assert llm.cancelled == 1
+                await websocket.close()
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())

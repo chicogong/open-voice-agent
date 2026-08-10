@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable, Mapping
 from importlib.resources import files
@@ -12,6 +13,8 @@ from urllib.parse import urlsplit
 from open_voice_agent import __version__
 from open_voice_agent.asr.model import StreamingAsr, TranscriptUpdate
 from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
+from open_voice_agent.llm import OllamaStreamingLlm, StreamingTurnCoordinator
+from open_voice_agent.runtime.providers import LLMProvider
 from open_voice_agent.vad import SileroVadOnnx, VadProcessor, ensure_silero_model
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
@@ -29,9 +32,16 @@ AsrFactory = Callable[[], StreamingAsr]
 class BrowserVadSession:
     """Own normalization and recurrent VAD state for one browser connection."""
 
-    def __init__(self, model_factory: ModelFactory, asr_factory: AsrFactory | None = None) -> None:
+    def __init__(
+        self,
+        model_factory: ModelFactory,
+        asr_factory: AsrFactory | None = None,
+        *,
+        llm_enabled: bool = False,
+    ) -> None:
         self._model_factory = model_factory
         self._asr_factory = asr_factory
+        self._llm_enabled = llm_enabled
         self._normalizer: StreamingPcmNormalizer | None = None
         self._processor: VadProcessor | None = None
         self._active_asr: StreamingAsr | None = None
@@ -69,6 +79,7 @@ class BrowserVadSession:
             },
             "vad": {"sample_rate": 16_000, "channels": 1, "frame_samples": 512, "frame_ms": 32},
             "asr": {"enabled": self._asr_factory is not None},
+            "llm": {"enabled": self._llm_enabled},
         }
 
     def push(self, data: bytes) -> list[dict[str, Any]]:
@@ -188,6 +199,7 @@ def create_browser_app(
     enable_asr: bool = False,
     model_factory: ModelFactory | None = None,
     asr_factory: AsrFactory | None = None,
+    llm_provider: LLMProvider | None = None,
 ) -> Any:
     """Create an aiohttp app without importing aiohttp in base installations."""
     try:
@@ -233,7 +245,36 @@ def create_browser_app(
             raise web.HTTPForbidden(text="WebSocket origin must match the diagnostics server")
         socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_AUDIO_CHUNK_BYTES)
         await socket.prepare(request)
-        session = BrowserVadSession(resolved_factory, resolved_asr_factory)
+        session = BrowserVadSession(resolved_factory, resolved_asr_factory, llm_enabled=llm_provider is not None)
+        send_lock = asyncio.Lock()
+
+        async def emit(payload: dict[str, object]) -> None:
+            async with send_lock:
+                if not socket.closed:
+                    await socket.send_json(payload)
+
+        coordinator = StreamingTurnCoordinator(llm_provider, emit) if llm_provider is not None else None
+
+        async def send_responses(responses: list[dict[str, Any]]) -> None:
+            for response in responses:
+                if (
+                    coordinator is not None
+                    and response.get("type") == "vad_event"
+                    and response.get("event") == "speech_start"
+                ):
+                    interrupted = await coordinator.interrupt()
+                    if interrupted is not None:
+                        await emit({"type": "assistant_cancelled", "turn_id": interrupted, "reason": "user_speech"})
+                await emit(response)
+                if (
+                    coordinator is not None
+                    and response.get("type") == "transcript"
+                    and response.get("is_final") is True
+                    and isinstance(response.get("text"), str)
+                    and response["text"].strip()
+                ):
+                    await coordinator.start(response["text"])
+
         try:
             async for message in socket:
                 if message.type is WSMsgType.TEXT:
@@ -242,26 +283,26 @@ def create_browser_app(
                         if not isinstance(payload, dict):
                             raise ValueError("text message must be a JSON object")
                         if not session.started:
-                            await socket.send_json(session.start(payload))
+                            await emit(session.start(payload))
                         elif payload.get("type") == "stop":
-                            for response in session.finish():
-                                await socket.send_json(response)
+                            await send_responses(session.finish())
                             await socket.close(code=1000, message=b"stream complete")
                         else:
                             raise ValueError("only the 'stop' control message is accepted after initialization")
                     except (json.JSONDecodeError, ValueError) as error:
-                        await socket.send_json({"type": "error", "message": str(error)})
+                        await emit({"type": "error", "message": str(error)})
                         await socket.close(code=1003, message=b"invalid protocol message")
                 elif message.type is WSMsgType.BINARY:
                     try:
-                        for response in session.push(message.data):
-                            await socket.send_json(response)
+                        await send_responses(session.push(message.data))
                     except ValueError as error:
-                        await socket.send_json({"type": "error", "message": str(error)})
+                        await emit({"type": "error", "message": str(error)})
                         await socket.close(code=1009, message=b"invalid audio chunk")
                 elif message.type is WSMsgType.ERROR:
                     break
         finally:
+            if coordinator is not None:
+                await coordinator.close()
             if session.started:
                 try:
                     session.finish()
@@ -294,14 +335,26 @@ def run_browser_server(
     asr_model_dir: Path | None = None,
     *,
     enable_asr: bool = False,
+    enable_llm: bool = False,
+    ollama_url: str = "http://127.0.0.1:11434",
+    llm_model: str = "qwen3:4b-instruct",
 ) -> None:
     """Run the local diagnostics server until interrupted."""
     try:
         from aiohttp import web
     except ImportError as error:
         raise RuntimeError("install the 'browser' extra to run the browser demo") from error
+    llm_provider = None
+    if enable_llm:
+        llm_provider = OllamaStreamingLlm(base_url=ollama_url, model=llm_model)
+        asyncio.run(llm_provider.warmup())
     web.run_app(
-        create_browser_app(model_path, asr_model_dir, enable_asr=enable_asr),
+        create_browser_app(
+            model_path,
+            asr_model_dir,
+            enable_asr=enable_asr,
+            llm_provider=llm_provider,
+        ),
         host=host,
         port=port,
         print=None,
