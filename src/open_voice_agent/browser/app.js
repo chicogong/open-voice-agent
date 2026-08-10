@@ -9,6 +9,9 @@ const elements = {
   duration: document.querySelector("#duration"),
   vadState: document.querySelector("#vadState"),
   energy: document.querySelector("#energy"),
+  asrStatus: document.querySelector("#asrStatus"),
+  liveTranscript: document.querySelector("#liveTranscript"),
+  transcriptList: document.querySelector("#transcriptList"),
   errors: document.querySelector("#errorMessage"),
   events: document.querySelector("#eventList"),
   canvas: document.querySelector("#waveform"),
@@ -94,6 +97,11 @@ function handleServerMessage(message) {
     elements.sampleRate.textContent = `${message.input.sample_rate.toLocaleString()} Hz`;
     elements.start.disabled = true;
     elements.stop.disabled = false;
+    elements.asrStatus.textContent = message.asr.enabled ? "ASR 在线" : "ASR 未启用";
+    elements.asrStatus.classList.toggle("enabled", message.asr.enabled);
+    elements.liveTranscript.textContent = message.asr.enabled
+      ? "请开始说话…"
+      : "使用 --asr-model-dir 启动服务后可查看实时转写。";
     capture.connect(mute).connect(context.destination);
   } else if (message.type === "level") {
     elements.probability.textContent = message.probability.toFixed(3);
@@ -102,6 +110,17 @@ function handleServerMessage(message) {
     elements.energy.textContent = `${message.energy_dbfs.toFixed(1)} dBFS`;
   } else if (message.type === "vad_event") {
     addEvent(message);
+  } else if (message.type === "transcript") {
+    if (message.is_final) {
+      const paragraph = document.createElement("p");
+      const timestamp = document.createElement("small");
+      timestamp.textContent = `${(message.at_ms / 1000).toFixed(2)}s`;
+      paragraph.append(timestamp, document.createTextNode(message.text || "（未识别到文字）"));
+      elements.transcriptList.prepend(paragraph);
+      elements.liveTranscript.textContent = "请继续说话…";
+    } else {
+      elements.liveTranscript.textContent = message.text;
+    }
   } else if (message.type === "stopped") {
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
     cleanup("已停止");

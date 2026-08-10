@@ -46,6 +46,11 @@ browser = [
 e2e = [
     "playwright>=1.54",
 ]
+asr = [
+    "numpy>=1.26",
+    "sherpa-onnx>=1.13.4,<1.14",
+    "sherpa-onnx-core>=1.13.4,<1.14; sys_platform == 'darwin'",
+]
 
 [project.scripts]
 ova = "open_voice_agent.cli:main"
@@ -61,6 +66,7 @@ packages = ["src/open_voice_agent"]
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
 markers = [
+    "asr_model: tests that execute an optional local ASR model",
     "e2e: tests that execute a real browser and local server",
     "model: tests that execute an optional local model",
 ]

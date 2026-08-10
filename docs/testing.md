@@ -80,6 +80,27 @@ uv run python /path/to/with_server.py \
 See [Browser input validation](browser-validation.md) for the current verdict
 and the remaining physical-device boundary.
 
+## Streaming ASR model gate
+
+The default suite tests transcript revision/final contracts, VAD pre-roll,
+model cache integrity, WAV normalization, browser protocol messages, and ASR
+disabled/enabled behavior using deterministic adapters. The optional model gate
+executes the real sherpa-onnx graph:
+
+```bash
+uv sync --extra dev --extra browser --extra asr
+uv run ova asr download
+
+OVA_ASR_MODEL_DIR=/path/to/x-asr-model \
+OVA_ASR_SAMPLE=/path/to/pcm.wav \
+uv run pytest -m asr_model
+
+uv run ova asr validate /path/to/pcm.wav --model-dir /path/to/x-asr-model
+```
+
+The Chromium gate enables full transcription by adding `--asr` to the browser
+server and setting `OVA_EXPECT_ASR=1` for the E2E process.
+
 Multiple local model binaries can be compared against all endpoint profiles:
 
 ```bash

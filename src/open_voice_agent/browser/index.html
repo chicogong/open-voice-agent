@@ -54,6 +54,18 @@
         </dl>
       </section>
 
+      <section class="transcript-stage" aria-labelledby="transcriptTitle">
+        <div class="transcript-heading">
+          <div>
+            <p class="section-label">流式转写</p>
+            <h2 id="transcriptTitle">正在形成的句子</h2>
+          </div>
+          <span id="asrStatus" class="asr-status">ASR 未启用</span>
+        </div>
+        <p id="liveTranscript" class="live-transcript" aria-live="polite">启动 ASR 后，partial transcript 会出现在这里。</p>
+        <div id="transcriptList" class="transcript-list" aria-label="最终转写记录"></div>
+      </section>
+
       <section class="event-tape" aria-labelledby="eventTitle">
         <div class="event-heading">
           <div>

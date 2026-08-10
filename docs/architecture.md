@@ -105,6 +105,13 @@ state, and endpoint policy. Its protocol is deliberately small:
    messages;
 5. a JSON `stop` flushes the final partial frame and returns `stopped` totals.
 
+When ASR is enabled, acoustic VAD owns utterance boundaries. On
+`speech_start`, the transport creates a fresh streaming ASR state and supplies
+the VAD pre-roll before subsequent live frames. Changed hypotheses are emitted
+as replaceable `transcript` partials. On `speech_end`, trailing silence is fed
+once, the stream is finished, and one final transcript is emitted. A connection
+stop also finalizes an active utterance before returning totals.
+
 Unexpected origins, invalid control order, unsupported formats, and chunks over
 256KiB are rejected. The browser stops rather than silently dropping audio if
 its WebSocket send buffer grows beyond 512KiB. The default bind address is

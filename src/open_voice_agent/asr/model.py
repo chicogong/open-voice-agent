@@ -1,0 +1,27 @@
+"""Provider-neutral incremental speech-recognition contract."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+from open_voice_agent.vad.frame import PcmFrame
+
+
+@dataclass(frozen=True, slots=True)
+class TranscriptUpdate:
+    """A replaceable partial hypothesis or immutable final transcript."""
+
+    text: str
+    is_final: bool
+
+
+class StreamingAsr(Protocol):
+    def accept(self, frame: PcmFrame) -> TranscriptUpdate | None:
+        """Consume one canonical frame and optionally emit a changed partial."""
+
+    def finish(self) -> TranscriptUpdate | None:
+        """End the utterance and emit its final transcript once."""
+
+    def reset(self) -> None:
+        """Start a new independent utterance."""

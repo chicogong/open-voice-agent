@@ -20,6 +20,7 @@ input, not a dependency list or a claim that every project has been run locally.
 |---|---|---|
 | Input normalization | Stateful SoXR, mono/stereo PCM16 to mono 16kHz | Browser microphone/WebSocket end-to-end and clock drift |
 | Acoustic VAD | Pinned Silero VAD v6.2.1 ONNX | Labeled near/far/noisy/barge-in microphone corpus |
+| Streaming ASR | sherpa-onnx + pinned X-ASR zh/en 160ms int8 | Human-recorded CER/WER, hotwords, concurrency and device matrix |
 | Endpoint policy | Local adaptive hysteresis and named historical profiles | Tune only from labeled replay metrics |
 | Semantic turn completion | No implementation yet | Compare Smart Turn-style local ONNX and transcript-based detectors |
 | Interruption correctness | Scoped cancellation plus sent/played ledger | False interruption resume, backchannel, grace window, slow playback ACK |
@@ -37,6 +38,6 @@ input, not a dependency list or a claim that every project has been run locally.
 
 1. Complete microphone input normalization and browser transport evidence.
 2. Build and label the replay corpus before further threshold tuning.
-3. Add one streaming ASR adapter and latency timestamps.
+3. ~~Add one streaming ASR adapter and latency timestamps.~~ Completed with a local sherpa-onnx adapter.
 4. Add semantic turn completion behind a replaceable interface.
 5. Test false interruption recovery and backchannels before adding more providers.

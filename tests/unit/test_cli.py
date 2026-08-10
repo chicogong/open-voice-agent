@@ -11,11 +11,18 @@ from open_voice_agent.cli import build_parser, main, parse_vad_model_spec, run_d
 def test_build_parser_accepts_info() -> None:
     assert build_parser().parse_args(["info"]).command == "info"
     assert build_parser().parse_args(["demo"]).command == "demo"
-    browser_args = build_parser().parse_args(["browser", "--port", "9000", "--model", "model.onnx"])
+    browser_args = build_parser().parse_args(
+        ["browser", "--port", "9000", "--model", "model.onnx", "--asr", "--asr-model-dir", "asr-model"]
+    )
     assert browser_args.command == "browser"
     assert browser_args.host == "127.0.0.1"
     assert browser_args.port == 9000
     assert browser_args.model == Path("model.onnx")
+    assert browser_args.asr_model_dir == Path("asr-model")
+    assert browser_args.asr is True
+    asr_args = build_parser().parse_args(["asr", "validate", "sample.wav", "--model-dir", "asr-model"])
+    assert asr_args.asr_command == "validate"
+    assert asr_args.model_dir == Path("asr-model")
     vad_args = build_parser().parse_args(["vad", "validate", "sample.wav", "--model", "model.onnx"])
     assert vad_args.command == "vad"
     assert vad_args.vad_command == "validate"
@@ -55,12 +62,27 @@ def test_demo_command_prints_result(monkeypatch, capsys) -> None:
 
 def test_browser_command_starts_local_server(monkeypatch) -> None:
     calls = []
-    monkeypatch.setattr(cli, "run_browser", lambda host, port, model: calls.append((host, port, model)))
+    monkeypatch.setattr(
+        cli,
+        "run_browser",
+        lambda host, port, model, asr_model, enable_asr: calls.append(
+            (host, port, model, asr_model, enable_asr)
+        ),
+    )
     monkeypatch.setattr(sys, "argv", ["ova", "browser", "--host", "localhost", "--port", "9001"])
 
     main()
 
-    assert calls == [("localhost", 9001, None)]
+    assert calls == [("localhost", 9001, None, None, False)]
+
+
+def test_asr_validate_command_prints_unicode_result(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cli, "run_asr_validation", lambda wav, model: {"final_text": "你好"})
+    monkeypatch.setattr(sys, "argv", ["ova", "asr", "validate", "sample.wav"])
+
+    main()
+
+    assert '"final_text": "你好"' in capsys.readouterr().out
 
 
 def test_vad_download_command_prints_verified_path(monkeypatch, capsys) -> None:

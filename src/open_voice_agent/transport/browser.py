@@ -10,10 +10,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from open_voice_agent import __version__
+from open_voice_agent.asr.model import StreamingAsr, TranscriptUpdate
 from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
 from open_voice_agent.vad import SileroVadOnnx, VadProcessor, ensure_silero_model
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
+from open_voice_agent.vad.policy import VadEvent, VadEventType
 
 MAX_AUDIO_CHUNK_BYTES = 256 * 1024
 MIN_SAMPLE_RATE = 8_000
@@ -21,15 +23,19 @@ MAX_SAMPLE_RATE = 192_000
 LEVEL_REPORT_FRAMES = 5
 
 ModelFactory = Callable[[], VadProbabilityModel]
+AsrFactory = Callable[[], StreamingAsr]
 
 
 class BrowserVadSession:
     """Own normalization and recurrent VAD state for one browser connection."""
 
-    def __init__(self, model_factory: ModelFactory) -> None:
+    def __init__(self, model_factory: ModelFactory, asr_factory: AsrFactory | None = None) -> None:
         self._model_factory = model_factory
+        self._asr_factory = asr_factory
         self._normalizer: StreamingPcmNormalizer | None = None
         self._processor: VadProcessor | None = None
+        self._active_asr: StreamingAsr | None = None
+        self._utterance_id = 0
         self._processed_frames = 0
         self._last_reported_frame = 0
         self._peak_probability = 0.0
@@ -62,6 +68,7 @@ class BrowserVadSession:
                 "sample_width": sample_width,
             },
             "vad": {"sample_rate": 16_000, "channels": 1, "frame_samples": 512, "frame_ms": 32},
+            "asr": {"enabled": self._asr_factory is not None},
         }
 
     def push(self, data: bytes) -> list[dict[str, Any]]:
@@ -82,6 +89,9 @@ class BrowserVadSession:
             return []
         self._ended = True
         messages = self._process_frames(self._normalizer.flush(pad=True))
+        if self._active_asr is not None:
+            self._append_transcript(messages, self._active_asr.finish())
+            self._active_asr = None
         messages.append(
             {
                 "type": "stopped",
@@ -105,17 +115,19 @@ class BrowserVadSession:
             self._peak_probability = max(self._peak_probability, probability)
             self._processed_frames += 1
             if event is not None:
-                messages.append(
-                    {
-                        "type": "vad_event",
-                        "event": event.type.value,
-                        "at_ms": event.frame_sequence * 32,
-                        "probability": round(event.probability, 6),
-                        "energy_dbfs": round(event.energy_dbfs, 2),
-                        "noise_floor_dbfs": round(event.noise_floor_dbfs, 2),
-                        "speech_duration_ms": event.speech_duration_ms,
-                    }
-                )
+                messages.append(self._vad_message(event))
+
+            if event is not None and event.type is VadEventType.SPEECH_START and self._asr_factory is not None:
+                self._utterance_id += 1
+                self._active_asr = self._asr_factory()
+                for pre_roll_frame in event.pre_roll:
+                    self._append_transcript(messages, self._active_asr.accept(pre_roll_frame))
+            elif self._active_asr is not None:
+                self._append_transcript(messages, self._active_asr.accept(frame))
+
+            if event is not None and event.type is VadEventType.SPEECH_END and self._active_asr is not None:
+                self._append_transcript(messages, self._active_asr.finish())
+                self._active_asr = None
 
         if self._processed_frames - self._last_reported_frame >= LEVEL_REPORT_FRAMES:
             self._last_reported_frame = self._processed_frames
@@ -133,6 +145,31 @@ class BrowserVadSession:
         return messages
 
     @staticmethod
+    def _vad_message(event: VadEvent) -> dict[str, Any]:
+        return {
+            "type": "vad_event",
+            "event": event.type.value,
+            "at_ms": event.frame_sequence * 32,
+            "probability": round(event.probability, 6),
+            "energy_dbfs": round(event.energy_dbfs, 2),
+            "noise_floor_dbfs": round(event.noise_floor_dbfs, 2),
+            "speech_duration_ms": event.speech_duration_ms,
+        }
+
+    def _append_transcript(self, messages: list[dict[str, Any]], update: TranscriptUpdate | None) -> None:
+        if update is None:
+            return
+        messages.append(
+            {
+                "type": "transcript",
+                "utterance_id": self._utterance_id,
+                "text": update.text,
+                "is_final": update.is_final,
+                "at_ms": self._processed_frames * 32,
+            }
+        )
+
+    @staticmethod
     def _required_int(message: Mapping[str, Any], key: str) -> int:
         value = message.get(key)
         if isinstance(value, bool) or not isinstance(value, int):
@@ -146,8 +183,11 @@ def _browser_asset(name: str) -> str:
 
 def create_browser_app(
     model_path: Path | None = None,
+    asr_model_dir: Path | None = None,
     *,
+    enable_asr: bool = False,
     model_factory: ModelFactory | None = None,
+    asr_factory: AsrFactory | None = None,
 ) -> Any:
     """Create an aiohttp app without importing aiohttp in base installations."""
     try:
@@ -161,6 +201,14 @@ def create_browser_app(
 
         def resolved_factory() -> VadProbabilityModel:
             return SileroVadOnnx(verified_model)
+
+    resolved_asr_factory = asr_factory
+    if resolved_asr_factory is None and (enable_asr or asr_model_dir is not None):
+        from open_voice_agent.asr import SherpaOnnxRecognizer, ensure_x_asr_model
+
+        verified_asr_model = ensure_x_asr_model(asr_model_dir)
+        asr_recognizer = SherpaOnnxRecognizer.from_model_dir(verified_asr_model)
+        resolved_asr_factory = asr_recognizer.create_stream
 
     async def index(_: Any) -> Any:
         return web.Response(text=_browser_asset("index.html"), content_type="text/html", headers=_security_headers())
@@ -185,7 +233,7 @@ def create_browser_app(
             raise web.HTTPForbidden(text="WebSocket origin must match the diagnostics server")
         socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_AUDIO_CHUNK_BYTES)
         await socket.prepare(request)
-        session = BrowserVadSession(resolved_factory)
+        session = BrowserVadSession(resolved_factory, resolved_asr_factory)
         try:
             async for message in socket:
                 if message.type is WSMsgType.TEXT:
@@ -239,10 +287,22 @@ def _security_headers() -> dict[str, str]:
     }
 
 
-def run_browser_server(host: str, port: int, model_path: Path | None = None) -> None:
+def run_browser_server(
+    host: str,
+    port: int,
+    model_path: Path | None = None,
+    asr_model_dir: Path | None = None,
+    *,
+    enable_asr: bool = False,
+) -> None:
     """Run the local diagnostics server until interrupted."""
     try:
         from aiohttp import web
     except ImportError as error:
         raise RuntimeError("install the 'browser' extra to run the browser demo") from error
-    web.run_app(create_browser_app(model_path), host=host, port=port, print=None)
+    web.run_app(
+        create_browser_app(model_path, asr_model_dir, enable_asr=enable_asr),
+        host=host,
+        port=port,
+        print=None,
+    )

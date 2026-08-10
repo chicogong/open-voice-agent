@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from open_voice_agent.asr.model import TranscriptUpdate
 from open_voice_agent.transport.browser import BrowserVadSession, create_browser_app
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
 
@@ -13,6 +14,23 @@ class EnergyModel:
 
     def reset(self) -> None:
         pass
+
+
+class RecordingAsr:
+    def __init__(self) -> None:
+        self.sequences: list[int] = []
+
+    def accept(self, frame: PcmFrame) -> TranscriptUpdate | None:
+        self.sequences.append(frame.sequence)
+        if len(self.sequences) == 2:
+            return TranscriptUpdate("你", is_final=False)
+        return None
+
+    def finish(self) -> TranscriptUpdate:
+        return TranscriptUpdate("你好", is_final=True)
+
+    def reset(self) -> None:
+        self.sequences.clear()
 
 
 def _hello(**changes: object) -> dict[str, object]:
@@ -41,6 +59,29 @@ def test_browser_session_emits_levels_and_endpoint_events() -> None:
         "audio_duration_ms": 832,
         "peak_probability": 0.9,
     }
+
+
+def test_browser_session_feeds_vad_preroll_and_emits_partial_and_final_transcripts() -> None:
+    streams: list[RecordingAsr] = []
+
+    def asr_factory() -> RecordingAsr:
+        stream = RecordingAsr()
+        streams.append(stream)
+        return stream
+
+    session = BrowserVadSession(EnergyModel, asr_factory)
+    ready = session.start(_hello())
+    speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
+    silence = bytes(PCM_FRAME_BYTES * 20)
+
+    messages = session.push(speech + silence)
+
+    assert ready["asr"] == {"enabled": True}
+    transcripts = [message for message in messages if message["type"] == "transcript"]
+    assert [message["text"] for message in transcripts] == ["你", "你好"]
+    assert [message["is_final"] for message in transcripts] == [False, True]
+    assert streams[0].sequences[0] == 0
+    assert streams[0].sequences[-1] == 25
 
 
 @pytest.mark.parametrize(

@@ -39,6 +39,10 @@ def test_fake_microphone_reaches_real_vad_and_renders_events() -> None:
         playwright.expect(page.locator("#sampleRate")).to_contain_text("Hz")
         playwright.expect(page.locator("#eventList li:not(.empty-event)").first).to_be_visible(timeout=20_000)
         playwright.expect(page.locator("#eventList .event-end").first).to_be_visible(timeout=20_000)
+        if os.environ.get("OVA_EXPECT_ASR"):
+            playwright.expect(page.locator("#asrStatus")).to_have_text("ASR 在线")
+            playwright.expect(page.locator("#transcriptList p").first).to_be_visible(timeout=20_000)
+            assert page.locator("#transcriptList p").first.inner_text().strip()
         playwright.expect(page.locator("#duration")).not_to_have_text("0.00 s")
 
         if screenshot_path:

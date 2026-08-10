@@ -105,6 +105,7 @@ h2 {
 }
 
 .stage-heading,
+.transcript-heading,
 .event-heading {
   display: flex;
   align-items: flex-start;
@@ -187,6 +188,35 @@ button.secondary { background: transparent; color: var(--ink); }
 .metrics div:nth-last-child(-n+2) { border-bottom: 0; }
 .metrics dt { color: var(--muted); font-size: 12px; }
 .metrics dd { margin: 10px 0 0; font-family: "SFMono-Regular", Consolas, monospace; font-size: 20px; }
+
+.transcript-stage {
+  margin-top: 42px;
+  padding: 28px 30px 32px;
+  border: 1px solid var(--rule);
+  background: rgba(248, 250, 251, 0.64);
+}
+.asr-status {
+  padding: 7px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  color: var(--muted);
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 10px;
+}
+.asr-status.enabled { border-color: var(--cool); color: var(--cool); }
+.live-transcript {
+  min-height: 1.3em;
+  margin: 32px 0 0;
+  color: var(--signal);
+  font-family: "Avenir Next Condensed", "Arial Narrow", sans-serif;
+  font-size: clamp(31px, 5vw, 58px);
+  font-weight: 550;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+}
+.transcript-list { margin-top: 26px; border-top: 1px solid var(--rule); }
+.transcript-list p { margin: 0; padding: 16px 0; border-bottom: 1px solid var(--rule); line-height: 1.6; }
+.transcript-list small { margin-right: 14px; color: var(--muted); font-family: "SFMono-Regular", monospace; }
 
 .event-tape { margin-top: 42px; }
 .event-tape ol { margin: 18px 0 0; padding: 0; border-top: 1px solid var(--rule); list-style: none; }

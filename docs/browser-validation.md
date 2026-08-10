@@ -12,8 +12,9 @@ Chromium getUserMedia
   → same-origin binary WebSocket
   → stateful device-rate-to-16kHz normalization
   → 512-sample Silero frames
-  → level and speech_start/speech_end events
-  → visible browser metrics and event tape
+  → VAD pre-roll and utterance boundary
+  → X-ASR streaming partial/final transcript
+  → visible browser metrics, transcript, and event tape
 ```
 
 ## Automated evidence
@@ -31,6 +32,7 @@ Silero WAV converted to a 48kHz fake microphone source:
 | JavaScript console errors | 0 |
 | Unhandled page errors | 0 |
 | Stop/flush handshake | passed |
+| Real local ASR partial/final | passed |
 
 The 44.1kHz result matters: the source WAV was 48kHz, but browser audio hardware
 abstraction selected 44.1kHz. The handshake reported the actual rate and the
@@ -45,13 +47,16 @@ The protocol suite separately verifies:
 - a 256KiB per-message limit and browser send-buffer backpressure;
 - cross-origin browser WebSocket rejection;
 - deterministic `speech_start`, `speech_end`, levels, duration, and final totals.
+- VAD pre-roll delivery, replaceable partial text, and one final transcript per
+  completed utterance.
 
 ## Run locally
 
 ```bash
-uv sync --extra browser
+uv sync --extra browser --extra asr
 uv run ova vad download
-uv run ova browser
+uv run ova asr download
+uv run ova browser --asr
 ```
 
 Open `http://127.0.0.1:8765`, select **开始监听**, grant microphone
@@ -68,5 +73,5 @@ only to loopback.
   browser clock drift still require dedicated scenarios;
 - the local server has no authentication or TLS and must not be exposed on a
   public interface;
-- this path ends at VAD events; ASR, LLM, TTS, playback, and playback ACK are
-  not yet connected to the browser transport.
+- ASR is now connected; LLM, TTS, playback, and playback ACK are not yet
+  connected to the browser transport.

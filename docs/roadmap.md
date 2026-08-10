@@ -21,7 +21,8 @@ completes a fourth round without cross-round text or audio.
 - [x] streaming PCM16 mono/stereo normalization and 48kHz-to-16kHz resampling;
 - [x] local browser microphone, AudioWorklet, WebSocket, and live VAD diagnostics;
 - [ ] labeled noisy-speech replay corpus and threshold calibration;
-- first real ASR/LLM/TTS adapters;
+- [x] first real local streaming ASR adapter and browser partial/final transcript;
+- first real LLM/TTS adapters;
 - browser playback acknowledgements;
 - replay corpus and end-to-end latency timeline.
 

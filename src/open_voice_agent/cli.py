@@ -31,6 +31,15 @@ def build_parser() -> argparse.ArgumentParser:
     browser_parser.add_argument("--host", default="127.0.0.1")
     browser_parser.add_argument("--port", type=int, default=8765)
     browser_parser.add_argument("--model", type=Path)
+    browser_parser.add_argument("--asr", action="store_true", help="enable the pinned local streaming ASR model")
+    browser_parser.add_argument("--asr-model-dir", type=Path)
+    asr_parser = subparsers.add_parser("asr", help="download and validate a streaming ASR model")
+    asr_commands = asr_parser.add_subparsers(dest="asr_command", required=True)
+    asr_download = asr_commands.add_parser("download", help="download the pinned X-ASR model")
+    asr_download.add_argument("--destination", type=Path)
+    asr_validate = asr_commands.add_parser("validate", help="stream a PCM WAV through the local ASR model")
+    asr_validate.add_argument("wav", type=Path)
+    asr_validate.add_argument("--model-dir", type=Path)
     vad_parser = subparsers.add_parser("vad", help="download and validate the VAD model")
     vad_commands = vad_parser.add_subparsers(dest="vad_command", required=True)
     download_parser = vad_commands.add_parser("download", help="download the pinned Silero ONNX model")
@@ -113,10 +122,24 @@ def run_vad_comparison(wav_path: Path, model_values: list[str]) -> list[dict[str
     return [result.as_dict() for result in compare_vad(wav_path, models)]
 
 
-def run_browser(host: str, port: int, model_path: Path | None) -> None:
+def run_browser(
+    host: str,
+    port: int,
+    model_path: Path | None,
+    asr_model_dir: Path | None,
+    enable_asr: bool,
+) -> None:
     from open_voice_agent.transport import run_browser_server
 
-    run_browser_server(host, port, model_path)
+    run_browser_server(host, port, model_path, asr_model_dir, enable_asr=enable_asr)
+
+
+def run_asr_validation(wav_path: Path, model_dir: Path | None) -> dict[str, Any]:
+    from open_voice_agent.asr import SherpaOnnxRecognizer, ensure_x_asr_model, validate_asr_wave
+
+    verified_dir = ensure_x_asr_model(model_dir)
+    recognizer = SherpaOnnxRecognizer.from_model_dir(verified_dir)
+    return validate_asr_wave(wav_path, recognizer.create_stream()).as_dict()
 
 
 def main() -> None:
@@ -126,7 +149,13 @@ def main() -> None:
     elif args.command == "demo":
         print(json.dumps(asyncio.run(run_demo()), indent=2))
     elif args.command == "browser":
-        run_browser(args.host, args.port, args.model)
+        run_browser(args.host, args.port, args.model, args.asr_model_dir, args.asr)
+    elif args.command == "asr" and args.asr_command == "download":
+        from open_voice_agent.asr import ensure_x_asr_model
+
+        print(ensure_x_asr_model(args.destination))
+    elif args.command == "asr" and args.asr_command == "validate":
+        print(json.dumps(run_asr_validation(args.wav, args.model_dir), ensure_ascii=False, indent=2))
     elif args.command == "vad" and args.vad_command == "download":
         print(ensure_silero_model(args.destination))
     elif args.command == "vad" and args.vad_command == "validate":
