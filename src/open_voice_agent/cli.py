@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 from open_voice_agent import __version__
 from open_voice_agent.runtime.events import RoundState
 from open_voice_agent.runtime.session import SessionRuntime
 from open_voice_agent.testing import CollectingAudioSink, FakeASR, FakeLLM, FakeTTS
+from open_voice_agent.vad import SileroVadOnnx, VadProcessor, ensure_silero_model, validate_wave
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -18,6 +20,13 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("info", help="show the local runtime status")
     subparsers.add_parser("demo", help="run the deterministic interruption demo")
+    vad_parser = subparsers.add_parser("vad", help="download and validate the VAD model")
+    vad_commands = vad_parser.add_subparsers(dest="vad_command", required=True)
+    download_parser = vad_commands.add_parser("download", help="download the pinned Silero ONNX model")
+    download_parser.add_argument("--destination", type=Path)
+    validate_parser = vad_commands.add_parser("validate", help="replay a canonical PCM WAV through the model")
+    validate_parser.add_argument("wav", type=Path)
+    validate_parser.add_argument("--model", type=Path)
     return parser
 
 
@@ -63,9 +72,19 @@ async def run_demo() -> dict[str, Any]:
     }
 
 
+def run_vad_validation(wav_path: Path, model_path: Path | None = None) -> dict[str, Any]:
+    verified_model = ensure_silero_model(model_path)
+    processor = VadProcessor(SileroVadOnnx(verified_model))
+    return validate_wave(wav_path, processor).as_dict()
+
+
 def main() -> None:
     args = build_parser().parse_args()
     if args.command == "info":
         print(f"Open Voice Agent {__version__} — v0.1 Correct Turns")
     elif args.command == "demo":
         print(json.dumps(asyncio.run(run_demo()), indent=2))
+    elif args.command == "vad" and args.vad_command == "download":
+        print(ensure_silero_model(args.destination))
+    elif args.command == "vad" and args.vad_command == "validate":
+        print(json.dumps(run_vad_validation(args.wav, args.model), indent=2))

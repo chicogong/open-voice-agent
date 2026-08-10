@@ -32,6 +32,10 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.11",
 ]
+vad = [
+    "numpy>=1.26",
+    "onnxruntime>=1.20",
+]
 
 [project.scripts]
 ova = "open_voice_agent.cli:main"
@@ -46,6 +50,9 @@ packages = ["src/open_voice_agent"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
+markers = [
+    "model: tests that execute an optional local model",
+]
 
 [tool.coverage.run]
 branch = true
@@ -67,4 +74,3 @@ select = ["B", "E", "F", "I", "UP"]
 python_version = "3.10"
 strict = true
 packages = ["open_voice_agent"]
-

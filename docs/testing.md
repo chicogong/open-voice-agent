@@ -40,3 +40,19 @@ late TTS frame, generated/sent/played accounting, idempotent playback ACK,
 empty ASR output, LLM failure, external task cancellation, and session close.
 
 Run the executable acceptance scenario with `uv run ova demo`.
+
+## VAD model gate
+
+The default unit suite validates frame shape, endpoint policy, noise-floor
+adaptation, pre-roll, model acquisition, and WAV replay without a model file.
+The model gate additionally runs the real Silero ONNX graph against silence,
+deterministic broadband noise, and the pinned official speech sample.
+
+```bash
+OVA_SILERO_MODEL=/path/to/silero_vad.onnx \
+OVA_VAD_SAMPLE=/path/to/test.wav \
+uv run pytest -m model
+```
+
+See [VAD validation](vad-validation.md) for provenance, checksums, results, and
+the claims these tests do and do not support.

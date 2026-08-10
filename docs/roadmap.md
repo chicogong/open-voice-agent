@@ -15,9 +15,11 @@ completes a fourth round without cross-round text or audio.
 
 ## v0.2 — Adaptive Conversation
 
-- PCM frame contract and normalization;
-- Silero VAD adapter;
-- adaptive noise floor, separate start/end thresholds, hysteresis and pre-roll;
+- [x] canonical PCM frame contract;
+- [x] pinned Silero VAD ONNX adapter;
+- [x] adaptive noise floor, separate start/end thresholds, hysteresis and pre-roll;
+- [ ] input normalization and resampling;
+- [ ] labeled noisy-speech replay corpus and threshold calibration;
 - first real ASR/LLM/TTS adapters;
 - browser playback acknowledgements;
 - replay corpus and end-to-end latency timeline.

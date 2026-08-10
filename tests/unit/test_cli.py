@@ -1,12 +1,17 @@
 import asyncio
 import sys
+from pathlib import Path
 
+import open_voice_agent.cli as cli
 from open_voice_agent.cli import build_parser, main, run_demo
 
 
 def test_build_parser_accepts_info() -> None:
     assert build_parser().parse_args(["info"]).command == "info"
     assert build_parser().parse_args(["demo"]).command == "demo"
+    vad_args = build_parser().parse_args(["vad", "validate", "sample.wav", "--model", "model.onnx"])
+    assert vad_args.command == "vad"
+    assert vad_args.vad_command == "validate"
 
 
 def test_info_command_prints_version(monkeypatch, capsys) -> None:
@@ -36,3 +41,22 @@ def test_demo_command_prints_result(monkeypatch, capsys) -> None:
     main()
 
     assert '"completed_round": "round-4"' in capsys.readouterr().out
+
+
+def test_vad_download_command_prints_verified_path(monkeypatch, capsys) -> None:
+    expected = Path("/tmp/model.onnx")
+    monkeypatch.setattr(cli, "ensure_silero_model", lambda destination: expected)
+    monkeypatch.setattr(sys, "argv", ["ova", "vad", "download", "--destination", str(expected)])
+
+    main()
+
+    assert capsys.readouterr().out.strip() == str(expected)
+
+
+def test_vad_validate_command_prints_report(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cli, "run_vad_validation", lambda wav, model: {"processed_frames": 10})
+    monkeypatch.setattr(sys, "argv", ["ova", "vad", "validate", "sample.wav", "--model", "model.onnx"])
+
+    main()
+
+    assert '"processed_frames": 10' in capsys.readouterr().out

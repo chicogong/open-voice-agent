@@ -58,3 +58,17 @@ it reaches the audio sink.
 3. played audio was explicitly acknowledged by the client.
 
 Only the third fact contributes to `played_text`.
+
+## VAD pipeline
+
+The VAD input contract is exactly 512 samples of mono, little-endian PCM16 at
+16kHz: one 32ms frame. `SileroVadOnnx` owns recurrent model state and emits one
+speech probability per frame. `AdaptiveVadPolicy` owns conversation policy:
+
+- separate start and end thresholds provide hysteresis;
+- a rolling start ratio rejects isolated probability spikes;
+- an exponential idle noise floor adds an adaptive energy gate;
+- pre-roll preserves audio before the confirmed start event;
+- minimum speech and trailing silence determine the endpoint.
+
+Model state and policy state reset together between independent streams.

@@ -6,7 +6,9 @@ Open Voice Agent focuses on the parts that make a voice conversation correct and
 
 ## Current status
 
-`v0.1 Correct Turns` is under development. The first milestone deliberately uses fake providers so session, round, interruption, and stale-event behavior can be tested without API keys or network access.
+The `v0.1 Correct Turns` runtime is implemented with deterministic providers.
+`v0.2 Adaptive Conversation` has started with a pinned Silero ONNX adapter,
+canonical PCM frames, adaptive endpoint policy, and model-backed replay tests.
 
 ```bash
 uv sync --extra dev
@@ -15,6 +17,8 @@ uv run ruff check .
 uv run mypy
 uv run ova info
 uv run ova demo
+uv sync --extra vad
+uv run ova vad download
 ```
 
 The demo interrupts three consecutive rounds, completes a fourth, acknowledges
@@ -25,6 +29,7 @@ its audio, and prints a machine-readable isolation summary.
 - [Architecture](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
 - [Testing strategy](docs/testing.md)
+- [VAD validation](docs/vad-validation.md)
 - [Provider candidates](docs/resources.md)
 
 ## Why another project?
