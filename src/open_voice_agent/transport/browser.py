@@ -1,0 +1,248 @@
+"""Local browser microphone transport and VAD diagnostics server."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from open_voice_agent import __version__
+from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
+from open_voice_agent.vad import SileroVadOnnx, VadProcessor, ensure_silero_model
+from open_voice_agent.vad.frame import PcmFrame
+from open_voice_agent.vad.model import VadProbabilityModel
+
+MAX_AUDIO_CHUNK_BYTES = 256 * 1024
+MIN_SAMPLE_RATE = 8_000
+MAX_SAMPLE_RATE = 192_000
+LEVEL_REPORT_FRAMES = 5
+
+ModelFactory = Callable[[], VadProbabilityModel]
+
+
+class BrowserVadSession:
+    """Own normalization and recurrent VAD state for one browser connection."""
+
+    def __init__(self, model_factory: ModelFactory) -> None:
+        self._model_factory = model_factory
+        self._normalizer: StreamingPcmNormalizer | None = None
+        self._processor: VadProcessor | None = None
+        self._processed_frames = 0
+        self._last_reported_frame = 0
+        self._peak_probability = 0.0
+        self._ended = False
+
+    @property
+    def started(self) -> bool:
+        return self._normalizer is not None
+
+    def start(self, message: Mapping[str, Any]) -> dict[str, Any]:
+        if self.started:
+            raise ValueError("audio stream is already initialized")
+        if message.get("type") != "hello":
+            raise ValueError("first message must have type 'hello'")
+
+        sample_rate = self._required_int(message, "sample_rate")
+        channels = self._required_int(message, "channels")
+        sample_width = self._required_int(message, "sample_width")
+        if not MIN_SAMPLE_RATE <= sample_rate <= MAX_SAMPLE_RATE:
+            raise ValueError(f"sample_rate must be between {MIN_SAMPLE_RATE} and {MAX_SAMPLE_RATE}")
+
+        input_format = PcmInputFormat(sample_rate, channels, sample_width)
+        self._normalizer = StreamingPcmNormalizer(input_format)
+        self._processor = VadProcessor(self._model_factory())
+        return {
+            "type": "ready",
+            "input": {
+                "sample_rate": sample_rate,
+                "channels": channels,
+                "sample_width": sample_width,
+            },
+            "vad": {"sample_rate": 16_000, "channels": 1, "frame_samples": 512, "frame_ms": 32},
+        }
+
+    def push(self, data: bytes) -> list[dict[str, Any]]:
+        if not self.started or self._normalizer is None:
+            raise ValueError("audio stream is not initialized")
+        if self._ended:
+            raise ValueError("audio stream has ended")
+        if not data:
+            return []
+        if len(data) > MAX_AUDIO_CHUNK_BYTES:
+            raise ValueError(f"audio chunk exceeds {MAX_AUDIO_CHUNK_BYTES} bytes")
+        return self._process_frames(self._normalizer.push(data))
+
+    def finish(self) -> list[dict[str, Any]]:
+        if not self.started or self._normalizer is None:
+            raise ValueError("audio stream is not initialized")
+        if self._ended:
+            return []
+        self._ended = True
+        messages = self._process_frames(self._normalizer.flush(pad=True))
+        messages.append(
+            {
+                "type": "stopped",
+                "processed_frames": self._processed_frames,
+                "audio_duration_ms": self._processed_frames * 32,
+                "peak_probability": round(self._peak_probability, 6),
+            }
+        )
+        return messages
+
+    def _process_frames(self, frames: tuple[PcmFrame, ...]) -> list[dict[str, Any]]:
+        if self._processor is None:
+            raise ValueError("audio stream is not initialized")
+        messages: list[dict[str, Any]] = []
+        latest_probability = 0.0
+        latest_energy = -120.0
+        for frame in frames:
+            probability, event = self._processor.process(frame)
+            latest_probability = probability
+            latest_energy = frame.rms_dbfs
+            self._peak_probability = max(self._peak_probability, probability)
+            self._processed_frames += 1
+            if event is not None:
+                messages.append(
+                    {
+                        "type": "vad_event",
+                        "event": event.type.value,
+                        "at_ms": event.frame_sequence * 32,
+                        "probability": round(event.probability, 6),
+                        "energy_dbfs": round(event.energy_dbfs, 2),
+                        "noise_floor_dbfs": round(event.noise_floor_dbfs, 2),
+                        "speech_duration_ms": event.speech_duration_ms,
+                    }
+                )
+
+        if self._processed_frames - self._last_reported_frame >= LEVEL_REPORT_FRAMES:
+            self._last_reported_frame = self._processed_frames
+            messages.append(
+                {
+                    "type": "level",
+                    "processed_frames": self._processed_frames,
+                    "audio_duration_ms": self._processed_frames * 32,
+                    "probability": round(latest_probability, 6),
+                    "peak_probability": round(self._peak_probability, 6),
+                    "energy_dbfs": round(latest_energy, 2),
+                    "state": self._processor.policy.state.value,
+                }
+            )
+        return messages
+
+    @staticmethod
+    def _required_int(message: Mapping[str, Any], key: str) -> int:
+        value = message.get(key)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{key} must be an integer")
+        return value
+
+
+def _browser_asset(name: str) -> str:
+    return files("open_voice_agent.browser").joinpath(name).read_text(encoding="utf-8")
+
+
+def create_browser_app(
+    model_path: Path | None = None,
+    *,
+    model_factory: ModelFactory | None = None,
+) -> Any:
+    """Create an aiohttp app without importing aiohttp in base installations."""
+    try:
+        from aiohttp import WSMsgType, web
+    except ImportError as error:
+        raise RuntimeError("install the 'browser' extra to run the browser demo") from error
+
+    resolved_factory = model_factory
+    if resolved_factory is None:
+        verified_model = ensure_silero_model(model_path)
+
+        def resolved_factory() -> VadProbabilityModel:
+            return SileroVadOnnx(verified_model)
+
+    async def index(_: Any) -> Any:
+        return web.Response(text=_browser_asset("index.html"), content_type="text/html", headers=_security_headers())
+
+    async def asset(request: Any) -> Any:
+        name = request.match_info["name"]
+        allowed = {
+            "app.js": "application/javascript",
+            "audio-worklet.js": "application/javascript",
+            "styles.css": "text/css",
+        }
+        if name not in allowed:
+            raise web.HTTPNotFound()
+        return web.Response(text=_browser_asset(name), content_type=allowed[name], headers=_security_headers())
+
+    async def health(_: Any) -> Any:
+        return web.json_response({"status": "ok", "version": __version__})
+
+    async def websocket(request: Any) -> Any:
+        origin = request.headers.get("Origin")
+        if origin is not None and urlsplit(origin).netloc.lower() != request.host.lower():
+            raise web.HTTPForbidden(text="WebSocket origin must match the diagnostics server")
+        socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_AUDIO_CHUNK_BYTES)
+        await socket.prepare(request)
+        session = BrowserVadSession(resolved_factory)
+        try:
+            async for message in socket:
+                if message.type is WSMsgType.TEXT:
+                    try:
+                        payload = json.loads(message.data)
+                        if not isinstance(payload, dict):
+                            raise ValueError("text message must be a JSON object")
+                        if not session.started:
+                            await socket.send_json(session.start(payload))
+                        elif payload.get("type") == "stop":
+                            for response in session.finish():
+                                await socket.send_json(response)
+                            await socket.close(code=1000, message=b"stream complete")
+                        else:
+                            raise ValueError("only the 'stop' control message is accepted after initialization")
+                    except (json.JSONDecodeError, ValueError) as error:
+                        await socket.send_json({"type": "error", "message": str(error)})
+                        await socket.close(code=1003, message=b"invalid protocol message")
+                elif message.type is WSMsgType.BINARY:
+                    try:
+                        for response in session.push(message.data):
+                            await socket.send_json(response)
+                    except ValueError as error:
+                        await socket.send_json({"type": "error", "message": str(error)})
+                        await socket.close(code=1009, message=b"invalid audio chunk")
+                elif message.type is WSMsgType.ERROR:
+                    break
+        finally:
+            if session.started:
+                try:
+                    session.finish()
+                except ValueError:
+                    pass
+        return socket
+
+    app = web.Application(client_max_size=MAX_AUDIO_CHUNK_BYTES)
+    app.router.add_get("/", index)
+    app.router.add_get("/assets/{name}", asset)
+    app.router.add_get("/health", health)
+    app.router.add_get("/ws/vad", websocket)
+    return app
+
+
+def _security_headers() -> dict[str, str]:
+    return {
+        "Content-Security-Policy": (
+            "default-src 'self'; connect-src 'self' ws: wss:; media-src 'self' blob:; style-src 'self'"
+        ),
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+    }
+
+
+def run_browser_server(host: str, port: int, model_path: Path | None = None) -> None:
+    """Run the local diagnostics server until interrupted."""
+    try:
+        from aiohttp import web
+    except ImportError as error:
+        raise RuntimeError("install the 'browser' extra to run the browser demo") from error
+    web.run_app(create_browser_app(model_path), host=host, port=port, print=None)

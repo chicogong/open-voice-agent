@@ -21,6 +21,8 @@ uv run ova demo
 uv sync --extra vad
 uv run ova vad download
 uv run ova vad compare /path/to/pcm16-16k.wav
+uv sync --extra browser
+uv run ova browser
 ```
 
 The demo interrupts three consecutive rounds, completes a fourth, acknowledges
@@ -32,6 +34,7 @@ its audio, and prints a machine-readable isolation summary.
 - [Roadmap](docs/roadmap.md)
 - [Testing strategy](docs/testing.md)
 - [VAD validation](docs/vad-validation.md)
+- [Browser input validation](docs/browser-validation.md)
 - [Provider candidates](docs/resources.md)
 - [Open-source landscape](docs/open-source-landscape.md)
 

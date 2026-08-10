@@ -90,3 +90,23 @@ They do not silently change runtime behavior.
 controller. It records strong segments and continuous loud-speech hits, then
 changes the next utterance's start ratio. It does not include DRC or injected
 noise, because replay showed that preprocessing can remove quiet speech.
+
+## Browser input transport
+
+The local diagnostics server serves a same-origin page and WebSocket endpoint.
+Each WebSocket owns exactly one `BrowserVadSession`, normalizer, recurrent model
+state, and endpoint policy. Its protocol is deliberately small:
+
+1. the browser sends a JSON `hello` with the actual `AudioContext` sample rate,
+   channel count, and PCM sample width;
+2. the server returns the canonical VAD format in `ready`;
+3. AudioWorklet sends bounded binary PCM16 chunks;
+4. the server returns throttled `level` telemetry and immediate `vad_event`
+   messages;
+5. a JSON `stop` flushes the final partial frame and returns `stopped` totals.
+
+Unexpected origins, invalid control order, unsupported formats, and chunks over
+256KiB are rejected. The browser stops rather than silently dropping audio if
+its WebSocket send buffer grows beyond 512KiB. The default bind address is
+`127.0.0.1`; authentication and TLS are required before exposing this transport
+beyond a local diagnostics environment.

@@ -11,6 +11,11 @@ from open_voice_agent.cli import build_parser, main, parse_vad_model_spec, run_d
 def test_build_parser_accepts_info() -> None:
     assert build_parser().parse_args(["info"]).command == "info"
     assert build_parser().parse_args(["demo"]).command == "demo"
+    browser_args = build_parser().parse_args(["browser", "--port", "9000", "--model", "model.onnx"])
+    assert browser_args.command == "browser"
+    assert browser_args.host == "127.0.0.1"
+    assert browser_args.port == 9000
+    assert browser_args.model == Path("model.onnx")
     vad_args = build_parser().parse_args(["vad", "validate", "sample.wav", "--model", "model.onnx"])
     assert vad_args.command == "vad"
     assert vad_args.vad_command == "validate"
@@ -46,6 +51,16 @@ def test_demo_command_prints_result(monkeypatch, capsys) -> None:
     main()
 
     assert '"completed_round": "round-4"' in capsys.readouterr().out
+
+
+def test_browser_command_starts_local_server(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(cli, "run_browser", lambda host, port, model: calls.append((host, port, model)))
+    monkeypatch.setattr(sys, "argv", ["ova", "browser", "--host", "localhost", "--port", "9001"])
+
+    main()
+
+    assert calls == [("localhost", 9001, None)]
 
 
 def test_vad_download_command_prints_verified_path(monkeypatch, capsys) -> None:

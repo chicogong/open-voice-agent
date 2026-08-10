@@ -1,0 +1,72 @@
+# Browser Input Validation
+
+## Current verdict
+
+The local browser-to-VAD path is executable and passed automated Chromium E2E
+with the real Silero v6.2.1 ONNX model. It is a diagnostics transport, not yet a
+production WebSocket deployment.
+
+```text
+Chromium getUserMedia
+  → AudioWorklet Float32-to-PCM16
+  → same-origin binary WebSocket
+  → stateful device-rate-to-16kHz normalization
+  → 512-sample Silero frames
+  → level and speech_start/speech_end events
+  → visible browser metrics and event tape
+```
+
+## Automated evidence
+
+Observed on 2026-08-10 with headless Chromium and the pinned official 60-second
+Silero WAV converted to a 48kHz fake microphone source:
+
+| Check | Result |
+|---|---:|
+| Browser E2E | passed |
+| Five consecutive reruns | 5 / 5 passed |
+| Browser-provided `AudioContext` rate | 44,100Hz |
+| First `speech_start` | approximately 0.13 seconds |
+| First `speech_end` | observed in E2E |
+| JavaScript console errors | 0 |
+| Unhandled page errors | 0 |
+| Stop/flush handshake | passed |
+
+The 44.1kHz result matters: the source WAV was 48kHz, but browser audio hardware
+abstraction selected 44.1kHz. The handshake reported the actual rate and the
+server normalized it correctly instead of assuming the source-file rate.
+
+The protocol suite separately verifies:
+
+- same-origin HTML, JavaScript, worklet, health route, and WebSocket delivery;
+- first-message ordering and duplicate initialization rejection;
+- sample-rate, channel, and PCM-width validation;
+- binary audio before initialization and after stop;
+- a 256KiB per-message limit and browser send-buffer backpressure;
+- cross-origin browser WebSocket rejection;
+- deterministic `speech_start`, `speech_end`, levels, duration, and final totals.
+
+## Run locally
+
+```bash
+uv sync --extra browser
+uv run ova vad download
+uv run ova browser
+```
+
+Open `http://127.0.0.1:8765`, select **开始监听**, grant microphone
+permission, speak, pause, and confirm that the event tape contains both a start
+and an end event. Audio stays on the machine because the default server binds
+only to loopback.
+
+## Not yet proven
+
+- physical microphone quality across built-in, USB, Bluetooth, and mobile
+  devices has not been automated; granting real microphone permission and
+  recording ambient audio remains a user-controlled action;
+- packet delay, reconnect, tab suspension, device switching, and long-running
+  browser clock drift still require dedicated scenarios;
+- the local server has no authentication or TLS and must not be exposed on a
+  public interface;
+- this path ends at VAD events; ASR, LLM, TTS, playback, and playback ACK are
+  not yet connected to the browser transport.

@@ -1,0 +1,132 @@
+import asyncio
+import json
+
+import pytest
+
+from open_voice_agent.transport.browser import BrowserVadSession, create_browser_app
+from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
+
+
+class EnergyModel:
+    def probability(self, frame: PcmFrame) -> float:
+        return 0.9 if frame.rms_dbfs > -30 else 0.01
+
+    def reset(self) -> None:
+        pass
+
+
+def _hello(**changes: object) -> dict[str, object]:
+    message: dict[str, object] = {"type": "hello", "sample_rate": 16_000, "channels": 1, "sample_width": 2}
+    message.update(changes)
+    return message
+
+
+def test_browser_session_emits_levels_and_endpoint_events() -> None:
+    session = BrowserVadSession(EnergyModel)
+
+    ready = session.start(_hello())
+    speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
+    silence = bytes(PCM_FRAME_BYTES * 20)
+    messages = session.push(speech + silence) + session.finish()
+
+    assert ready["type"] == "ready"
+    assert ready["vad"] == {"sample_rate": 16_000, "channels": 1, "frame_samples": 512, "frame_ms": 32}
+    assert [message["event"] for message in messages if message["type"] == "vad_event"] == [
+        "speech_start",
+        "speech_end",
+    ]
+    assert messages[-1] == {
+        "type": "stopped",
+        "processed_frames": 26,
+        "audio_duration_ms": 832,
+        "peak_probability": 0.9,
+    }
+
+
+@pytest.mark.parametrize(
+    ("message", "error"),
+    [
+        ({"type": "audio"}, "first message"),
+        (_hello(sample_rate=1), "sample_rate"),
+        (_hello(channels=3), "channels"),
+        (_hello(sample_width=4), "PCM16"),
+        (_hello(sample_rate=True), "integer"),
+    ],
+)
+def test_browser_session_rejects_invalid_hello(message: dict[str, object], error: str) -> None:
+    session = BrowserVadSession(EnergyModel)
+
+    with pytest.raises(ValueError, match=error):
+        session.start(message)
+
+
+def test_browser_session_rejects_protocol_misuse() -> None:
+    session = BrowserVadSession(EnergyModel)
+    with pytest.raises(ValueError, match="not initialized"):
+        session.push(b"\x00\x00")
+    session.start(_hello())
+    with pytest.raises(ValueError, match="already initialized"):
+        session.start(_hello())
+    with pytest.raises(ValueError, match="exceeds"):
+        session.push(bytes(256 * 1024 + 1))
+    session.finish()
+    assert session.finish() == []
+    with pytest.raises(ValueError, match="ended"):
+        session.push(b"\x00\x00")
+
+
+def test_aiohttp_server_serves_assets_and_streams_websocket() -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        app = create_browser_app(model_factory=EnergyModel)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        sockets = site._server.sockets
+        port = sockets[0].getsockname()[1]
+        try:
+            async with aiohttp.ClientSession() as client:
+                async with client.get(f"http://127.0.0.1:{port}/health") as response:
+                    assert await response.json() == {"status": "ok", "version": "0.1.0.dev0"}
+                async with client.get(f"http://127.0.0.1:{port}/") as response:
+                    assert response.status == 200
+                    assert "开始监听" in await response.text()
+                    assert "default-src 'self'" in response.headers["Content-Security-Policy"]
+                async with client.get(f"http://127.0.0.1:{port}/assets/app.js") as response:
+                    assert response.status == 200
+                    assert "getUserMedia" in await response.text()
+
+                websocket = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
+                await websocket.send_str(json.dumps(_hello()))
+                assert (await websocket.receive_json())["type"] == "ready"
+                await websocket.send_bytes((10_000).to_bytes(2, "little", signed=True) * 512 * 5)
+                responses = [await websocket.receive_json(), await websocket.receive_json()]
+                assert {response["type"] for response in responses} == {"vad_event", "level"}
+                await websocket.send_str(json.dumps({"type": "stop"}))
+                while True:
+                    response = await websocket.receive()
+                    if response.type is aiohttp.WSMsgType.TEXT:
+                        payload = json.loads(response.data)
+                        if payload["type"] == "stopped":
+                            break
+                await websocket.close()
+
+                invalid = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
+                await invalid.send_bytes(b"\x00\x00")
+                assert (await invalid.receive_json()) == {"type": "error", "message": "audio stream is not initialized"}
+                await invalid.close()
+
+                async with client.get(
+                    f"http://127.0.0.1:{port}/ws/vad",
+                    headers={"Origin": "https://evil.example"},
+                ) as response:
+                    assert response.status == 403
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())

@@ -27,6 +27,10 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("info", help="show the local runtime status")
     subparsers.add_parser("demo", help="run the deterministic interruption demo")
+    browser_parser = subparsers.add_parser("browser", help="run the local microphone and VAD diagnostics UI")
+    browser_parser.add_argument("--host", default="127.0.0.1")
+    browser_parser.add_argument("--port", type=int, default=8765)
+    browser_parser.add_argument("--model", type=Path)
     vad_parser = subparsers.add_parser("vad", help="download and validate the VAD model")
     vad_commands = vad_parser.add_subparsers(dest="vad_command", required=True)
     download_parser = vad_commands.add_parser("download", help="download the pinned Silero ONNX model")
@@ -109,12 +113,20 @@ def run_vad_comparison(wav_path: Path, model_values: list[str]) -> list[dict[str
     return [result.as_dict() for result in compare_vad(wav_path, models)]
 
 
+def run_browser(host: str, port: int, model_path: Path | None) -> None:
+    from open_voice_agent.transport import run_browser_server
+
+    run_browser_server(host, port, model_path)
+
+
 def main() -> None:
     args = build_parser().parse_args()
     if args.command == "info":
         print(f"Open Voice Agent {__version__} — v0.1 Correct Turns")
     elif args.command == "demo":
         print(json.dumps(asyncio.run(run_demo()), indent=2))
+    elif args.command == "browser":
+        run_browser(args.host, args.port, args.model)
     elif args.command == "vad" and args.vad_command == "download":
         print(ensure_silero_model(args.destination))
     elif args.command == "vad" and args.vad_command == "validate":

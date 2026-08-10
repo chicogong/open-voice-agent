@@ -19,6 +19,7 @@ completes a fourth round without cross-round text or audio.
 - [x] pinned Silero VAD ONNX adapter;
 - [x] adaptive noise floor, separate start/end thresholds, hysteresis and pre-roll;
 - [x] streaming PCM16 mono/stereo normalization and 48kHz-to-16kHz resampling;
+- [x] local browser microphone, AudioWorklet, WebSocket, and live VAD diagnostics;
 - [ ] labeled noisy-speech replay corpus and threshold calibration;
 - first real ASR/LLM/TTS adapters;
 - browser playback acknowledgements;

@@ -58,6 +58,28 @@ uv run pytest -m model
 See [VAD validation](vad-validation.md) for provenance, checksums, results, and
 the claims these tests do and do not support.
 
+## Browser microphone gate
+
+The browser E2E uses Chromium's fake media device with a real WAV file. It does
+not bypass `getUserMedia` or inject WebSocket frames directly. The test checks
+the page, permission flow, AudioWorklet, actual browser sample-rate handshake,
+binary WebSocket transport, real Silero start/end events, stop handshake, and
+browser console/page errors.
+
+```bash
+ffmpeg -i /path/to/test.wav -ar 48000 -ac 1 -c:a pcm_s16le /tmp/ova-browser.wav
+export OVA_RUN_BROWSER_E2E=1
+export OVA_BROWSER_AUDIO=/tmp/ova-browser.wav
+export OVA_BROWSER_URL=http://127.0.0.1:8765
+
+uv run python /path/to/with_server.py \
+  --server "uv run ova browser --host 127.0.0.1 --port 8765 --model /path/to/silero_vad.onnx" \
+  --port 8765 -- uv run pytest tests/e2e/test_browser_vad.py -q
+```
+
+See [Browser input validation](browser-validation.md) for the current verdict
+and the remaining physical-device boundary.
+
 Multiple local model binaries can be compared against all endpoint profiles:
 
 ```bash

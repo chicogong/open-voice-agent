@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Open Voice Agent · 声音诊断台</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+  </head>
+  <body>
+    <main class="console-shell">
+      <header class="masthead">
+        <div>
+          <p class="eyebrow">OPEN VOICE AGENT / LIVE INPUT</p>
+          <h1>听见每一次<br><span>开始与停顿</span></h1>
+        </div>
+        <div class="connection" aria-live="polite">
+          <span class="connection-dot" aria-hidden="true"></span>
+          <span id="connectionStatus">尚未连接</span>
+        </div>
+      </header>
+
+      <section class="signal-stage" aria-labelledby="signalTitle">
+        <div class="stage-heading">
+          <div>
+            <p class="section-label">实时信号</p>
+            <h2 id="signalTitle">浏览器麦克风 → Silero VAD</h2>
+          </div>
+          <div class="probability-readout">
+            <span id="probability">0.000</span>
+            <small>speech probability</small>
+          </div>
+        </div>
+        <canvas id="waveform" width="1200" height="260" aria-label="实时麦克风波形"></canvas>
+        <div class="threshold-line" aria-hidden="true"><span>0.50 threshold</span></div>
+      </section>
+
+      <section class="control-grid">
+        <div class="controls">
+          <p class="section-label">输入控制</p>
+          <p id="instruction">点击开始，浏览器会请求麦克风权限。音频只发送到这台机器上的本地服务。</p>
+          <div class="button-row">
+            <button id="startButton" type="button">开始监听</button>
+            <button id="stopButton" type="button" class="secondary" disabled>停止</button>
+          </div>
+          <p id="errorMessage" class="error" role="alert"></p>
+        </div>
+
+        <dl class="metrics" aria-label="流式音频指标">
+          <div><dt>输入采样率</dt><dd id="sampleRate">—</dd></div>
+          <div><dt>已处理音频</dt><dd id="duration">0.00 s</dd></div>
+          <div><dt>声学状态</dt><dd id="vadState">idle</dd></div>
+          <div><dt>输入电平</dt><dd id="energy">— dBFS</dd></div>
+        </dl>
+      </section>
+
+      <section class="event-tape" aria-labelledby="eventTitle">
+        <div class="event-heading">
+          <div>
+            <p class="section-label">事件带</p>
+            <h2 id="eventTitle">开始、结束与时间点</h2>
+          </div>
+          <button id="clearButton" type="button" class="text-button">清空记录</button>
+        </div>
+        <ol id="eventList" aria-live="polite">
+          <li class="empty-event">监听开始后，VAD 事件会出现在这里。</li>
+        </ol>
+      </section>
+    </main>
+    <script type="module" src="/assets/app.js"></script>
+  </body>
+</html>

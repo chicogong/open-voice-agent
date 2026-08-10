@@ -1,0 +1,182 @@
+const elements = {
+  start: document.querySelector("#startButton"),
+  stop: document.querySelector("#stopButton"),
+  clear: document.querySelector("#clearButton"),
+  connection: document.querySelector(".connection"),
+  connectionStatus: document.querySelector("#connectionStatus"),
+  probability: document.querySelector("#probability"),
+  sampleRate: document.querySelector("#sampleRate"),
+  duration: document.querySelector("#duration"),
+  vadState: document.querySelector("#vadState"),
+  energy: document.querySelector("#energy"),
+  errors: document.querySelector("#errorMessage"),
+  events: document.querySelector("#eventList"),
+  canvas: document.querySelector("#waveform"),
+};
+
+let stream;
+let context;
+let capture;
+let mute;
+let socket;
+let stopping = false;
+let waveform = new Float32Array(512);
+
+function setConnection(label, live = false) {
+  elements.connectionStatus.textContent = label;
+  elements.connection.classList.toggle("live", live);
+}
+
+function setError(message = "") {
+  elements.errors.textContent = message;
+}
+
+function resetMetrics() {
+  elements.probability.textContent = "0.000";
+  elements.duration.textContent = "0.00 s";
+  elements.vadState.textContent = "idle";
+  elements.energy.textContent = "— dBFS";
+}
+
+function drawWaveform() {
+  const canvas = elements.canvas;
+  const ratio = window.devicePixelRatio || 1;
+  const width = Math.floor(canvas.clientWidth * ratio);
+  const height = Math.floor(canvas.clientHeight * ratio);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const drawing = canvas.getContext("2d");
+  drawing.clearRect(0, 0, width, height);
+  drawing.strokeStyle = "#e84836";
+  drawing.lineWidth = 1.5 * ratio;
+  drawing.beginPath();
+  for (let index = 0; index < waveform.length; index += 1) {
+    const x = (index / (waveform.length - 1)) * width;
+    const y = height / 2 - waveform[index] * height * 0.42;
+    if (index === 0) drawing.moveTo(x, y);
+    else drawing.lineTo(x, y);
+  }
+  drawing.stroke();
+  requestAnimationFrame(drawWaveform);
+}
+
+function consumePcm(buffer) {
+  const pcm = new Int16Array(buffer);
+  const stride = Math.max(1, Math.floor(pcm.length / waveform.length));
+  for (let index = 0; index < waveform.length; index += 1) {
+    waveform[index] = (pcm[Math.min(index * stride, pcm.length - 1)] || 0) / 32768;
+  }
+  if (socket?.readyState === WebSocket.OPEN) {
+    if (socket.bufferedAmount > 512 * 1024) {
+      setError("音频发送速度跟不上采集速度，监听已停止。请检查本地服务负载。");
+      stopListening();
+      return;
+    }
+    socket.send(buffer);
+  }
+}
+
+function addEvent(message) {
+  elements.events.querySelector(".empty-event")?.remove();
+  const item = document.createElement("li");
+  item.className = message.event === "speech_end" ? "event-end" : "event-start";
+  const seconds = (message.at_ms / 1000).toFixed(2);
+  const label = message.event === "speech_start" ? "检测到说话" : "检测到停顿";
+  item.innerHTML = `<time>${seconds}s</time><strong>${label}</strong><span>p=${message.probability.toFixed(3)} · ${message.energy_dbfs.toFixed(1)} dBFS</span>`;
+  elements.events.prepend(item);
+}
+
+function handleServerMessage(message) {
+  if (message.type === "ready") {
+    setConnection("正在监听", true);
+    elements.sampleRate.textContent = `${message.input.sample_rate.toLocaleString()} Hz`;
+    elements.start.disabled = true;
+    elements.stop.disabled = false;
+    capture.connect(mute).connect(context.destination);
+  } else if (message.type === "level") {
+    elements.probability.textContent = message.probability.toFixed(3);
+    elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
+    elements.vadState.textContent = message.state;
+    elements.energy.textContent = `${message.energy_dbfs.toFixed(1)} dBFS`;
+  } else if (message.type === "vad_event") {
+    addEvent(message);
+  } else if (message.type === "stopped") {
+    elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
+    cleanup("已停止");
+  } else if (message.type === "error") {
+    setError(message.message);
+  }
+}
+
+async function startListening() {
+  setError();
+  resetMetrics();
+  setConnection("请求麦克风权限");
+  elements.start.disabled = true;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    context = new AudioContext();
+    await context.audioWorklet.addModule("/assets/audio-worklet.js");
+    await context.resume();
+    const source = context.createMediaStreamSource(stream);
+    capture = new AudioWorkletNode(context, "pcm-capture");
+    mute = context.createGain();
+    mute.gain.value = 0;
+    capture.port.onmessage = (event) => {
+      if (event.data instanceof ArrayBuffer) consumePcm(event.data);
+      else if (event.data?.type === "stopped" && socket?.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "stop" }));
+      }
+    };
+    source.connect(capture);
+
+    const protocol = location.protocol === "https:" ? "wss" : "ws";
+    socket = new WebSocket(`${protocol}://${location.host}/ws/vad`);
+    socket.addEventListener("open", () => {
+      socket.send(JSON.stringify({ type: "hello", sample_rate: context.sampleRate, channels: 1, sample_width: 2 }));
+    });
+    socket.addEventListener("message", (event) => handleServerMessage(JSON.parse(event.data)));
+    socket.addEventListener("close", () => {
+      if (!stopping && stream) cleanup("连接已断开");
+    });
+    socket.addEventListener("error", () => setError("无法连接本地语音服务。请确认服务仍在运行。"));
+  } catch (error) {
+    cleanup("未连接");
+    setError(error instanceof Error ? error.message : "无法启动麦克风");
+  }
+}
+
+function stopListening() {
+  if (!capture || stopping) return;
+  stopping = true;
+  elements.stop.disabled = true;
+  setConnection("正在收尾");
+  capture.port.postMessage({ type: "stop" });
+}
+
+async function cleanup(label) {
+  stream?.getTracks().forEach((track) => track.stop());
+  capture?.disconnect();
+  if (context && context.state !== "closed") await context.close();
+  stream = undefined;
+  context = undefined;
+  capture = undefined;
+  mute = undefined;
+  socket = undefined;
+  stopping = false;
+  setConnection(label);
+  elements.start.disabled = false;
+  elements.stop.disabled = true;
+}
+
+elements.start.addEventListener("click", startListening);
+elements.stop.addEventListener("click", stopListening);
+elements.clear.addEventListener("click", () => {
+  elements.events.innerHTML = '<li class="empty-event">监听开始后，VAD 事件会出现在这里。</li>';
+});
+window.addEventListener("beforeunload", () => stream?.getTracks().forEach((track) => track.stop()));
+requestAnimationFrame(drawWaveform);

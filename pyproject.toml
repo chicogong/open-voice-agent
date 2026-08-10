@@ -37,6 +37,15 @@ vad = [
     "onnxruntime>=1.20",
     "soxr>=0.5.0",
 ]
+browser = [
+    "aiohttp>=3.12",
+    "numpy>=1.26",
+    "onnxruntime>=1.20",
+    "soxr>=0.5.0",
+]
+e2e = [
+    "playwright>=1.54",
+]
 
 [project.scripts]
 ova = "open_voice_agent.cli:main"
@@ -52,6 +61,7 @@ packages = ["src/open_voice_agent"]
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
 markers = [
+    "e2e: tests that execute a real browser and local server",
     "model: tests that execute an optional local model",
 ]
 
