@@ -71,6 +71,9 @@ def test_interrupted_round_rejects_new_generated_or_sent_audio() -> None:
         ({"round_id": "", "frame_id": "frame", "duration_ms": 1}, "round_id"),
         ({"round_id": "round", "frame_id": "", "duration_ms": 1}, "frame_id"),
         ({"round_id": "round", "frame_id": "frame", "duration_ms": 0}, "duration_ms"),
+        ({"round_id": "round", "frame_id": "frame", "duration_ms": 1, "sample_rate": 0}, "sample_rate"),
+        ({"round_id": "round", "frame_id": "frame", "duration_ms": 1, "channels": 0}, "channels"),
+        ({"round_id": "round", "frame_id": "frame", "duration_ms": 1, "sample_width": 0}, "sample_width"),
     ],
 )
 def test_audio_frame_validates_identity_and_duration(kwargs: dict[str, object], message: str) -> None:

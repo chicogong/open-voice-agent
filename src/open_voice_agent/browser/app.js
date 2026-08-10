@@ -13,8 +13,12 @@ const elements = {
   liveTranscript: document.querySelector("#liveTranscript"),
   transcriptList: document.querySelector("#transcriptList"),
   llmStatus: document.querySelector("#llmStatus"),
+  ttsStatus: document.querySelector("#ttsStatus"),
   liveAssistant: document.querySelector("#liveAssistant"),
   assistantList: document.querySelector("#assistantList"),
+  sentAudio: document.querySelector("#sentAudio"),
+  playedAudio: document.querySelector("#playedAudio"),
+  playedText: document.querySelector("#playedText"),
   errors: document.querySelector("#errorMessage"),
   events: document.querySelector("#eventList"),
   canvas: document.querySelector("#waveform"),
@@ -27,6 +31,8 @@ let mute;
 let socket;
 let stopping = false;
 let waveform = new Float32Array(512);
+const playbackSources = new Map();
+const playbackNextTime = new Map();
 
 function setConnection(label, live = false) {
   elements.connectionStatus.textContent = label;
@@ -94,6 +100,59 @@ function addEvent(message) {
   elements.events.prepend(item);
 }
 
+function cancelPlayback(turnId) {
+  const sources = playbackSources.get(turnId) || new Set();
+  playbackSources.delete(turnId);
+  playbackNextTime.delete(turnId);
+  for (const source of sources) {
+    try { source.stop(); } catch (_) { /* already stopped */ }
+  }
+}
+
+function cancelAllPlayback() {
+  for (const turnId of playbackSources.keys()) cancelPlayback(turnId);
+}
+
+function scheduleAudio(message) {
+  if (!context || context.state === "closed") return;
+  const binary = atob(message.payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  const view = new DataView(bytes.buffer);
+  const sampleCount = bytes.byteLength / message.sample_width;
+  const frameCount = sampleCount / message.channels;
+  const buffer = context.createBuffer(message.channels, frameCount, message.sample_rate);
+  for (let channel = 0; channel < message.channels; channel += 1) {
+    const output = buffer.getChannelData(channel);
+    for (let frame = 0; frame < frameCount; frame += 1) {
+      output[frame] = view.getInt16((frame * message.channels + channel) * 2, true) / 32768;
+    }
+  }
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  const sources = playbackSources.get(message.turn_id) || new Set();
+  sources.add(source);
+  playbackSources.set(message.turn_id, sources);
+  const startAt = Math.max(context.currentTime + 0.02, playbackNextTime.get(message.turn_id) || 0);
+  playbackNextTime.set(message.turn_id, startAt + buffer.duration);
+  elements.ttsStatus.textContent = "正在播放";
+  source.addEventListener("ended", () => {
+    const active = playbackSources.get(message.turn_id);
+    if (!active?.has(source)) return;
+    active.delete(source);
+    if (active.size === 0) {
+      playbackSources.delete(message.turn_id);
+      playbackNextTime.delete(message.turn_id);
+      elements.ttsStatus.textContent = "播放完成";
+    }
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "playback_ack", turn_id: message.turn_id, frame_id: message.frame_id }));
+    }
+  });
+  source.start(startAt);
+}
+
 function handleServerMessage(message) {
   if (message.type === "ready") {
     setConnection("正在监听", true);
@@ -107,6 +166,8 @@ function handleServerMessage(message) {
       : "使用 --asr-model-dir 启动服务后可查看实时转写。";
     elements.llmStatus.textContent = message.llm.enabled ? "LLM 在线" : "LLM 未启用";
     elements.llmStatus.classList.toggle("enabled", message.llm.enabled);
+    elements.ttsStatus.textContent = message.tts.enabled ? "TTS 在线" : "TTS 未启用";
+    elements.ttsStatus.classList.toggle("enabled", message.tts.enabled);
     elements.liveAssistant.textContent = message.llm.enabled
       ? "等待一句完整的转写…"
       : "使用 --llm 启动服务后，回答会逐字出现在这里。";
@@ -141,8 +202,16 @@ function handleServerMessage(message) {
       elements.liveAssistant.textContent = "等待下一句话…";
     }
   } else if (message.type === "assistant_cancelled") {
+    cancelPlayback(message.turn_id);
     elements.llmStatus.textContent = "已被新语音打断";
+    if (elements.ttsStatus.classList.contains("enabled")) elements.ttsStatus.textContent = "播放已打断";
     elements.liveAssistant.textContent = "已停止上一轮回答，正在听你说…";
+  } else if (message.type === "audio_frame") {
+    scheduleAudio(message);
+  } else if (message.type === "playback_state") {
+    elements.sentAudio.textContent = `${(message.sent_ms / 1000).toFixed(2)} s`;
+    elements.playedAudio.textContent = `${(message.played_ms / 1000).toFixed(2)} s`;
+    elements.playedText.textContent = message.played_text || "—";
   } else if (message.type === "stopped") {
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
     cleanup("已停止");
@@ -201,6 +270,7 @@ function stopListening() {
 }
 
 async function cleanup(label) {
+  cancelAllPlayback();
   stream?.getTracks().forEach((track) => track.stop());
   capture?.disconnect();
   if (context && context.state !== "closed") await context.close();
@@ -220,5 +290,8 @@ elements.stop.addEventListener("click", stopListening);
 elements.clear.addEventListener("click", () => {
   elements.events.innerHTML = '<li class="empty-event">监听开始后，VAD 事件会出现在这里。</li>';
 });
-window.addEventListener("beforeunload", () => stream?.getTracks().forEach((track) => track.stop()));
+window.addEventListener("beforeunload", () => {
+  cancelAllPlayback();
+  stream?.getTracks().forEach((track) => track.stop());
+});
 requestAnimationFrame(drawWaveform);

@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import time
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,10 @@ def build_parser() -> argparse.ArgumentParser:
     browser_parser.add_argument("--llm", action="store_true", help="enable streaming responses through local Ollama")
     browser_parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     browser_parser.add_argument("--llm-model", default="qwen3:4b-instruct")
+    browser_parser.add_argument("--tts", action="store_true", help="enable local Kokoro synthesis and browser playback")
+    browser_parser.add_argument("--tts-model-dir", type=Path)
+    browser_parser.add_argument("--tts-speaker", type=int, default=30)
+    browser_parser.add_argument("--tts-speed", type=float, default=1.0)
     asr_parser = subparsers.add_parser("asr", help="download and validate a streaming ASR model")
     asr_commands = asr_parser.add_subparsers(dest="asr_command", required=True)
     asr_download = asr_commands.add_parser("download", help="download the pinned X-ASR model")
@@ -50,6 +55,16 @@ def build_parser() -> argparse.ArgumentParser:
     llm_validate.add_argument("prompt")
     llm_validate.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     llm_validate.add_argument("--model", default="qwen3:4b-instruct")
+    tts_parser = subparsers.add_parser("tts", help="download and validate the local Kokoro TTS model")
+    tts_commands = tts_parser.add_subparsers(dest="tts_command", required=True)
+    tts_download = tts_commands.add_parser("download", help="download the pinned Kokoro int8 model")
+    tts_download.add_argument("--destination", type=Path)
+    tts_validate = tts_commands.add_parser("validate", help="synthesize text and report streaming latency")
+    tts_validate.add_argument("text")
+    tts_validate.add_argument("--model-dir", type=Path)
+    tts_validate.add_argument("--speaker", type=int, default=30)
+    tts_validate.add_argument("--speed", type=float, default=1.0)
+    tts_validate.add_argument("--output", type=Path, default=Path("/tmp/open-voice-agent-tts.wav"))
     vad_parser = subparsers.add_parser("vad", help="download and validate the VAD model")
     vad_commands = vad_parser.add_subparsers(dest="vad_command", required=True)
     download_parser = vad_commands.add_parser("download", help="download the pinned Silero ONNX model")
@@ -141,6 +156,10 @@ def run_browser(
     enable_llm: bool,
     ollama_url: str,
     llm_model: str,
+    enable_tts: bool,
+    tts_model_dir: Path | None,
+    tts_speaker: int,
+    tts_speed: float,
 ) -> None:
     from open_voice_agent.transport import run_browser_server
 
@@ -153,6 +172,10 @@ def run_browser(
         enable_llm=enable_llm,
         ollama_url=ollama_url,
         llm_model=llm_model,
+        enable_tts=enable_tts,
+        tts_model_dir=tts_model_dir,
+        tts_speaker=tts_speaker,
+        tts_speed=tts_speed,
     )
 
 
@@ -183,6 +206,48 @@ async def run_llm_validation(prompt: str, ollama_url: str, model: str) -> dict[s
     }
 
 
+async def run_tts_validation(
+    text: str,
+    model_dir: Path | None,
+    speaker: int,
+    speed: float,
+    output: Path,
+) -> dict[str, Any]:
+    from open_voice_agent.tts import KokoroStreamingTts, ensure_kokoro_model
+
+    verified_dir = ensure_kokoro_model(model_dir)
+    started_load = time.perf_counter()
+    provider = KokoroStreamingTts.from_model_dir(verified_dir, speaker_id=speaker, speed=speed)
+    loaded = time.perf_counter()
+    frames = []
+    first_frame_at: float | None = None
+    async for frame in provider.synthesize(text, round_id="validation"):
+        if first_frame_at is None:
+            first_frame_at = time.perf_counter()
+        frames.append(frame)
+    finished = time.perf_counter()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(output), "wb") as destination:
+        destination.setnchannels(1)
+        destination.setsampwidth(2)
+        destination.setframerate(provider.sample_rate)
+        destination.writeframes(b"".join(frame.payload for frame in frames))
+    audio_ms = sum(frame.duration_ms for frame in frames)
+    synthesis_ms = (finished - loaded) * 1000
+    return {
+        "model_dir": str(verified_dir),
+        "speaker": speaker,
+        "sample_rate": provider.sample_rate,
+        "frames": len(frames),
+        "audio_ms": audio_ms,
+        "model_load_ms": round((loaded - started_load) * 1000, 1),
+        "first_audio_ms": round((first_frame_at - loaded) * 1000, 1) if first_frame_at is not None else None,
+        "synthesis_ms": round(synthesis_ms, 1),
+        "realtime_factor": round(synthesis_ms / audio_ms, 4) if audio_ms else None,
+        "output": str(output),
+    }
+
+
 def run_asr_validation(wav_path: Path, model_dir: Path | None) -> dict[str, Any]:
     from open_voice_agent.asr import SherpaOnnxRecognizer, ensure_x_asr_model, validate_asr_wave
 
@@ -207,6 +272,10 @@ def main() -> None:
             args.llm,
             args.ollama_url,
             args.llm_model,
+            args.tts,
+            args.tts_model_dir,
+            args.tts_speaker,
+            args.tts_speed,
         )
     elif args.command == "asr" and args.asr_command == "download":
         from open_voice_agent.asr import ensure_x_asr_model
@@ -216,6 +285,15 @@ def main() -> None:
         print(json.dumps(run_asr_validation(args.wav, args.model_dir), ensure_ascii=False, indent=2))
     elif args.command == "llm" and args.llm_command == "validate":
         result = asyncio.run(run_llm_validation(args.prompt, args.ollama_url, args.model))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.command == "tts" and args.tts_command == "download":
+        from open_voice_agent.tts import ensure_kokoro_model
+
+        print(ensure_kokoro_model(args.destination))
+    elif args.command == "tts" and args.tts_command == "validate":
+        result = asyncio.run(
+            run_tts_validation(args.text, args.model_dir, args.speaker, args.speed, args.output)
+        )
         print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.command == "vad" and args.vad_command == "download":
         print(ensure_silero_model(args.destination))

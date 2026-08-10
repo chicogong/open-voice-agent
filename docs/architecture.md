@@ -115,9 +115,12 @@ stop also finalizes an active utterance before returning totals.
 When the LLM is enabled, each WebSocket also owns one
 `StreamingTurnCoordinator`. A final transcript starts a numbered generation.
 New `speech_start` cancels the active HTTP stream and invalidates the generation
-number, so a late chunk cannot enter the current turn. Partial and final
-assistant messages remain text-only until TTS and playback acknowledgement are
-added.
+number, so a late chunk cannot enter the current turn. The TTS path
+incrementally extracts completed sentences, runs
+Kokoro callback generation on a worker thread, sends PCM16 frames to Web Audio,
+and accepts a frame acknowledgement only after browser playback ends. New user
+speech invalidates the turn, stops scheduled browser sources, and returns zero
+from the next model callback.
 
 Unexpected origins, invalid control order, unsupported formats, and chunks over
 256KiB are rejected. The browser stops rather than silently dropping audio if

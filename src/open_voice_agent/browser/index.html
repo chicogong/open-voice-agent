@@ -72,10 +72,18 @@
             <p class="section-label">流式回答</p>
             <h2 id="assistantTitle">本地模型正在说什么</h2>
           </div>
-          <span id="llmStatus" class="asr-status">LLM 未启用</span>
+          <div class="status-cluster">
+            <span id="llmStatus" class="asr-status">LLM 未启用</span>
+            <span id="ttsStatus" class="asr-status">TTS 未启用</span>
+          </div>
         </div>
         <p id="liveAssistant" class="live-assistant" aria-live="polite">使用 --llm 启动服务后，回答会逐字出现在这里。</p>
         <div id="assistantList" class="transcript-list" aria-label="最终回答记录"></div>
+        <dl class="playback-metrics" aria-label="音频播放确认">
+          <div><dt>已发送音频</dt><dd id="sentAudio">0.00 s</dd></div>
+          <div><dt>确认播放</dt><dd id="playedAudio">0.00 s</dd></div>
+          <div><dt>确认听到文本</dt><dd id="playedText">—</dd></div>
+        </dl>
       </section>
 
       <section class="event-tape" aria-labelledby="eventTitle">

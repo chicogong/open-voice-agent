@@ -22,6 +22,7 @@ input, not a dependency list or a claim that every project has been run locally.
 | Acoustic VAD | Pinned Silero VAD v6.2.1 ONNX | Labeled near/far/noisy/barge-in microphone corpus |
 | Streaming ASR | sherpa-onnx + pinned X-ASR zh/en 160ms int8 | Human-recorded CER/WER, hotwords, concurrency and device matrix |
 | Streaming LLM | Ollama + Qwen3 4B Instruct | Long-turn quality, concurrency, keep-alive and OpenAI-compatible alternative |
+| Streaming TTS | sherpa-onnx + Kokoro multi-lang v1.1 int8 | Human listening/MOS, voices, echo, concurrency, CosyVoice comparison |
 | Endpoint policy | Local adaptive hysteresis and named historical profiles | Tune only from labeled replay metrics |
 | Semantic turn completion | No implementation yet | Compare Smart Turn-style local ONNX and transcript-based detectors |
 | Interruption correctness | Scoped cancellation plus sent/played ledger | False interruption resume, backchannel, grace window, slow playback ACK |

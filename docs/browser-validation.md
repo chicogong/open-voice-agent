@@ -15,7 +15,8 @@ Chromium getUserMedia
   → VAD pre-roll and utterance boundary
   → X-ASR streaming partial/final transcript
   → cancellable Ollama/Qwen3 streaming response
-  → visible browser metrics, transcript, response, and event tape
+  → Kokoro callback PCM frames → Web Audio playback ACK
+  → visible browser metrics, transcript, response, playback, and event tape
 ```
 
 ## Automated evidence
@@ -35,6 +36,7 @@ Silero WAV converted to a 48kHz fake microphone source:
 | Stop/flush handshake | passed |
 | Real local ASR partial/final | passed |
 | Real local LLM streamed final answer | passed |
+| Real local TTS playback acknowledgement | passed |
 
 The 44.1kHz result matters: the source WAV was 48kHz, but browser audio hardware
 abstraction selected 44.1kHz. The handshake reported the actual rate and the
@@ -46,6 +48,12 @@ three seconds of trailing silence. The final transcript was
 Qwen3 4B Instruct produced a complete visible response. Chromium loops fake
 microphone files, so trailing silence is a required fixture property; without
 it, VAD correctly remains in `speaking` across the file boundary.
+
+The TTS rerun generated and acknowledged 1.07 seconds for the first completed
+sentence, with confirmed text `你好呀!`. The looping fake microphone then began
+the next utterance and cancelled the remaining scheduled answer, which also
+exercised browser playback interruption rather than allowing stale audio to
+continue over new user speech.
 
 The protocol suite separately verifies:
 
@@ -62,11 +70,12 @@ The protocol suite separately verifies:
 ## Run locally
 
 ```bash
-uv sync --extra browser --extra asr --extra llm
+uv sync --extra browser --extra asr --extra llm --extra tts
 uv run ova vad download
 uv run ova asr download
 ollama pull qwen3:4b-instruct
-uv run ova browser --asr --llm
+uv run ova tts download
+uv run ova browser --asr --llm --tts
 ```
 
 Open `http://127.0.0.1:8765`, select **开始监听**, grant microphone
@@ -83,5 +92,5 @@ only to loopback.
   browser clock drift still require dedicated scenarios;
 - the local server has no authentication or TLS and must not be exposed on a
   public interface;
-- ASR and text LLM output are connected; TTS, playback, and playback ACK are not
-  yet connected to the browser transport.
+- ASR, LLM, TTS, Web Audio playback, and per-frame ACK are connected. Physical
+  speaker output and echo behavior across real devices still require manual validation.

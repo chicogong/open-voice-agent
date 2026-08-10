@@ -31,6 +31,9 @@ uv run ova browser --asr
 uv sync --extra browser --extra asr --extra llm
 ollama pull qwen3:4b-instruct
 uv run ova browser --asr --llm
+uv sync --extra browser --extra asr --extra llm --extra tts
+uv run ova tts download
+uv run ova browser --asr --llm --tts
 ```
 
 The demo interrupts three consecutive rounds, completes a fourth, acknowledges
@@ -45,6 +48,7 @@ its audio, and prints a machine-readable isolation summary.
 - [Browser input validation](docs/browser-validation.md)
 - [Streaming ASR validation](docs/asr-validation.md)
 - [Streaming LLM validation](docs/llm-validation.md)
+- [Streaming TTS and playback validation](docs/tts-validation.md)
 - [Provider candidates](docs/resources.md)
 - [Open-source landscape](docs/open-source-landscape.md)
 

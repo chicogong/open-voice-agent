@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from collections.abc import Callable, Mapping
 from importlib.resources import files
@@ -14,7 +15,9 @@ from open_voice_agent import __version__
 from open_voice_agent.asr.model import StreamingAsr, TranscriptUpdate
 from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
 from open_voice_agent.llm import OllamaStreamingLlm, StreamingTurnCoordinator
-from open_voice_agent.runtime.providers import LLMProvider
+from open_voice_agent.runtime.audio import AudioFrame
+from open_voice_agent.runtime.playback import PlaybackInvariantError
+from open_voice_agent.runtime.providers import LLMProvider, TTSProvider
 from open_voice_agent.vad import SileroVadOnnx, VadProcessor, ensure_silero_model
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
@@ -38,10 +41,12 @@ class BrowserVadSession:
         asr_factory: AsrFactory | None = None,
         *,
         llm_enabled: bool = False,
+        tts_enabled: bool = False,
     ) -> None:
         self._model_factory = model_factory
         self._asr_factory = asr_factory
         self._llm_enabled = llm_enabled
+        self._tts_enabled = tts_enabled
         self._normalizer: StreamingPcmNormalizer | None = None
         self._processor: VadProcessor | None = None
         self._active_asr: StreamingAsr | None = None
@@ -80,6 +85,7 @@ class BrowserVadSession:
             "vad": {"sample_rate": 16_000, "channels": 1, "frame_samples": 512, "frame_ms": 32},
             "asr": {"enabled": self._asr_factory is not None},
             "llm": {"enabled": self._llm_enabled},
+            "tts": {"enabled": self._tts_enabled},
         }
 
     def push(self, data: bytes) -> list[dict[str, Any]]:
@@ -200,12 +206,16 @@ def create_browser_app(
     model_factory: ModelFactory | None = None,
     asr_factory: AsrFactory | None = None,
     llm_provider: LLMProvider | None = None,
+    tts_provider: TTSProvider | None = None,
 ) -> Any:
     """Create an aiohttp app without importing aiohttp in base installations."""
     try:
         from aiohttp import WSMsgType, web
     except ImportError as error:
         raise RuntimeError("install the 'browser' extra to run the browser demo") from error
+
+    if tts_provider is not None and llm_provider is None:
+        raise ValueError("TTS requires an LLM provider in the browser pipeline")
 
     resolved_factory = model_factory
     if resolved_factory is None:
@@ -245,7 +255,12 @@ def create_browser_app(
             raise web.HTTPForbidden(text="WebSocket origin must match the diagnostics server")
         socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_AUDIO_CHUNK_BYTES)
         await socket.prepare(request)
-        session = BrowserVadSession(resolved_factory, resolved_asr_factory, llm_enabled=llm_provider is not None)
+        session = BrowserVadSession(
+            resolved_factory,
+            resolved_asr_factory,
+            llm_enabled=llm_provider is not None,
+            tts_enabled=tts_provider is not None,
+        )
         send_lock = asyncio.Lock()
 
         async def emit(payload: dict[str, object]) -> None:
@@ -253,7 +268,31 @@ def create_browser_app(
                 if not socket.closed:
                     await socket.send_json(payload)
 
-        coordinator = StreamingTurnCoordinator(llm_provider, emit) if llm_provider is not None else None
+        async def emit_audio(frame: AudioFrame) -> None:
+            await emit(
+                {
+                    "type": "audio_frame",
+                    "turn_id": int(str(frame.round_id).removeprefix("browser-turn-")),
+                    "frame_id": frame.frame_id,
+                    "encoding": "pcm_s16le",
+                    "sample_rate": frame.sample_rate,
+                    "channels": frame.channels,
+                    "sample_width": frame.sample_width,
+                    "duration_ms": frame.duration_ms,
+                    "payload": base64.b64encode(frame.payload).decode("ascii"),
+                }
+            )
+
+        coordinator = (
+            StreamingTurnCoordinator(
+                llm_provider,
+                emit,
+                tts_provider=tts_provider,
+                emit_audio=emit_audio if tts_provider is not None else None,
+            )
+            if llm_provider is not None
+            else None
+        )
 
         async def send_responses(responses: list[dict[str, Any]]) -> None:
             for response in responses:
@@ -287,9 +326,17 @@ def create_browser_app(
                         elif payload.get("type") == "stop":
                             await send_responses(session.finish())
                             await socket.close(code=1000, message=b"stream complete")
+                        elif payload.get("type") == "playback_ack" and coordinator is not None:
+                            turn_id = payload.get("turn_id")
+                            frame_id = payload.get("frame_id")
+                            if isinstance(turn_id, bool) or not isinstance(turn_id, int):
+                                raise ValueError("playback_ack turn_id must be an integer")
+                            if not isinstance(frame_id, str) or not frame_id:
+                                raise ValueError("playback_ack frame_id must be non-empty text")
+                            await coordinator.acknowledge_played(turn_id, frame_id)
                         else:
-                            raise ValueError("only the 'stop' control message is accepted after initialization")
-                    except (json.JSONDecodeError, ValueError) as error:
+                            raise ValueError("unsupported control message after initialization")
+                    except (json.JSONDecodeError, ValueError, PlaybackInvariantError) as error:
                         await emit({"type": "error", "message": str(error)})
                         await socket.close(code=1003, message=b"invalid protocol message")
                 elif message.type is WSMsgType.BINARY:
@@ -338,6 +385,10 @@ def run_browser_server(
     enable_llm: bool = False,
     ollama_url: str = "http://127.0.0.1:11434",
     llm_model: str = "qwen3:4b-instruct",
+    enable_tts: bool = False,
+    tts_model_dir: Path | None = None,
+    tts_speaker: int = 30,
+    tts_speed: float = 1.0,
 ) -> None:
     """Run the local diagnostics server until interrupted."""
     try:
@@ -348,12 +399,25 @@ def run_browser_server(
     if enable_llm:
         llm_provider = OllamaStreamingLlm(base_url=ollama_url, model=llm_model)
         asyncio.run(llm_provider.warmup())
+    tts_provider = None
+    if enable_tts:
+        if llm_provider is None:
+            raise ValueError("--tts requires --llm")
+        from open_voice_agent.tts import KokoroStreamingTts, ensure_kokoro_model
+
+        verified_tts_model = ensure_kokoro_model(tts_model_dir)
+        tts_provider = KokoroStreamingTts.from_model_dir(
+            verified_tts_model,
+            speaker_id=tts_speaker,
+            speed=tts_speed,
+        )
     web.run_app(
         create_browser_app(
             model_path,
             asr_model_dir,
             enable_asr=enable_asr,
             llm_provider=llm_provider,
+            tts_provider=tts_provider,
         ),
         host=host,
         port=port,

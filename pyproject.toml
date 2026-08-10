@@ -46,6 +46,11 @@ browser = [
 llm = [
     "aiohttp>=3.12",
 ]
+tts = [
+    "numpy>=1.26",
+    "sherpa-onnx>=1.13.4,<1.14",
+    "sherpa-onnx-core>=1.13.4,<1.14; sys_platform == 'darwin'",
+]
 e2e = [
     "playwright>=1.54",
 ]
@@ -73,6 +78,7 @@ markers = [
     "e2e: tests that execute a real browser and local server",
     "llm_model: tests that execute an optional local LLM",
     "model: tests that execute an optional local model",
+    "tts_model: tests that execute an optional local TTS model",
 ]
 
 [tool.coverage.run]

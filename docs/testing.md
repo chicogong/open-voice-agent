@@ -119,6 +119,24 @@ The full browser server adds `--llm`; startup prewarms the model. Set
 `OVA_EXPECT_LLM=1` in the browser E2E process to require a completed streamed
 assistant response. See [Streaming LLM validation](llm-validation.md).
 
+## Streaming TTS and playback gate
+
+The default suite covers sentence segmentation, model acquisition integrity,
+concurrent download locking, callback PCM conversion, non-finite samples,
+cancel/recovery, WebSocket audio frames, and played-frame acknowledgements.
+The optional real-model test executes Kokoro generation and cancellation:
+
+```bash
+uv sync --extra dev --extra tts
+uv run ova tts download
+
+OVA_TTS_MODEL_DIR=~/.cache/open-voice-agent/models/tts/kokoro-int8-multi-lang-v1_1 \
+uv run pytest -m tts_model
+```
+
+The Chromium gate sets `OVA_EXPECT_TTS=1` and requires a non-zero played duration
+and acknowledged sentence text. See [TTS and playback validation](tts-validation.md).
+
 Multiple local model binaries can be compared against all endpoint profiles:
 
 ```bash

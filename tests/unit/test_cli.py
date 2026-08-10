@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 
 import open_voice_agent.cli as cli
+import open_voice_agent.tts as tts_module
 from open_voice_agent.cli import build_parser, main, parse_vad_model_spec, run_demo
+from open_voice_agent.runtime.audio import AudioFrame
 
 
 def test_build_parser_accepts_info() -> None:
@@ -24,6 +26,9 @@ def test_build_parser_accepts_info() -> None:
             "--llm",
             "--llm-model",
             "local-model",
+            "--tts",
+            "--tts-model-dir",
+            "tts-model",
         ]
     )
     assert browser_args.command == "browser"
@@ -34,6 +39,8 @@ def test_build_parser_accepts_info() -> None:
     assert browser_args.asr is True
     assert browser_args.llm is True
     assert browser_args.llm_model == "local-model"
+    assert browser_args.tts is True
+    assert browser_args.tts_model_dir == Path("tts-model")
     asr_args = build_parser().parse_args(["asr", "validate", "sample.wav", "--model-dir", "asr-model"])
     assert asr_args.asr_command == "validate"
     assert asr_args.model_dir == Path("asr-model")
@@ -79,15 +86,24 @@ def test_browser_command_starts_local_server(monkeypatch) -> None:
     monkeypatch.setattr(
         cli,
         "run_browser",
-        lambda host, port, model, asr_model, enable_asr, enable_llm, ollama_url, llm_model: calls.append(
-            (host, port, model, asr_model, enable_asr, enable_llm, ollama_url, llm_model)
+        lambda host, port, model, asr_model, enable_asr, enable_llm, ollama_url, llm_model,
+        enable_tts, tts_model, tts_speaker, tts_speed: calls.append(
+            (
+                host, port, model, asr_model, enable_asr, enable_llm, ollama_url, llm_model,
+                enable_tts, tts_model, tts_speaker, tts_speed,
+            )
         ),
     )
     monkeypatch.setattr(sys, "argv", ["ova", "browser", "--host", "localhost", "--port", "9001"])
 
     main()
 
-    assert calls == [("localhost", 9001, None, None, False, False, "http://127.0.0.1:11434", "qwen3:4b-instruct")]
+    assert calls == [
+        (
+            "localhost", 9001, None, None, False, False, "http://127.0.0.1:11434", "qwen3:4b-instruct",
+            False, None, 30, 1.0,
+        )
+    ]
 
 
 def test_asr_validate_command_prints_unicode_result(monkeypatch, capsys) -> None:
@@ -111,6 +127,56 @@ def test_llm_validate_command_prints_stream_metrics(monkeypatch, capsys) -> None
     output = capsys.readouterr().out
     assert '"model": "local"' in output
     assert '"response": "回答：你好"' in output
+
+
+def test_tts_validate_command_prints_audio_metrics(monkeypatch, capsys) -> None:
+    async def validate(text, model, speaker, speed, output):
+        return {"speaker": speaker, "audio_ms": 800, "output": str(output), "text": text}
+
+    monkeypatch.setattr(cli, "run_tts_validation", validate)
+    monkeypatch.setattr(sys, "argv", ["ova", "tts", "validate", "你好", "--speaker", "45"])
+
+    main()
+
+    output = capsys.readouterr().out
+    assert '"speaker": 45' in output
+    assert '"audio_ms": 800' in output
+
+
+def test_run_tts_validation_writes_streamed_pcm(monkeypatch, tmp_path: Path) -> None:
+    class Provider:
+        sample_rate = 24_000
+
+        @classmethod
+        def from_model_dir(cls, model, *, speaker_id, speed):
+            assert model == tmp_path / "model"
+            assert (speaker_id, speed) == (30, 1.0)
+            return cls()
+
+        async def synthesize(self, text, *, round_id):
+            assert (text, round_id) == ("你好", "validation")
+            yield AudioFrame(round_id=round_id, frame_id="one", payload=b"\x00\x00" * 24, duration_ms=1)
+
+    monkeypatch.setattr(tts_module, "ensure_kokoro_model", lambda model: tmp_path / "model")
+    monkeypatch.setattr(tts_module, "KokoroStreamingTts", Provider)
+    output = tmp_path / "nested" / "speech.wav"
+
+    result = asyncio.run(cli.run_tts_validation("你好", None, 30, 1.0, output))
+
+    assert result["frames"] == 1
+    assert result["audio_ms"] == 1
+    assert result["first_audio_ms"] is not None
+    assert output.is_file()
+
+
+def test_tts_download_command_prints_model_path(monkeypatch, capsys, tmp_path: Path) -> None:
+    expected = tmp_path / "model"
+    monkeypatch.setattr(tts_module, "ensure_kokoro_model", lambda destination: expected)
+    monkeypatch.setattr(sys, "argv", ["ova", "tts", "download"])
+
+    main()
+
+    assert capsys.readouterr().out.strip() == str(expected)
 
 
 def test_vad_download_command_prints_verified_path(monkeypatch, capsys) -> None:

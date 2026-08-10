@@ -11,6 +11,7 @@
 | X-ASR zh/en 160ms int8 | Apache-2.0 Chinese/English Zipformer transducer, pinned archive and file checksums |
 | Ollama 0.32.x | MIT-licensed local HTTP runner with NDJSON streaming and client-close cancellation |
 | Qwen3 4B Instruct | Apache-2.0 local Chinese/English non-reasoning LLM; current low-latency default |
+| Kokoro multi-lang v1.1 int8 | Apache-2.0 local Chinese/English TTS, 103 speakers, 24kHz callback streaming |
 
 Candidates are evaluated on streaming support, cancellation semantics, latency,
 quality, deployment model, cost, and license compatibility before integration.

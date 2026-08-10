@@ -3,7 +3,9 @@ import json
 
 import pytest
 
+import open_voice_agent.transport.browser as browser_module
 from open_voice_agent.asr.model import TranscriptUpdate
+from open_voice_agent.testing.fakes import FakeTTS
 from open_voice_agent.transport.browser import BrowserVadSession, create_browser_app
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
 
@@ -187,6 +189,7 @@ def test_browser_server_starts_llm_after_final_transcript() -> None:
             model_factory=EnergyModel,
             asr_factory=RecordingAsr,
             llm_provider=FastLlm(),
+            tts_provider=FakeTTS(duration_ms=120),
         )
         runner = web.AppRunner(app)
         await runner.setup()
@@ -200,17 +203,37 @@ def test_browser_server_starts_llm_after_final_transcript() -> None:
                 await websocket.send_str(json.dumps(_hello()))
                 ready = await websocket.receive_json()
                 assert ready["llm"] == {"enabled": True}
+                assert ready["tts"] == {"enabled": True}
                 speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
                 silence = bytes(PCM_FRAME_BYTES * 20)
                 await websocket.send_bytes(speech + silence)
                 messages = []
-                while True:
+                audio_frame = None
+                assistant_final = None
+                while audio_frame is None or assistant_final is None:
                     payload = await websocket.receive_json()
                     messages.append(payload)
                     if payload.get("type") == "assistant" and payload.get("is_final"):
-                        break
+                        assistant_final = payload
+                    if payload.get("type") == "audio_frame":
+                        audio_frame = payload
                 assert any(item.get("text") == "你好" for item in messages if item["type"] == "transcript")
-                assert messages[-1]["text"] == "收到：你好"
+                assert assistant_final["text"] == "收到：你好"
+                assert audio_frame["encoding"] == "pcm_s16le"
+                await websocket.send_str(
+                    json.dumps(
+                        {
+                            "type": "playback_ack",
+                            "turn_id": audio_frame["turn_id"],
+                            "frame_id": audio_frame["frame_id"],
+                        }
+                    )
+                )
+                while True:
+                    payload = await websocket.receive_json()
+                    if payload.get("type") == "playback_state" and payload.get("played_frames") == 1:
+                        assert payload["played_text"] == "收到：你好"
+                        break
                 await websocket.close()
         finally:
             await runner.cleanup()
@@ -278,3 +301,26 @@ def test_browser_speech_start_cancels_active_llm_turn() -> None:
             await runner.cleanup()
 
     asyncio.run(scenario())
+
+
+def test_browser_rejects_tts_without_llm() -> None:
+    with pytest.raises(ValueError, match="requires an LLM"):
+        create_browser_app(model_factory=EnergyModel, tts_provider=FakeTTS())
+
+
+def test_browser_server_runner_passes_disabled_providers(monkeypatch) -> None:
+    from aiohttp import web
+
+    app = object()
+    calls = []
+    monkeypatch.setattr(browser_module, "create_browser_app", lambda *args, **kwargs: app)
+    monkeypatch.setattr(web, "run_app", lambda value, **kwargs: calls.append((value, kwargs)))
+
+    browser_module.run_browser_server("127.0.0.1", 9000)
+
+    assert calls == [(app, {"host": "127.0.0.1", "port": 9000, "print": None})]
+
+
+def test_browser_server_rejects_tts_without_llm(monkeypatch) -> None:
+    with pytest.raises(ValueError, match="requires --llm"):
+        browser_module.run_browser_server("127.0.0.1", 9000, enable_tts=True)

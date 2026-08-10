@@ -23,8 +23,8 @@ completes a fourth round without cross-round text or audio.
 - [ ] labeled noisy-speech replay corpus and threshold calibration;
 - [x] first real local streaming ASR adapter and browser partial/final transcript;
 - [x] first real streaming LLM adapter, warmup, browser output, and barge-in cancellation;
-- first real streaming TTS adapter;
-- browser playback acknowledgements;
+- [x] first real streaming TTS adapter;
+- [x] browser Web Audio playback and per-frame acknowledgements;
 - replay corpus and end-to-end latency timeline.
 
 ## v0.3 — Provider and Eval Kit
