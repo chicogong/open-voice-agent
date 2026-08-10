@@ -2,15 +2,16 @@
 
 ## v0.1 — Correct Turns
 
-- typed runtime events;
-- session and round lifecycle;
-- scoped cancellation;
-- stale-event isolation;
-- FakeASR, FakeLLM, and FakeTTS;
-- playback ledger;
-- deterministic interruption tests.
+- [x] typed runtime events;
+- [x] session and round lifecycle;
+- [x] scoped cancellation;
+- [x] stale-event isolation;
+- [x] FakeASR, FakeLLM, and FakeTTS;
+- [x] playback ledger;
+- [x] deterministic interruption tests.
 
-Demo: inject delays into fake LLM/TTS, interrupt three consecutive rounds, then complete a fourth round without stale text or audio.
+Demo: `uv run ova demo` injects delay, interrupts three consecutive rounds, then
+completes a fourth round without cross-round text or audio.
 
 ## v0.2 — Adaptive Conversation
 
@@ -44,4 +45,3 @@ Demo: inject delays into fake LLM/TTS, interrupt three consecutive rounds, then 
 - documented latency and quality baselines;
 - complete license and test-data provenance;
 - one non-demo application validated under sustained use.
-

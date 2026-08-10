@@ -42,3 +42,19 @@ created -> transcribing -> thinking -> speaking -> completed
 ```
 
 Terminal rounds cannot resume. Starting another round requires the previous one to be terminal. Late Provider events for a non-active round are rejected and counted.
+
+## Round execution
+
+`SessionRuntime` creates one `CancellationScope` per round. The scope owns the
+round task across ASR, LLM, TTS, and transport delivery. Interruption first marks
+the round terminal, then closes its playback ledger, then cancels only that
+scope. Provider output arriving after that point is counted and rejected before
+it reaches the audio sink.
+
+`PlaybackLedger` keeps three separate facts:
+
+1. generated audio came from TTS;
+2. sent audio returned successfully from the transport sink;
+3. played audio was explicitly acknowledged by the client.
+
+Only the third fact contributes to `played_text`.

@@ -1,0 +1,25 @@
+"""Audio units exchanged between TTS, playback, and transports."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class AudioFrame:
+    """One ordered, acknowledgeable unit of synthesized audio."""
+
+    round_id: str
+    frame_id: str
+    payload: bytes
+    duration_ms: int
+    text: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.round_id:
+            raise ValueError("round_id must not be empty")
+        if not self.frame_id:
+            raise ValueError("frame_id must not be empty")
+        if self.duration_ms <= 0:
+            raise ValueError("duration_ms must be positive")
+

@@ -14,7 +14,11 @@ uv run pytest --cov
 uv run ruff check .
 uv run mypy
 uv run ova info
+uv run ova demo
 ```
+
+The demo interrupts three consecutive rounds, completes a fourth, acknowledges
+its audio, and prints a machine-readable isolation summary.
 
 ## Documentation
 

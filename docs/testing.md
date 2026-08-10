@@ -32,3 +32,11 @@
 
 Latency targets are provisional until a reproducible real-provider baseline exists. Measurements must distinguish VAD endpoint, ASR final, LLM first token, first sentence, TTS first audio, server send, and client playback acknowledgement.
 
+## Automated v0.1 scenarios
+
+The unit suite currently proves normal completion, interruption during ASR,
+three consecutive interruptions followed by clean completion, rejection of a
+late TTS frame, generated/sent/played accounting, idempotent playback ACK,
+empty ASR output, LLM failure, external task cancellation, and session close.
+
+Run the executable acceptance scenario with `uv run ova demo`.
