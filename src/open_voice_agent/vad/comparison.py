@@ -8,7 +8,6 @@ from typing import Any
 
 from open_voice_agent.vad.evaluation import validate_wave
 from open_voice_agent.vad.model_store import sha256_file
-from open_voice_agent.vad.policy import AdaptiveVadPolicy
 from open_voice_agent.vad.processor import VadProcessor
 from open_voice_agent.vad.profiles import COMPARISON_PROFILES, VadProfile
 from open_voice_agent.vad.silero import SileroVadOnnx
@@ -35,6 +34,7 @@ class VadComparisonResult:
     extra_audio_ms: int
     segments: tuple[dict[str, int], ...]
     unsupported_parameters: tuple[str, ...]
+    policy_diagnostics: dict[str, Any]
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -49,8 +49,10 @@ def compare_vad(
     for model_spec in models:
         checksum = sha256_file(model_spec.path)
         for profile in profiles:
-            processor = VadProcessor(SileroVadOnnx(model_spec.path), AdaptiveVadPolicy(profile.config))
+            policy = profile.build_policy()
+            processor = VadProcessor(SileroVadOnnx(model_spec.path), policy)
             report = validate_wave(wav_path, processor)
+            diagnostics = getattr(policy, "diagnostics", {})
             results.append(
                 VadComparisonResult(
                     model=model_spec.label,
@@ -66,6 +68,7 @@ def compare_vad(
                     extra_audio_ms=report.extra_audio_ms,
                     segments=tuple(asdict(segment) for segment in report.segments),
                     unsupported_parameters=profile.unsupported_parameters,
+                    policy_diagnostics=dict(diagnostics),
                 )
             )
     return tuple(results)

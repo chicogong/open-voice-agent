@@ -67,4 +67,5 @@ uv run ova vad compare sample.wav \
 
 The output includes model-positive frame coverage, selected audio duration,
 extra context duration, segment boundaries, model checksum, and unsupported
-profile parameters.
+profile parameters. The dynamic profile also reports final energy level, hit
+counters, and every promotion reason.

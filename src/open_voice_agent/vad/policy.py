@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
+from typing import Protocol
 
 from open_voice_agent.vad.frame import PCM_FRAME_MS, PcmFrame
 
@@ -61,6 +62,15 @@ class VadEvent:
     noise_floor_dbfs: float
     speech_duration_ms: int
     pre_roll: tuple[PcmFrame, ...] = ()
+
+
+class VadEndpointPolicy(Protocol):
+    @property
+    def state(self) -> VadState: ...
+
+    def process(self, frame: PcmFrame, probability: float) -> VadEvent | None: ...
+
+    def reset(self) -> None: ...
 
 
 class AdaptiveVadPolicy:

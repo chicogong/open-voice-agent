@@ -76,3 +76,8 @@ Model state and policy state reset together between independent streams.
 Endpoint behavior is selected through named profiles. The production default
 remains `responsive`; historical parameter sets are evaluation-only controls.
 They do not silently change runtime behavior.
+
+`historical-dynamic` adds an evaluation-only monotonic energy-promotion
+controller. It records strong segments and continuous loud-speech hits, then
+changes the next utterance's start ratio. It does not include DRC or injected
+noise, because replay showed that preprocessing can remove quiet speech.

@@ -60,6 +60,12 @@ def test_real_model_compares_all_parameter_profiles() -> None:
         (VadModelSpec(label="model", path=Path(MODEL_PATH or "")),),
     )
 
-    assert [result.profile for result in results] == ["responsive", "historical-base", "historical-promoted"]
+    assert [result.profile for result in results] == [
+        "responsive",
+        "historical-base",
+        "historical-promoted",
+        "historical-dynamic",
+    ]
     assert all(result.segment_count > 0 for result in results)
     assert all(result.model_speech_coverage > 0.95 for result in results)
+    assert results[-1].policy_diagnostics["final_level"] >= 1

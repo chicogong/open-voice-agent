@@ -1,6 +1,7 @@
 from open_voice_agent.vad.profiles import (
     COMPARISON_PROFILES,
     HISTORICAL_BASE_PROFILE,
+    HISTORICAL_DYNAMIC_PROFILE,
     HISTORICAL_PROMOTED_PROFILE,
     RESPONSIVE_PROFILE,
 )
@@ -26,8 +27,10 @@ def test_comparison_profiles_preserve_effective_frame_aligned_parameters() -> No
 
     assert promoted.start_ratio == 0.3
     assert "energy promotion controller" in HISTORICAL_PROMOTED_PROFILE.unsupported_parameters
+    assert HISTORICAL_DYNAMIC_PROFILE.policy_factory is not None
     assert [profile.name for profile in COMPARISON_PROFILES] == [
         "responsive",
         "historical-base",
         "historical-promoted",
+        "historical-dynamic",
     ]

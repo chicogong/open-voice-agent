@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from open_voice_agent.vad.policy import AdaptiveVadConfig
+from open_voice_agent.vad.dynamic import HistoricalDynamicVadPolicy
+from open_voice_agent.vad.policy import AdaptiveVadConfig, AdaptiveVadPolicy, VadEndpointPolicy
 
 
 @dataclass(frozen=True, slots=True)
@@ -13,6 +15,12 @@ class VadProfile:
     description: str
     config: AdaptiveVadConfig
     unsupported_parameters: tuple[str, ...] = ()
+    policy_factory: Callable[[], VadEndpointPolicy] | None = None
+
+    def build_policy(self) -> VadEndpointPolicy:
+        if self.policy_factory is not None:
+            return self.policy_factory()
+        return AdaptiveVadPolicy(self.config)
 
 
 RESPONSIVE_PROFILE = VadProfile(
@@ -60,4 +68,22 @@ HISTORICAL_PROMOTED_PROFILE = VadProfile(
     ),
 )
 
-COMPARISON_PROFILES = (RESPONSIVE_PROFILE, HISTORICAL_BASE_PROFILE, HISTORICAL_PROMOTED_PROFILE)
+HISTORICAL_DYNAMIC_PROFILE = VadProfile(
+    name="historical-dynamic",
+    description="Historical energy-hit promotion with independently implemented endpoint behavior.",
+    config=HISTORICAL_BASE_PROFILE.config,
+    unsupported_parameters=(
+        "DRC thresholds -32/-25/-22/-20 dBFS",
+        "noise weights 0.005/0.02",
+        "pre-roll frames in strong-segment statistics",
+        "remote overrides",
+    ),
+    policy_factory=lambda: HistoricalDynamicVadPolicy(HISTORICAL_BASE_PROFILE.config),
+)
+
+COMPARISON_PROFILES = (
+    RESPONSIVE_PROFILE,
+    HISTORICAL_BASE_PROFILE,
+    HISTORICAL_PROMOTED_PROFILE,
+    HISTORICAL_DYNAMIC_PROFILE,
+)

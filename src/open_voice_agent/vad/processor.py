@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
-from open_voice_agent.vad.policy import AdaptiveVadPolicy, VadEvent
+from open_voice_agent.vad.policy import AdaptiveVadPolicy, VadEndpointPolicy, VadEvent
 
 
 class VadProcessor:
-    def __init__(self, model: VadProbabilityModel, policy: AdaptiveVadPolicy | None = None) -> None:
+    def __init__(self, model: VadProbabilityModel, policy: VadEndpointPolicy | None = None) -> None:
         self.model = model
         self.policy = policy or AdaptiveVadPolicy()
 

@@ -67,18 +67,20 @@ overlapping speakers, changing background noise, and barge-in.
 
 ## Historical parameter comparison
 
-Three evaluation-only endpoint profiles are available:
+Four evaluation-only endpoint profiles are available:
 
 | Profile | Start | End | Minimum speech | Pre-roll | Energy gate |
 |---|---|---|---:|---:|---|
 | `responsive` | 160ms, ratio 0.6 | 640ms, ratio 0.0 | 320ms | 192ms | adaptive noise floor + 8dB |
 | `historical-base` | 512ms, ratio 0.1 | effective 672ms, ratio 0.1 | effective 1024ms | effective 704ms | disabled |
 | `historical-promoted` | 512ms, ratio 0.3 | effective 672ms, ratio 0.1 | effective 1024ms | effective 704ms | disabled |
+| `historical-dynamic` | 512ms, ratio 0.1→0.3 after promotion | effective 672ms, ratio 0.1 | effective 1024ms | effective 704ms | energy levels only |
 
 The historical millisecond values are represented at the actual 32ms frame
-precision. DRC, noise injection, remote overrides, and the energy-promotion
-controller are explicitly reported as unsupported; the comparison does not
-pretend to reproduce their effect.
+precision. The dynamic controller supports energy thresholds, two-hit
+promotion, 320/1024ms continuous-loud triggers, 512ms minimum strong segments,
+and probability threshold/ratio checks. DRC, noise injection, pre-roll in
+strong-segment statistics, and remote overrides remain explicitly unsupported.
 
 ### Official 60-second sample
 
@@ -90,9 +92,12 @@ the model probability was at least 0.5:
 | `responsive` | 7 | 56,352ms | 100% | 9,888ms |
 | `historical-base` | 7 | 57,984ms | 100% | 11,520ms |
 | `historical-promoted` | 7 | 57,792ms | 100% | 11,328ms |
+| `historical-dynamic` | 7 | 57,792ms | 100% | 11,328ms |
 
 On this sample the historical profiles retained 1,440–1,632ms more audio than
-the responsive profile without increasing model-positive frame coverage.
+the responsive profile without increasing model-positive frame coverage. The
+dynamic profile promoted from level 0 to level 3, but produced the same output
+as the static promoted profile because DRC was not present.
 
 ### Acoustic controls
 
@@ -104,7 +109,7 @@ The matrix was also executed with three model binaries and three profiles:
 - macOS `Tingting` synthesized Mandarin long and short utterances, each with
   one second of inserted silence before and after speech.
 
-Silence, noise, and tone produced zero segments in all 27 model/profile
+Silence, noise, and tone produced zero segments in all 36 model/profile
 combinations. For the official model, speech results were:
 
 | Scenario | Profile | Segment | Selected audio | Coverage | Extra context |
@@ -112,10 +117,50 @@ combinations. For the official model, speech results were:
 | long utterance | `responsive` | 896–9,312ms | 8,416ms | 100% | 1,312ms |
 | long utterance | `historical-base` | 352–9,280ms | 8,928ms | 100% | 1,824ms |
 | long utterance | `historical-promoted` | 448–9,280ms | 8,832ms | 100% | 1,728ms |
+| long utterance | `historical-dynamic` | 352–9,280ms | 8,928ms | 100% | 1,824ms |
 | short “你好” | `responsive` | 864–2,112ms | 1,248ms | 100% | 768ms |
 | short “你好” | `historical-base` | 320–2,080ms | 1,760ms | 100% | 1,280ms |
 | short “你好” | `historical-promoted` | 416–2,144ms | 1,728ms | 100% | 1,248ms |
+| short “你好” | `historical-dynamic` | 320–2,080ms | 1,760ms | 100% | 1,280ms |
 
 These controls show behavior and regression differences, not human speech
 accuracy. Synthesized speech and model probabilities are not a substitute for
 manually labeled microphone recordings.
+
+### Level-promotion stress cases
+
+The official model and all four profiles were replayed against the Mandarin
+long utterance attenuated by 12, 24, and 36dB, mixed with deterministic noise
+at SNR 10, 0, and -5dB, and arranged as a loud utterance followed by a quiet
+short utterance.
+
+- all profiles selected one segment and covered 100% of model-positive frames
+  at each fixed attenuation and noise level;
+- dynamic promotion reached level 2 at -12dB and stayed at level 0 at -24 and
+  -36dB;
+- noisy speech promoted to level 3 at SNR 10, 0, and -5dB;
+- dynamic output matched the base profile in these single-utterance cases,
+  because promotion changes future start behavior rather than past audio;
+- the loud-then-quiet stream promoted to level 3 but still matched the base
+  profile's 10,432ms selected duration and 2,880ms extra context.
+
+The controller therefore works and is observable, but this corpus shows no
+detection benefit from promotion alone.
+
+### DRC rejection experiment
+
+The historical downward-expander behavior was executed locally as an
+evaluation dependency, without copying it into this repository. Four threshold
+and noise-weight levels were compared with raw input:
+
+| Scenario | Raw model-positive frames | Level 0 | Level 1 | Level 2 | Level 3 |
+|---|---:|---:|---:|---:|---:|
+| speech attenuated 24dB | 223 | 163 | 0 | 0 | 0 |
+| speech attenuated 36dB | 226 | 0 | 0 | 0 | 0 |
+| speech at SNR 0dB | 215 | 215 | 212 | 212 | 214 |
+| speech at SNR -5dB | 189 | 204 | 204 | 204 | 205 |
+| short “你好” | 15 | 14 | 14 | 14 | 15 |
+
+DRC improved model-positive frames in the -5dB noise case, but erased quiet
+speech at the promoted thresholds. It is therefore rejected from the default
+pipeline until a labeled corpus can tune or replace it safely.
