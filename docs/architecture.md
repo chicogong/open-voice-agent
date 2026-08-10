@@ -32,10 +32,6 @@ flowchart LR
 | `PlaybackBuffer` | audio frames, backpressure, fade-out | LLM history |
 | `PlaybackLedger` | sent/acknowledged duration and played text | audio synthesis |
 
-## Clean-room boundary
-
-The project may use public documentation, permissively licensed dependencies, independently written tests, and behavior learned from operating voice systems. It must not copy source, constants, internal protocol fields, infrastructure, metrics names, or configuration from the former proprietary `trtc-ai` repository.
-
 ## Initial state model
 
 ```text
@@ -46,4 +42,3 @@ created -> transcribing -> thinking -> speaking -> completed
 ```
 
 Terminal rounds cannot resume. Starting another round requires the previous one to be terminal. Late Provider events for a non-active round are rejected and counted.
-
