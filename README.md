@@ -97,6 +97,7 @@ diagnostics transport has no authentication or TLS.
 | Validate one WAV with ASR | `uv run ova asr validate sample.wav` |
 | Measure one LLM prompt | `uv run ova llm validate "Answer briefly: hello"` |
 | Measure TTS and write a WAV | `uv run ova tts validate "Hello"` |
+| Verify a replay corpus | `uv run ova replay check manifest.json` |
 
 ## Python integration (experimental)
 

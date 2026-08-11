@@ -52,6 +52,9 @@ Browser protocol tests compare all 11 typed server messages against a checked-in
 v1 golden JSON fixture and reject malformed Session events before serialization.
 Replay manifest tests enforce schema version, safe relative paths, unique case
 IDs, SHA-256 integrity, provenance, license, classification, and outcomes.
+Manifest-runner tests exercise stereo 48kHz WAV normalization, completed and
+no-speech outcomes, transcript/segment assertions, fresh session ownership, and
+JSON, JUnit, and self-contained HTML rendering.
 
 Run the executable acceptance scenario with `uv run ova demo`.
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from open_voice_agent import __version__
+from open_voice_agent.evaluation import load_replay_manifest, verify_replay_audio
 from open_voice_agent.runtime.events import RoundState
 from open_voice_agent.runtime.session import SessionRuntime
 from open_voice_agent.testing import CollectingAudioSink, FakeASR, FakeLLM, FakeTTS
@@ -81,6 +82,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="LABEL=PATH",
         help="model label and local ONNX path; repeat for multiple models",
     )
+    replay_parser = subparsers.add_parser("replay", help="validate replay corpora and reports")
+    replay_commands = replay_parser.add_subparsers(dest="replay_command", required=True)
+    replay_check = replay_commands.add_parser(
+        "check", help="validate manifest provenance and every audio checksum"
+    )
+    replay_check.add_argument("manifest", type=Path)
     return parser
 
 
@@ -258,6 +265,19 @@ def run_asr_validation(wav_path: Path, model_dir: Path | None) -> dict[str, Any]
     return validate_asr_wave(wav_path, recognizer.create_stream()).as_dict()
 
 
+def run_replay_manifest_check(manifest_path: Path) -> dict[str, Any]:
+    manifest = load_replay_manifest(manifest_path)
+    for case in manifest.cases:
+        verify_replay_audio(manifest_path, case.audio)
+    return {
+        "schema_version": manifest.schema_version,
+        "corpus": {"name": manifest.corpus.name, "version": manifest.corpus.version},
+        "cases": len(manifest.cases),
+        "private_cases": sum(case.audio.classification == "private" for case in manifest.cases),
+        "verified": True,
+    }
+
+
 def main() -> None:
     args = build_parser().parse_args()
     if args.command == "info":
@@ -303,3 +323,5 @@ def main() -> None:
         print(json.dumps(run_vad_validation(args.wav, args.model), indent=2))
     elif args.command == "vad" and args.vad_command == "compare":
         print(json.dumps(run_vad_comparison(args.wav, args.model), indent=2))
+    elif args.command == "replay" and args.replay_command == "check":
+        print(json.dumps(run_replay_manifest_check(args.manifest), ensure_ascii=False, indent=2))

@@ -50,6 +50,9 @@ def test_build_parser_accepts_info() -> None:
     compare_args = build_parser().parse_args(["vad", "compare", "sample.wav", "--model", "old=model.onnx"])
     assert compare_args.vad_command == "compare"
     assert compare_args.model == ["old=model.onnx"]
+    replay_args = build_parser().parse_args(["replay", "check", "manifest.json"])
+    assert replay_args.replay_command == "check"
+    assert replay_args.manifest == Path("manifest.json")
 
 
 def test_info_command_prints_version(monkeypatch, capsys) -> None:
@@ -205,6 +208,21 @@ def test_vad_compare_command_prints_results(monkeypatch, capsys) -> None:
     main()
 
     assert '"profile": "responsive"' in capsys.readouterr().out
+
+
+def test_replay_check_command_prints_verification(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(
+        cli,
+        "run_replay_manifest_check",
+        lambda manifest: {"corpus": {"name": manifest.stem}, "cases": 2, "verified": True},
+    )
+    monkeypatch.setattr(sys, "argv", ["ova", "replay", "check", "controls.json"])
+
+    main()
+
+    output = capsys.readouterr().out
+    assert '"name": "controls"' in output
+    assert '"verified": true' in output
 
 
 def test_parse_vad_model_spec() -> None:

@@ -87,6 +87,7 @@ uv run ova browser --asr --llm --tts
 | 用一个 WAV 验证 ASR | `uv run ova asr validate sample.wav` |
 | 测量一次 LLM 请求 | `uv run ova llm validate "只回答两个字：你好"` |
 | 测量 TTS 并输出 WAV | `uv run ova tts validate "你好"` |
+| 校验 Replay Corpus | `uv run ova replay check manifest.json` |
 
 ## Python 接入（实验性）
 

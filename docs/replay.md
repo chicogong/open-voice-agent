@@ -31,11 +31,10 @@ LLM execution.
 
 ## What it does not prove
 
-Replay bypasses microphone capture, device-rate normalization, acoustic VAD,
-network jitter, and physical playback. Browser E2E and device testing remain
-separate gates. Runtime input remains an in-memory `ReplayUtterance`; the
-manifest below defines corpus identity and evidence but does not yet convert WAV
-files into frames or generate aggregate reports.
+Replay bypasses microphone capture, network jitter, and physical playback.
+Manifest execution does exercise device-rate/channel normalization, but acoustic
+VAD segmentation is optional and must be supplied through a segment counter.
+Browser E2E and device testing remain separate gates.
 
 ## Replay manifest v1
 
@@ -77,5 +76,52 @@ rejects paths outside the corpus directory.
 
 Private audio may be referenced locally with `classification: "private"` and
 `redistribution_allowed: false`; it must not be committed or included in
-generated artifacts. The next evaluation step is WAV-to-frame execution plus
-JSON/JUnit/HTML aggregate reports.
+generated artifacts. Reports redact private transcripts, responses, and error
+details by default. `include_private_text=True` is an explicit local-only opt-in;
+do not use it for CI or share the resulting artifacts.
+
+Verify the schema, provenance, paths, and every audio checksum without loading
+models:
+
+```bash
+uv run ova replay check path/to/manifest.json
+```
+
+## Executing a corpus
+
+`ManifestReplayRunner` verifies each WAV, streams it through the existing PCM
+normalizer, creates a fresh `AgentSession` per case, and uses
+`AgentSessionReplay`. The session factory is application-owned so the runner
+does not choose ASR, LLM, or TTS providers.
+
+```python
+from pathlib import Path
+
+from open_voice_agent import load_replay_manifest
+from open_voice_agent.evaluation.replay_runner import (
+    ManifestReplayRunner,
+    replay_report_html,
+    replay_report_json,
+    replay_report_junit,
+)
+
+manifest_path = Path("corpus/manifest.json")
+manifest = load_replay_manifest(manifest_path)
+report = await ManifestReplayRunner(
+    manifest_path,
+    manifest,
+    session_factory=create_session_for_case,
+    segment_counter=count_speech_segments,
+    environment={"model_set": "local-v1", "warmth": "warm"},
+).run()
+
+Path("report.json").write_text(replay_report_json(report), encoding="utf-8")
+Path("report.xml").write_text(replay_report_junit(report), encoding="utf-8")
+Path("report.html").write_text(replay_report_html(report), encoding="utf-8")
+```
+
+The JSON report is intended for further analysis, JUnit for CI, and the HTML is
+self-contained for local review. Reports include corpus identity, environment,
+per-case outcome, transcript, response, frame/audio counts, execution duration,
+errors, and expectation failures. They do not yet provide VAD false-start/miss
+metrics or latency percentiles.
