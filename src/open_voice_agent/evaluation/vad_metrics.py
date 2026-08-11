@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass
+from typing import Any
 
 from open_voice_agent.evaluation.replay_manifest import SpeechInterval
 from open_voice_agent.vad.evaluation import VadSegment
@@ -72,6 +73,34 @@ def percentile(values: tuple[int, ...], percentile_value: float) -> float | None
     ordered = sorted(values)
     rank = max(1, math.ceil(percentile_value * len(ordered)))
     return float(ordered[rank - 1])
+
+
+def summarize_vad_quality(
+    metrics: tuple[VadQualityMetrics, ...],
+) -> dict[str, Any] | None:
+    """Aggregate labeled cases while weighting coverage by speech duration."""
+    if not metrics:
+        return None
+    reference_ms = sum(item.reference_speech_ms for item in metrics)
+    overlap_ms = sum(item.overlap_ms for item in metrics)
+    endpoint_delays = tuple(
+        delay for item in metrics for delay in item.endpoint_delays_ms
+    )
+    return {
+        "labeled_cases": len(metrics),
+        "reference_segments": sum(item.reference_segments for item in metrics),
+        "detected_segments": sum(item.detected_segments for item in metrics),
+        "false_starts": sum(item.false_starts for item in metrics),
+        "missed_segments": sum(item.missed_segments for item in metrics),
+        "speech_coverage": overlap_ms / reference_ms if reference_ms else 1.0,
+        "false_positive_ms": sum(item.false_positive_ms for item in metrics),
+        "endpoint_delay_ms": {
+            "samples": len(endpoint_delays),
+            "p50": percentile(endpoint_delays, 0.50),
+            "p95": percentile(endpoint_delays, 0.95),
+            "p99": percentile(endpoint_delays, 0.99),
+        },
+    }
 
 
 def _endpoint_delay(reference: SpeechInterval, detected: tuple[VadSegment, ...]) -> int:

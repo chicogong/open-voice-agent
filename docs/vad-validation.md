@@ -108,6 +108,20 @@ Those quality claims require a separately licensed, labeled corpus covering
 quiet speech, far-field speech, short utterances, keyboard noise, music,
 overlapping speakers, changing background noise, and barge-in.
 
+Once every manifest case has reviewed `speech_intervals_ms`, run a standalone
+quality benchmark for any named profile:
+
+```bash
+uv run ova vad benchmark corpus/manifest.json \
+  --profile responsive \
+  --output-dir reports/responsive
+```
+
+Unlike `ova vad compare`, this command compares detected time intervals against
+independent labels. It refuses missing labels instead of treating model output
+as ground truth. The JUnit artifact proves successful execution; quality
+regression thresholds are not yet gates and should be compared from JSON.
+
 ## Historical parameter comparison
 
 Four evaluation-only endpoint profiles are available:

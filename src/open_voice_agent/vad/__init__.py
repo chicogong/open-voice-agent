@@ -13,7 +13,12 @@ from open_voice_agent.vad.policy import (
     VadState,
 )
 from open_voice_agent.vad.processor import VadProcessor
-from open_voice_agent.vad.profiles import COMPARISON_PROFILES, HISTORICAL_DYNAMIC_PROFILE, VadProfile
+from open_voice_agent.vad.profiles import (
+    COMPARISON_PROFILES,
+    HISTORICAL_DYNAMIC_PROFILE,
+    VadProfile,
+    get_vad_profile,
+)
 from open_voice_agent.vad.silero import SileroVadOnnx
 
 __all__ = [
@@ -43,5 +48,6 @@ __all__ = [
     "compare_vad",
     "detect_frames",
     "ensure_silero_model",
+    "get_vad_profile",
     "validate_wave",
 ]

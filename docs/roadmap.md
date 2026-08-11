@@ -58,6 +58,7 @@ Objective: make performance and behavior changes comparable rather than anecdota
 - [x] create a manifest-based replay corpus format with license/provenance fields;
 - [ ] label clean, quiet, far-field, noisy, short, barge-in, and backchannel audio;
 - [x] report false start, miss, endpoint delay, coverage, and interruption outcomes;
+- [x] execute fully labeled VAD manifests directly from the CLI with portable reports;
 - [x] execute manifest WAV cases through the shared Replay core;
 - [x] emit JSON, JUnit, and self-contained HTML reports;
 - [ ] report warm/cold P50, P95, and P99 latency by stage;

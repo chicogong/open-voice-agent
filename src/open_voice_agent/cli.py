@@ -16,11 +16,13 @@ from open_voice_agent.runtime.events import RoundState
 from open_voice_agent.runtime.session import SessionRuntime
 from open_voice_agent.testing import CollectingAudioSink, FakeASR, FakeLLM, FakeTTS
 from open_voice_agent.vad import (
+    COMPARISON_PROFILES,
     SileroVadOnnx,
     VadModelSpec,
     VadProcessor,
     compare_vad,
     ensure_silero_model,
+    get_vad_profile,
     validate_wave,
 )
 
@@ -81,6 +83,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="LABEL=PATH",
         help="model label and local ONNX path; repeat for multiple models",
+    )
+    benchmark_parser = vad_commands.add_parser(
+        "benchmark", help="measure a labeled replay corpus with one VAD profile"
+    )
+    benchmark_parser.add_argument("manifest", type=Path)
+    benchmark_parser.add_argument("--model", type=Path)
+    benchmark_parser.add_argument(
+        "--profile",
+        choices=[profile.name for profile in COMPARISON_PROFILES],
+        default="responsive",
+    )
+    benchmark_parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help="write vad-report.json, vad-report.xml, and vad-report.html",
     )
     replay_parser = subparsers.add_parser("replay", help="validate replay corpora and reports")
     replay_commands = replay_parser.add_subparsers(dest="replay_command", required=True)
@@ -152,6 +169,49 @@ def run_vad_comparison(wav_path: Path, model_values: list[str]) -> list[dict[str
     else:
         models = (VadModelSpec(label="official-v6.2.1", path=ensure_silero_model()),)
     return [result.as_dict() for result in compare_vad(wav_path, models)]
+
+
+def run_vad_benchmark(
+    manifest_path: Path,
+    model_path: Path | None,
+    profile_name: str,
+    output_dir: Path | None,
+) -> dict[str, Any]:
+    from open_voice_agent.evaluation.vad_corpus import (
+        VadCorpusRunner,
+        vad_corpus_report_html,
+        vad_corpus_report_json,
+        vad_corpus_report_junit,
+    )
+    from open_voice_agent.vad.model_store import sha256_file
+
+    manifest = load_replay_manifest(manifest_path)
+    verified_model = ensure_silero_model(model_path)
+    profile = get_vad_profile(profile_name)
+    processor = VadProcessor(SileroVadOnnx(verified_model), profile.build_policy())
+    report = VadCorpusRunner(
+        manifest_path,
+        manifest,
+        processor,
+        environment={
+            "model": str(verified_model),
+            "model_sha256": sha256_file(verified_model),
+            "profile": profile.name,
+        },
+    ).run()
+    result = report.as_dict()
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        artifacts = {
+            "json": output_dir / "vad-report.json",
+            "junit": output_dir / "vad-report.xml",
+            "html": output_dir / "vad-report.html",
+        }
+        artifacts["json"].write_text(vad_corpus_report_json(report), encoding="utf-8")
+        artifacts["junit"].write_text(vad_corpus_report_junit(report), encoding="utf-8")
+        artifacts["html"].write_text(vad_corpus_report_html(report), encoding="utf-8")
+        result["artifacts"] = {name: str(path) for name, path in artifacts.items()}
+    return result
 
 
 def run_browser(
@@ -323,5 +383,13 @@ def main() -> None:
         print(json.dumps(run_vad_validation(args.wav, args.model), indent=2))
     elif args.command == "vad" and args.vad_command == "compare":
         print(json.dumps(run_vad_comparison(args.wav, args.model), indent=2))
+    elif args.command == "vad" and args.vad_command == "benchmark":
+        result = run_vad_benchmark(
+            args.manifest,
+            args.model,
+            args.profile,
+            args.output_dir,
+        )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.command == "replay" and args.replay_command == "check":
         print(json.dumps(run_replay_manifest_check(args.manifest), ensure_ascii=False, indent=2))

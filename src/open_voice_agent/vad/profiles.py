@@ -87,3 +87,11 @@ COMPARISON_PROFILES = (
     HISTORICAL_PROMOTED_PROFILE,
     HISTORICAL_DYNAMIC_PROFILE,
 )
+
+
+def get_vad_profile(name: str) -> VadProfile:
+    for profile in COMPARISON_PROFILES:
+        if profile.name == name:
+            return profile
+    choices = ", ".join(profile.name for profile in COMPARISON_PROFILES)
+    raise ValueError(f"unknown VAD profile {name!r}; choose one of: {choices}")

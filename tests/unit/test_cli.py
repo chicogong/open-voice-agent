@@ -50,6 +50,20 @@ def test_build_parser_accepts_info() -> None:
     compare_args = build_parser().parse_args(["vad", "compare", "sample.wav", "--model", "old=model.onnx"])
     assert compare_args.vad_command == "compare"
     assert compare_args.model == ["old=model.onnx"]
+    benchmark_args = build_parser().parse_args(
+        [
+            "vad",
+            "benchmark",
+            "manifest.json",
+            "--profile",
+            "historical-base",
+            "--output-dir",
+            "reports",
+        ]
+    )
+    assert benchmark_args.manifest == Path("manifest.json")
+    assert benchmark_args.profile == "historical-base"
+    assert benchmark_args.output_dir == Path("reports")
     replay_args = build_parser().parse_args(["replay", "check", "manifest.json"])
     assert replay_args.replay_command == "check"
     assert replay_args.manifest == Path("manifest.json")
@@ -208,6 +222,29 @@ def test_vad_compare_command_prints_results(monkeypatch, capsys) -> None:
     main()
 
     assert '"profile": "responsive"' in capsys.readouterr().out
+
+
+def test_vad_benchmark_command_prints_summary(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(
+        cli,
+        "run_vad_benchmark",
+        lambda manifest, model, profile, output: {
+            "corpus": {"name": manifest.stem},
+            "summary": {"profile": profile},
+            "output": str(output),
+        },
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["ova", "vad", "benchmark", "controls.json", "--output-dir", "reports"],
+    )
+
+    main()
+
+    output = capsys.readouterr().out
+    assert '"name": "controls"' in output
+    assert '"profile": "responsive"' in output
 
 
 def test_replay_check_command_prints_verification(monkeypatch, capsys) -> None:

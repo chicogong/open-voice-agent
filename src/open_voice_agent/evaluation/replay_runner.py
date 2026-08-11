@@ -23,7 +23,7 @@ from open_voice_agent.evaluation.replay_manifest import (
 from open_voice_agent.evaluation.vad_metrics import (
     VadQualityMetrics,
     evaluate_vad_segments,
-    percentile,
+    summarize_vad_quality,
 )
 from open_voice_agent.runtime.agent_session import AgentSession
 from open_voice_agent.runtime.replay import AgentSessionReplay, ReplayTranscriptError, ReplayUtterance
@@ -88,26 +88,7 @@ class ReplaySuiteReport:
 
     def vad_summary(self) -> dict[str, object] | None:
         labeled = tuple(case.vad_metrics for case in self.cases if case.vad_metrics is not None)
-        if not labeled:
-            return None
-        reference_ms = sum(item.reference_speech_ms for item in labeled)
-        overlap_ms = sum(item.overlap_ms for item in labeled)
-        endpoint_delays = tuple(delay for item in labeled for delay in item.endpoint_delays_ms)
-        return {
-            "labeled_cases": len(labeled),
-            "reference_segments": sum(item.reference_segments for item in labeled),
-            "detected_segments": sum(item.detected_segments for item in labeled),
-            "false_starts": sum(item.false_starts for item in labeled),
-            "missed_segments": sum(item.missed_segments for item in labeled),
-            "speech_coverage": overlap_ms / reference_ms if reference_ms else 1.0,
-            "false_positive_ms": sum(item.false_positive_ms for item in labeled),
-            "endpoint_delay_ms": {
-                "samples": len(endpoint_delays),
-                "p50": percentile(endpoint_delays, 0.50),
-                "p95": percentile(endpoint_delays, 0.95),
-                "p99": percentile(endpoint_delays, 0.99),
-            },
-        }
+        return summarize_vad_quality(labeled)
 
 
 class ManifestReplayRunner:

@@ -1,9 +1,12 @@
+import pytest
+
 from open_voice_agent.vad.profiles import (
     COMPARISON_PROFILES,
     HISTORICAL_BASE_PROFILE,
     HISTORICAL_DYNAMIC_PROFILE,
     HISTORICAL_PROMOTED_PROFILE,
     RESPONSIVE_PROFILE,
+    get_vad_profile,
 )
 
 
@@ -34,3 +37,9 @@ def test_comparison_profiles_preserve_effective_frame_aligned_parameters() -> No
         "historical-promoted",
         "historical-dynamic",
     ]
+
+
+def test_get_vad_profile_resolves_names_and_rejects_unknown_values() -> None:
+    assert get_vad_profile("responsive") is RESPONSIVE_PROFILE
+    with pytest.raises(ValueError, match="unknown VAD profile.*historical-dynamic"):
+        get_vad_profile("missing")

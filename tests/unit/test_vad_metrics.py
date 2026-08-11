@@ -1,5 +1,5 @@
 from open_voice_agent.evaluation import SpeechInterval, evaluate_vad_segments
-from open_voice_agent.evaluation.vad_metrics import percentile
+from open_voice_agent.evaluation.vad_metrics import percentile, summarize_vad_quality
 from open_voice_agent.vad.evaluation import VadSegment
 
 
@@ -40,3 +40,4 @@ def test_vad_metrics_support_labeled_negative_controls_and_nearest_rank() -> Non
     assert percentile((), 0.95) is None
     assert percentile((10, 20, 30, 40), 0.50) == 20.0
     assert percentile((10, 20, 30, 40), 0.95) == 40.0
+    assert summarize_vad_quality(()) is None

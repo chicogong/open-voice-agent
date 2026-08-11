@@ -15,6 +15,7 @@ from `open_voice_agent` and covered by contract tests.
 | `AgentSession` | experimental core | transport-neutral streaming ASR/LLM/TTS turns, cancellation, playback, latency, and lifecycle |
 | `AgentSessionReplay` | experimental | deterministic canonical-frame replay through `AgentSession` |
 | `ManifestReplayRunner` | experimental evaluation | verified WAV corpus execution and JSON/JUnit/HTML reports |
+| `evaluation.vad_corpus.VadCorpusRunner` | experimental evaluation | labeled, standalone VAD benchmark without Agent providers |
 | `SessionRuntime` | compatibility core | batch-ASR input followed by the shared `AgentSession` response core |
 | `StreamingTurnCoordinator` | compatibility | deprecated import wrapper around `AgentSession` |
 | `AdaptiveVadPolicy`, `VadProcessor` | experimental | acoustic endpoint policy and replay evaluation |

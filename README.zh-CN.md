@@ -84,6 +84,7 @@ uv run ova browser --asr --llm --tts
 | 完整 ASR + LLM + TTS | `uv run ova browser --asr --llm --tts` |
 | 确定性打断 Demo | `uv run ova demo` |
 | 用一个 WAV 验证 VAD | `uv run ova vad validate sample.wav` |
+| 评测已标注 VAD Corpus | `uv run ova vad benchmark manifest.json --output-dir reports` |
 | 用一个 WAV 验证 ASR | `uv run ova asr validate sample.wav` |
 | 测量一次 LLM 请求 | `uv run ova llm validate "只回答两个字：你好"` |
 | 测量 TTS 并输出 WAV | `uv run ova tts validate "你好"` |

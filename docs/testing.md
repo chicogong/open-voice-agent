@@ -175,3 +175,19 @@ The output includes model-positive frame coverage, selected audio duration,
 extra context duration, segment boundaries, model checksum, and unsupported
 profile parameters. The dynamic profile also reports final energy level, hit
 counters, and every promotion reason.
+
+A manifest with reviewed `speech_intervals_ms` can be benchmarked directly,
+without constructing ASR, LLM, TTS, or an `AgentSession`:
+
+```bash
+uv run ova vad benchmark corpus/manifest.json \
+  --model /path/to/silero_vad.onnx \
+  --profile responsive \
+  --output-dir reports/responsive
+```
+
+The command writes JSON, JUnit XML, and self-contained HTML. It records the
+model path and SHA-256, endpoint profile, hardware, detected intervals,
+inference time, coverage, false-positive duration, false starts, misses, and
+endpoint-delay percentiles. It refuses a manifest containing an unlabeled case;
+use an explicit empty `speech_intervals_ms` array for a reviewed no-speech case.

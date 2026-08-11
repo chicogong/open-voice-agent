@@ -94,6 +94,7 @@ diagnostics transport has no authentication or TLS.
 | Full ASR + LLM + TTS | `uv run ova browser --asr --llm --tts` |
 | Deterministic interruption demo | `uv run ova demo` |
 | Validate one WAV with VAD | `uv run ova vad validate sample.wav` |
+| Benchmark a labeled VAD corpus | `uv run ova vad benchmark manifest.json --output-dir reports` |
 | Validate one WAV with ASR | `uv run ova asr validate sample.wav` |
 | Measure one LLM prompt | `uv run ova llm validate "Answer briefly: hello"` |
 | Measure TTS and write a WAV | `uv run ova tts validate "Hello"` |
