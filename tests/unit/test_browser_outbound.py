@@ -1,0 +1,89 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from open_voice_agent.protocol import (
+    AssistantCancelledMessage,
+    AssistantMessage,
+    AudioFrameMessage,
+    BrowserServerMessageError,
+    ErrorMessage,
+    FeatureStatus,
+    LatencyMessage,
+    LevelMessage,
+    PcmFormat,
+    PlaybackStateMessage,
+    ReadyMessage,
+    StoppedMessage,
+    TranscriptMessage,
+    VadEventMessage,
+    VadFormat,
+    session_event_to_browser_message,
+)
+
+
+def test_protocol_v1_all_outbound_messages_match_golden_payloads() -> None:
+    messages = [
+        ReadyMessage(
+            input=PcmFormat(48_000, 1, 2),
+            vad=VadFormat(16_000, 1, 512, 32),
+            asr=FeatureStatus(True),
+            llm=FeatureStatus(True),
+            tts=FeatureStatus(True),
+        ),
+        LevelMessage(10, 320, 0.25, 0.9, -31.2, "idle"),
+        VadEventMessage("speech_start", 160, 0.9, -20.0, -60.0, 0),
+        TranscriptMessage(1, "你好", False, 320),
+        AssistantMessage(1, "你", "你", False),
+        AssistantCancelledMessage(1, "user_speech"),
+        AudioFrameMessage(1, "f-1", "pcm_s16le", 24_000, 1, 2, 120, "AA=="),
+        PlaybackStateMessage(1, 120, 120, 0, 1, 1, 0, "", False),
+        LatencyMessage(1, {"speech_start": 0.0}, {"llm_ttft_ms": 250.5}, False),
+        ErrorMessage("offline", stage="llm"),
+        StoppedMessage(10, 320, 0.9),
+    ]
+
+    fixture = Path(__file__).parents[1] / "fixtures" / "browser_protocol_v1_server.json"
+    assert [message.as_dict() for message in messages] == json.loads(
+        fixture.read_text(encoding="utf-8")
+    )
+
+
+def test_protocol_error_golden_payload_remains_versioned() -> None:
+    assert ErrorMessage(
+        "unsupported protocol version: 2",
+        code="unsupported_protocol_version",
+        supported_versions=(1,),
+    ).as_dict() == {
+        "type": "error",
+        "protocol_version": 1,
+        "code": "unsupported_protocol_version",
+        "message": "unsupported protocol version: 2",
+        "supported_versions": [1],
+    }
+
+
+def test_session_events_are_validated_before_browser_serialization() -> None:
+    message = session_event_to_browser_message(
+        {
+            "type": "latency",
+            "turn_id": 2,
+            "milestones_ms": {"speech_start": 0},
+            "durations_ms": {"llm_ttft_ms": 12.5},
+            "interrupted": False,
+        }
+    )
+    assert message == LatencyMessage(
+        2,
+        {"speech_start": 0.0},
+        {"llm_ttft_ms": 12.5},
+        False,
+    )
+
+    with pytest.raises(BrowserServerMessageError, match="turn_id must be an integer"):
+        session_event_to_browser_message(
+            {"type": "assistant", "turn_id": True, "delta": "", "text": "", "is_final": False}
+        )
+    with pytest.raises(BrowserServerMessageError, match="unsupported session event"):
+        session_event_to_browser_message({"type": "unknown"})

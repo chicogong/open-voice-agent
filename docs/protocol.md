@@ -3,9 +3,10 @@
 ## Status and scope
 
 The local diagnostics endpoint is `GET /ws/vad`. Browser protocol v1 implements
-explicit handshake version negotiation and typed inbound control parsing. It
-remains experimental: most server event payloads are still constructed as
-dictionaries and compatibility is not frozen.
+explicit handshake version negotiation, typed inbound controls, and immutable
+typed models for every server message. The WebSocket edge serializes only these
+models; AgentSession events are validated before conversion. Protocol v1 is
+still experimental while the compatibility policy is exercised in releases.
 
 The transport is loopback-only by default and has no authentication or TLS.
 
@@ -101,6 +102,21 @@ have both occurred.
 5. Latency milestones are first-write-wins.
 6. Generated, sent, and played audio remain separate counters.
 
+## Protocol v1 compatibility rules
+
+- Existing message types, required fields, field meanings, and JSON value types
+  cannot be removed or changed within v1.
+- New optional fields are additive. A v1 client must ignore fields it does not
+  understand.
+- A new message type is additive only when an older client can safely ignore it;
+  otherwise it requires a new protocol version.
+- New required client fields, renamed fields, changed units, changed binary
+  encoding, or changed ordering guarantees require a new protocol version.
+- `ready.protocol_version` is authoritative for the connection. A mismatch
+  closes before audio is accepted.
+- The checked-in server-message golden fixture records the complete current v1
+  encoding; changes require an explicit compatibility review.
+
 ## Errors and close behavior
 
 - Invalid JSON, control order, type, or playback identity: a versioned `error`
@@ -116,14 +132,14 @@ Protocol v1 now has:
 - `protocol_version` in `hello`, `ready`, and `/health` discovery;
 - a server-supported version list and explicit incompatibility error;
 - typed dataclasses for `hello`, `stop`, `playback_started`, and `playback_ack`;
-- golden unit fixtures and a WebSocket incompatibility test.
+- typed models for all 11 outbound message types;
+- a checked-in golden JSON fixture, runtime-to-wire validation tests, and a
+  WebSocket incompatibility test;
+- explicit additive and incompatible change rules.
 
 Before declaring v1 stable:
 
-- define typed server-event payloads from one schema source;
-- add golden fixtures for every outbound message;
-- define additive versus incompatible field rules;
-- add a compatibility test that runs an older supported client fixture;
+- run the frozen v1 fixture against an independently versioned older client;
 - define binary envelopes before supporting multiple audio encodings.
 
 Until compatibility is frozen, the browser UI shipped in the same wheel is the

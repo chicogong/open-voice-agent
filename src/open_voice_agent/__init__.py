@@ -1,5 +1,16 @@
 """Open Voice Agent public package."""
 
+from open_voice_agent.evaluation import (
+    REPLAY_MANIFEST_SCHEMA_VERSION,
+    CorpusMetadata,
+    ReplayAudioSource,
+    ReplayCase,
+    ReplayExpectation,
+    ReplayManifest,
+    ReplayManifestError,
+    load_replay_manifest,
+    verify_replay_audio,
+)
 from open_voice_agent.runtime import (
     AgentSession,
     AgentSessionReplay,
@@ -30,22 +41,31 @@ __all__ = [
     "AudioFrame",
     "CancellationReport",
     "CancellationScope",
+    "CorpusMetadata",
     "EmptyTranscriptError",
     "InvalidTransitionError",
     "PlaybackInvariantError",
     "PlaybackLedger",
     "PlaybackSnapshot",
+    "REPLAY_MANIFEST_SCHEMA_VERSION",
+    "ReplayAudioSource",
+    "ReplayCase",
+    "ReplayExpectation",
+    "ReplayManifest",
+    "ReplayManifestError",
+    "ReplayResult",
+    "ReplayTranscriptError",
+    "ReplayUtterance",
     "RoundController",
     "RoundEvent",
     "RoundEventType",
     "RoundResult",
     "RoundSnapshot",
     "RoundState",
-    "ReplayResult",
-    "ReplayTranscriptError",
-    "ReplayUtterance",
-    "SessionRuntime",
     "SessionProviderError",
+    "SessionRuntime",
+    "load_replay_manifest",
+    "verify_replay_audio",
 ]
 
 __version__ = "0.1.0.dev0"

@@ -53,9 +53,9 @@ Acceptance:
 
 Objective: make performance and behavior changes comparable rather than anecdotal.
 
-- [ ] complete typed outbound wire messages and freeze protocol v1 compatibility;
-- [ ] add golden JSON fixtures and compatibility tests;
-- [ ] create a manifest-based replay corpus format with license/provenance fields;
+- [x] complete typed outbound wire messages and define protocol v1 compatibility rules;
+- [x] add a golden JSON fixture and runtime-to-wire compatibility tests;
+- [x] create a manifest-based replay corpus format with license/provenance fields;
 - [ ] label clean, quiet, far-field, noisy, short, barge-in, and backchannel audio;
 - [ ] report false start, miss, endpoint delay, coverage, and interruption outcomes;
 - [ ] emit JSON, JUnit, and self-contained HTML reports;

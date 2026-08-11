@@ -73,6 +73,11 @@ recognized `今天天气怎么么`, rendered a completed Qwen3 response, generat
 6.77 seconds of audio, acknowledged 5.12 seconds as played before the
 screenshot, and reported no console or page errors.
 
+The full cascade passed again after all 11 server messages moved to typed
+protocol-v1 models and edge validation. This rerun exercised the checked JSON
+shape through the bundled older client behavior, including transcript, streamed
+assistant text, base64 audio, latency, and playback acknowledgement.
+
 The protocol suite separately verifies:
 
 - same-origin HTML, JavaScript, worklet, health route, and WebSocket delivery;

@@ -1,0 +1,64 @@
+[
+  {
+    "type": "ready",
+    "protocol_version": 1,
+    "input": {"sample_rate": 48000, "channels": 1, "sample_width": 2},
+    "vad": {"sample_rate": 16000, "channels": 1, "frame_samples": 512, "frame_ms": 32},
+    "asr": {"enabled": true},
+    "llm": {"enabled": true},
+    "tts": {"enabled": true}
+  },
+  {
+    "type": "level",
+    "processed_frames": 10,
+    "audio_duration_ms": 320,
+    "probability": 0.25,
+    "peak_probability": 0.9,
+    "energy_dbfs": -31.2,
+    "state": "idle"
+  },
+  {
+    "type": "vad_event",
+    "event": "speech_start",
+    "at_ms": 160,
+    "probability": 0.9,
+    "energy_dbfs": -20.0,
+    "noise_floor_dbfs": -60.0,
+    "speech_duration_ms": 0
+  },
+  {"type": "transcript", "utterance_id": 1, "text": "你好", "is_final": false, "at_ms": 320},
+  {"type": "assistant", "turn_id": 1, "delta": "你", "text": "你", "is_final": false},
+  {"type": "assistant_cancelled", "turn_id": 1, "reason": "user_speech"},
+  {
+    "type": "audio_frame",
+    "turn_id": 1,
+    "frame_id": "f-1",
+    "encoding": "pcm_s16le",
+    "sample_rate": 24000,
+    "channels": 1,
+    "sample_width": 2,
+    "duration_ms": 120,
+    "payload": "AA=="
+  },
+  {
+    "type": "playback_state",
+    "turn_id": 1,
+    "generated_ms": 120,
+    "sent_ms": 120,
+    "played_ms": 0,
+    "generated_frames": 1,
+    "sent_frames": 1,
+    "played_frames": 0,
+    "played_text": "",
+    "interrupted": false
+  },
+  {
+    "type": "latency",
+    "turn_id": 1,
+    "milestones_ms": {"speech_start": 0.0},
+    "durations_ms": {"llm_ttft_ms": 250.5},
+    "interrupted": false
+  },
+  {"type": "error", "stage": "llm", "message": "offline"},
+  {"type": "stopped", "processed_frames": 10, "audio_duration_ms": 320, "peak_probability": 0.9}
+]

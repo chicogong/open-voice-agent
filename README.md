@@ -134,7 +134,7 @@ is described in [API and package design](docs/api-design.md).
 
 The current repository gate includes:
 
-- deterministic lifecycle, cancellation, playback, VAD, protocol, and adapter tests;
+- deterministic lifecycle, cancellation, playback, VAD, typed protocol, replay-manifest, and adapter tests;
 - strict Ruff and mypy checks;
 - at least 90% source coverage;
 - optional real-model gates for Silero, X-ASR, Ollama/Qwen3, and Kokoro;

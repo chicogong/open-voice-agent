@@ -48,6 +48,10 @@ LLM/TTS, immediate cross-task cancellation when TTS fails during a
 still-streaming LLM response, and no named task leak after 50 sequential turns.
 `AgentSessionReplay` tests feed pre-roll and live canonical frames through the
 same ASR/response/playback core and reject missing final transcripts before LLM.
+Browser protocol tests compare all 11 typed server messages against a checked-in
+v1 golden JSON fixture and reject malformed Session events before serialization.
+Replay manifest tests enforce schema version, safe relative paths, unique case
+IDs, SHA-256 integrity, provenance, license, classification, and outcomes.
 
 Run the executable acceptance scenario with `uv run ova demo`.
 

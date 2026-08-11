@@ -24,13 +24,27 @@ from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
 from open_voice_agent.llm import OllamaStreamingLlm
 from open_voice_agent.protocol import (
     PROTOCOL_VERSION,
+    AssistantCancelledMessage,
+    AudioFrameMessage,
     BrowserProtocolError,
+    BrowserServerMessage,
+    ErrorMessage,
+    FeatureStatus,
     HelloMessage,
+    LevelMessage,
+    PcmFormat,
     PlaybackAckMessage,
     PlaybackStartedMessage,
+    ReadyMessage,
+    ServerMessage,
     StopMessage,
+    StoppedMessage,
+    TranscriptMessage,
+    VadEventMessage,
+    VadFormat,
     parse_control_message,
     parse_hello_message,
+    session_event_to_browser_message,
 )
 from open_voice_agent.runtime.agent_session import (
     AgentSession,
@@ -56,7 +70,7 @@ Clock = Callable[[], int]
 
 @dataclass(frozen=True, slots=True)
 class SpeechStartAction:
-    message: dict[str, Any]
+    message: VadEventMessage
     pre_roll: tuple[PcmFrame, ...]
     at_ms: int
     observed_ns: int
@@ -71,13 +85,13 @@ class SpeechFrameAction:
 
 @dataclass(frozen=True, slots=True)
 class SpeechEndAction:
-    message: dict[str, Any] | None
+    message: VadEventMessage | None
     frame: PcmFrame | None
     at_ms: int
     observed_ns: int
 
 
-BrowserOutput = dict[str, Any] | SpeechStartAction | SpeechFrameAction | SpeechEndAction
+BrowserOutput = ServerMessage | SpeechStartAction | SpeechFrameAction | SpeechEndAction
 
 
 class BrowserVadSession:
@@ -109,25 +123,19 @@ class BrowserVadSession:
     def started(self) -> bool:
         return self._normalizer is not None
 
-    def start(self, message: HelloMessage) -> dict[str, Any]:
+    def start(self, message: HelloMessage) -> ReadyMessage:
         if self.started:
             raise ValueError("audio stream is already initialized")
         input_format = PcmInputFormat(message.sample_rate, message.channels, message.sample_width)
         self._normalizer = StreamingPcmNormalizer(input_format)
         self._processor = VadProcessor(self._model_factory())
-        return {
-            "type": "ready",
-            "protocol_version": PROTOCOL_VERSION,
-            "input": {
-                "sample_rate": message.sample_rate,
-                "channels": message.channels,
-                "sample_width": message.sample_width,
-            },
-            "vad": {"sample_rate": 16_000, "channels": 1, "frame_samples": 512, "frame_ms": 32},
-            "asr": {"enabled": self._asr_enabled},
-            "llm": {"enabled": self._llm_enabled},
-            "tts": {"enabled": self._tts_enabled},
-        }
+        return ReadyMessage(
+            input=PcmFormat(message.sample_rate, message.channels, message.sample_width),
+            vad=VadFormat(sample_rate=16_000, channels=1, frame_samples=512, frame_ms=32),
+            asr=FeatureStatus(self._asr_enabled),
+            llm=FeatureStatus(self._llm_enabled),
+            tts=FeatureStatus(self._tts_enabled),
+        )
 
     def push(self, data: bytes) -> list[BrowserOutput]:
         if not self.started or self._normalizer is None:
@@ -158,12 +166,11 @@ class BrowserVadSession:
             )
             self._speech_active = False
         messages.append(
-            {
-                "type": "stopped",
-                "processed_frames": self._processed_frames,
-                "audio_duration_ms": self._processed_frames * 32,
-                "peak_probability": round(self._peak_probability, 6),
-            }
+            StoppedMessage(
+                processed_frames=self._processed_frames,
+                audio_duration_ms=self._processed_frames * 32,
+                peak_probability=round(self._peak_probability, 6),
+            )
         )
         return messages
 
@@ -185,7 +192,7 @@ class BrowserVadSession:
                 self._speech_active = True
                 messages.append(
                     SpeechStartAction(
-                        message=self._vad_message(event, observed_ns),
+                        message=self._vad_message(event),
                         pre_roll=event.pre_roll,
                         at_ms=at_ms,
                         observed_ns=observed_ns,
@@ -194,7 +201,7 @@ class BrowserVadSession:
             elif event is not None and event.type is VadEventType.SPEECH_END:
                 messages.append(
                     SpeechEndAction(
-                        message=self._vad_message(event, observed_ns),
+                        message=self._vad_message(event),
                         frame=frame if self._speech_active else None,
                         at_ms=at_ms,
                         observed_ns=observed_ns,
@@ -204,34 +211,31 @@ class BrowserVadSession:
             elif self._speech_active:
                 messages.append(SpeechFrameAction(frame, at_ms, observed_ns))
             elif event is not None:
-                messages.append(self._vad_message(event, observed_ns))
+                messages.append(self._vad_message(event))
 
         if self._processed_frames - self._last_reported_frame >= LEVEL_REPORT_FRAMES:
             self._last_reported_frame = self._processed_frames
             messages.append(
-                {
-                    "type": "level",
-                    "processed_frames": self._processed_frames,
-                    "audio_duration_ms": self._processed_frames * 32,
-                    "probability": round(latest_probability, 6),
-                    "peak_probability": round(self._peak_probability, 6),
-                    "energy_dbfs": round(latest_energy, 2),
-                    "state": self._processor.policy.state.value,
-                }
+                LevelMessage(
+                    processed_frames=self._processed_frames,
+                    audio_duration_ms=self._processed_frames * 32,
+                    probability=round(latest_probability, 6),
+                    peak_probability=round(self._peak_probability, 6),
+                    energy_dbfs=round(latest_energy, 2),
+                    state=self._processor.policy.state.value,
+                )
             )
         return messages
 
-    def _vad_message(self, event: VadEvent, observed_ns: int) -> dict[str, Any]:
-        return {
-            "type": "vad_event",
-            "event": event.type.value,
-            "at_ms": event.frame_sequence * 32,
-            "probability": round(event.probability, 6),
-            "energy_dbfs": round(event.energy_dbfs, 2),
-            "noise_floor_dbfs": round(event.noise_floor_dbfs, 2),
-            "speech_duration_ms": event.speech_duration_ms,
-            "_observed_ns": observed_ns,
-        }
+    def _vad_message(self, event: VadEvent) -> VadEventMessage:
+        return VadEventMessage(
+            event=event.type.value,
+            at_ms=event.frame_sequence * 32,
+            probability=round(event.probability, 6),
+            energy_dbfs=round(event.energy_dbfs, 2),
+            noise_floor_dbfs=round(event.noise_floor_dbfs, 2),
+            speech_duration_ms=event.speech_duration_ms,
+        )
 
 def _browser_asset(name: str) -> str:
     return files("open_voice_agent.browser").joinpath(name).read_text(encoding="utf-8")
@@ -325,38 +329,40 @@ def create_browser_app(
         speech_start_ns: int | None = None
         speech_end_ns: int | None = None
 
-        async def emit(payload: dict[str, object]) -> None:
+        async def emit(message: BrowserServerMessage) -> None:
             async with send_lock:
                 if not socket.closed:
-                    await socket.send_json(payload)
+                    await socket.send_json(message.as_dict())
+
+        async def emit_session(payload: dict[str, object]) -> None:
+            await emit(session_event_to_browser_message(payload))
 
         async def emit_audio(frame: AudioFrame) -> None:
             await emit(
-                {
-                    "type": "audio_frame",
-                    "turn_id": int(str(frame.round_id).removeprefix("browser-turn-")),
-                    "frame_id": frame.frame_id,
-                    "encoding": "pcm_s16le",
-                    "sample_rate": frame.sample_rate,
-                    "channels": frame.channels,
-                    "sample_width": frame.sample_width,
-                    "duration_ms": frame.duration_ms,
-                    "payload": base64.b64encode(frame.payload).decode("ascii"),
-                }
+                AudioFrameMessage(
+                    turn_id=int(str(frame.round_id).removeprefix("browser-turn-")),
+                    frame_id=frame.frame_id,
+                    encoding="pcm_s16le",
+                    sample_rate=frame.sample_rate,
+                    channels=frame.channels,
+                    sample_width=frame.sample_width,
+                    duration_ms=frame.duration_ms,
+                    payload=base64.b64encode(frame.payload).decode("ascii"),
+                )
             )
 
         async def reject_protocol(error: BrowserProtocolError, *, close_code: int = 1003) -> None:
-            await emit(error.as_message())
+            await emit(
+                ErrorMessage(
+                    code=error.code,
+                    message=str(error),
+                    supported_versions=error.supported_versions,
+                )
+            )
             await socket.close(code=close_code, message=b"invalid protocol message")
 
         async def reject_provider(error: SessionProviderError) -> None:
-            await emit(
-                {
-                    "type": "error",
-                    "stage": error.stage.value,
-                    "message": str(error),
-                }
-            )
+            await emit(ErrorMessage(stage=error.stage.value, message=str(error)))
             await socket.close(code=1011, message=b"provider failure")
 
         agent_session = (
@@ -364,7 +370,7 @@ def create_browser_app(
                 f"browser-{next(session_ids)}",
                 asr=resolved_asr_provider,
                 llm=llm_provider,
-                emit=emit,
+                emit=emit_session,
                 tts=tts_provider,
                 emit_audio=emit_audio if tts_provider is not None else None,
                 provider_lifecycle=provider_lifecycle,
@@ -382,13 +388,12 @@ def create_browser_app(
         ) -> None:
             nonlocal speech_start_ns, speech_end_ns
             await emit(
-                {
-                    "type": "transcript",
-                    "utterance_id": transcript.utterance_id,
-                    "text": transcript.text,
-                    "is_final": transcript.is_final,
-                    "at_ms": at_ms,
-                }
+                TranscriptMessage(
+                    utterance_id=transcript.utterance_id,
+                    text=transcript.text,
+                    is_final=transcript.is_final,
+                    at_ms=at_ms,
+                )
             )
             if (
                 agent_session is not None
@@ -418,15 +423,12 @@ def create_browser_app(
                         result = await agent_session.start_utterance(response.pre_roll)
                         if result.interrupted_turn_id is not None:
                             await emit(
-                                {
-                                    "type": "assistant_cancelled",
-                                    "turn_id": result.interrupted_turn_id,
-                                    "reason": "user_speech",
-                                }
+                                AssistantCancelledMessage(
+                                    turn_id=result.interrupted_turn_id,
+                                    reason="user_speech",
+                                )
                             )
-                        message = dict(response.message)
-                        message.pop("_observed_ns", None)
-                        await emit(message)
+                        await emit(response.message)
                         for transcript_update in result.transcripts:
                             await emit_transcript(
                                 transcript_update,
@@ -434,9 +436,7 @@ def create_browser_app(
                                 observed_ns=response.observed_ns,
                             )
                     else:
-                        message = dict(response.message)
-                        message.pop("_observed_ns", None)
-                        await emit(message)
+                        await emit(response.message)
                     continue
                 if isinstance(response, SpeechFrameAction):
                     if agent_session is not None:
@@ -451,9 +451,7 @@ def create_browser_app(
                 if isinstance(response, SpeechEndAction):
                     speech_end_ns = response.observed_ns
                     if response.message is not None:
-                        message = dict(response.message)
-                        message.pop("_observed_ns", None)
-                        await emit(message)
+                        await emit(response.message)
                     if agent_session is not None:
                         if response.frame is not None:
                             frame_update = agent_session.accept_audio(response.frame)
@@ -471,9 +469,6 @@ def create_browser_app(
                                 observed_ns=monotonic_ns(),
                             )
                     continue
-                observed_ns = response.pop("_observed_ns", None)
-                if not isinstance(observed_ns, int):
-                    observed_ns = monotonic_ns()
                 await emit(response)
 
         try:

@@ -71,10 +71,16 @@ def test_browser_session_emits_levels_and_endpoint_events() -> None:
     silence = bytes(PCM_FRAME_BYTES * 20)
     messages = session.push(speech + silence) + session.finish()
 
-    assert ready["type"] == "ready"
-    assert ready["vad"] == {"sample_rate": 16_000, "channels": 1, "frame_samples": 512, "frame_ms": 32}
+    ready_payload = ready.as_dict()
+    assert ready_payload["type"] == "ready"
+    assert ready_payload["vad"] == {
+        "sample_rate": 16_000,
+        "channels": 1,
+        "frame_samples": 512,
+        "frame_ms": 32,
+    }
     vad_messages = [
-        output.message
+        output.message.as_dict()
         for output in messages
         if isinstance(output, (SpeechStartAction, SpeechEndAction))
         and output.message is not None
@@ -83,7 +89,7 @@ def test_browser_session_emits_levels_and_endpoint_events() -> None:
         "speech_start",
         "speech_end",
     ]
-    assert messages[-1] == {
+    assert messages[-1].as_dict() == {
         "type": "stopped",
         "processed_frames": 26,
         "audio_duration_ms": 832,
@@ -99,12 +105,12 @@ def test_browser_session_emits_ordered_speech_actions_without_owning_asr() -> No
 
     outputs = session.push(speech + silence)
 
-    assert ready["asr"] == {"enabled": True}
+    assert ready.as_dict()["asr"] == {"enabled": True}
     assert isinstance(outputs[0], SpeechStartAction)
     assert outputs[0].pre_roll[0].sequence == 0
     assert any(isinstance(output, SpeechFrameAction) for output in outputs)
     assert isinstance(next(output for output in outputs if isinstance(output, SpeechEndAction)), SpeechEndAction)
-    assert not any(isinstance(output, dict) and output.get("type") == "transcript" for output in outputs)
+    assert not any(output.as_dict().get("type") == "transcript" for output in outputs if hasattr(output, "as_dict"))
 
 
 def test_browser_session_speech_action_timestamps_are_monotonic() -> None:
