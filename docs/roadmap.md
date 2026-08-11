@@ -14,6 +14,7 @@ Checked items are implemented in the repository; unchecked items are plans.
 - [x] streaming X-ASR, Ollama/Qwen3, and Kokoro adapters;
 - [x] browser barge-in cancellation and playback acknowledgements;
 - [x] monotonic turn timeline through browser playback completion;
+- [x] browser protocol v1 negotiation and typed inbound controls;
 - [x] deterministic, real-model, and Chromium test layers;
 - [x] English and Simplified Chinese README entrypoints.
 
@@ -46,7 +47,7 @@ Acceptance:
 
 Objective: make performance and behavior changes comparable rather than anecdotal.
 
-- [ ] add browser protocol v1 negotiation and typed wire messages;
+- [ ] complete typed outbound wire messages and freeze protocol v1 compatibility;
 - [ ] add golden JSON fixtures and compatibility tests;
 - [ ] create a manifest-based replay corpus format with license/provenance fields;
 - [ ] label clean, quiet, far-field, noisy, short, barge-in, and backchannel audio;

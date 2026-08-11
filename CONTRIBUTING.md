@@ -79,8 +79,9 @@ A change in one must not silently redefine the others.
 ## Protocol changes
 
 Update [Protocol](docs/protocol.md), server validation, browser handling, and
-contract tests together. Until protocol v1, client and server ship as one unit.
-After v1, incompatible fields require version negotiation and migration notes.
+contract tests together. Protocol v1 is implemented but not compatibility-frozen,
+so client and server still ship as one unit. Once compatibility is frozen,
+incompatible changes require a new negotiated version and migration notes.
 
 ## Test evidence language
 

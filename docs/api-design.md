@@ -54,13 +54,16 @@ class STTProvider(Protocol):
 Batch transcription can remain a separate optional protocol. It should not be
 named as if it represents the streaming runtime.
 
-### P1: dictionary protocol without a version
+### P1: outbound protocol types and compatibility
 
-Browser messages are currently assembled as dictionaries with string literals.
-There is no negotiated protocol version or centralized schema.
+Browser protocol v1 now negotiates its version and parses inbound handshake and
+control messages into typed dataclasses. Most outbound messages are still
+assembled as dictionaries with string literals, and v1 compatibility is not
+frozen.
 
-Target: typed message models, a `protocol_version` in `hello`/`ready`, explicit
-compatibility rules, and golden JSON contract tests. See [Protocol](protocol.md).
+Target: typed outbound models generated from one schema source, explicit
+additive/incompatible field rules, and golden JSON tests for every message. See
+[Protocol](protocol.md).
 
 ### P1: missing provider lifecycle and capabilities
 
@@ -141,7 +144,7 @@ download or configuration semantics.
 
 ## Migration sequence
 
-1. Add typed wire messages and protocol version without changing behavior.
+1. Complete typed outbound wire messages and freeze protocol v1 compatibility rules.
 2. Define streaming STT, LLM, TTS, sink, and provider capability contracts.
 3. Move turn coordination into a transport-independent `AgentSession`.
 4. Adapt the browser transport to the new session and delete the duplicate path.

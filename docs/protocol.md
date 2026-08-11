@@ -2,10 +2,10 @@
 
 ## Status and scope
 
-The local diagnostics endpoint is `GET /ws/vad`. The protocol is experimental
-and currently unversioned. This page documents the implemented behavior; the
-next incompatible change must introduce version negotiation before adding more
-clients.
+The local diagnostics endpoint is `GET /ws/vad`. Browser protocol v1 implements
+explicit handshake version negotiation and typed inbound control parsing. It
+remains experimental: most server event payloads are still constructed as
+dictionaries and compatibility is not frozen.
 
 The transport is loopback-only by default and has no authentication or TLS.
 
@@ -36,12 +36,14 @@ The first client message must be `hello`. Afterwards, only bounded binary audio,
 ### `hello`
 
 ```json
-{"type":"hello","sample_rate":48000,"channels":1,"sample_width":2}
+{"type":"hello","protocol_version":1,"sample_rate":48000,"channels":1,"sample_width":2}
 ```
 
 - `sample_width` must be `2` (little-endian PCM16).
 - Mono and stereo input are supported.
 - The declared format is immutable for the connection.
+- Unsupported or missing versions return `unsupported_protocol_version`, the
+  server's `supported_versions`, and close code `1003`.
 
 ### Binary audio
 
@@ -73,7 +75,7 @@ The server flushes input state, finalizes an active ASR utterance once, emits
 
 | Type | Purpose | Important fields |
 | --- | --- | --- |
-| `ready` | accepted input and enabled stages | `input`, `vad`, `asr`, `llm`, `tts` |
+| `ready` | accepted version, input, and enabled stages | `protocol_version`, `input`, `vad`, `asr`, `llm`, `tts` |
 | `level` | throttled signal telemetry | probability, peak, energy, VAD state |
 | `vad_event` | immediate speech boundary | event, audio-relative `at_ms`, probability |
 | `transcript` | replaceable partial or immutable final | utterance ID, text, `is_final` |
@@ -101,20 +103,28 @@ have both occurred.
 
 ## Errors and close behavior
 
-- Invalid JSON, control order, type, or playback identity: `error`, then close `1003`.
-- Invalid or oversized audio: `error`, then close `1009`.
+- Invalid JSON, control order, type, or playback identity: a versioned `error`
+  with a machine-readable `code`, then close `1003`.
+- Invalid or oversized audio: versioned `invalid_audio_chunk`, then close `1009`.
 - Cross-origin WebSocket upgrade: HTTP `403`.
 - Client disconnect: the active LLM/TTS task is cancelled and session state is discarded.
 
-## Versioning plan
+## Versioning status and next work
 
-Protocol v1 should add:
+Protocol v1 now has:
 
-- `protocol_version` in `hello` and `ready`;
-- a server-supported version range and explicit incompatibility error;
-- typed schema definitions generated from one source;
-- golden JSON fixtures and backward-compatibility tests;
-- optional binary audio envelopes before multiple encodings are supported.
+- `protocol_version` in `hello`, `ready`, and `/health` discovery;
+- a server-supported version list and explicit incompatibility error;
+- typed dataclasses for `hello`, `stop`, `playback_started`, and `playback_ack`;
+- golden unit fixtures and a WebSocket incompatibility test.
 
-Until v1 exists, the browser UI shipped in the same wheel is the only supported
-client and must be upgraded with the server.
+Before declaring v1 stable:
+
+- define typed server-event payloads from one schema source;
+- add golden fixtures for every outbound message;
+- define additive versus incompatible field rules;
+- add a compatibility test that runs an older supported client fixture;
+- define binary envelopes before supporting multiple audio encodings.
+
+Until compatibility is frozen, the browser UI shipped in the same wheel is the
+only supported client and must be upgraded with the server.

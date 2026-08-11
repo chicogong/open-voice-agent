@@ -28,6 +28,8 @@ const elements = {
   canvas: document.querySelector("#waveform"),
 };
 
+const BROWSER_PROTOCOL_VERSION = 1;
+
 let stream;
 let context;
 let capture;
@@ -178,6 +180,11 @@ function scheduleAudio(message) {
 
 function handleServerMessage(message) {
   if (message.type === "ready") {
+    if (message.protocol_version !== BROWSER_PROTOCOL_VERSION) {
+      setError(`协议版本不兼容：浏览器需要 v${BROWSER_PROTOCOL_VERSION}。`);
+      socket?.close(1002, "protocol version mismatch");
+      return;
+    }
     setConnection("正在监听", true);
     elements.sampleRate.textContent = `${message.input.sample_rate.toLocaleString()} Hz`;
     elements.start.disabled = true;
@@ -283,7 +290,13 @@ async function startListening() {
     const protocol = location.protocol === "https:" ? "wss" : "ws";
     socket = new WebSocket(`${protocol}://${location.host}/ws/vad`);
     socket.addEventListener("open", () => {
-      socket.send(JSON.stringify({ type: "hello", sample_rate: context.sampleRate, channels: 1, sample_width: 2 }));
+      socket.send(JSON.stringify({
+        type: "hello",
+        protocol_version: BROWSER_PROTOCOL_VERSION,
+        sample_rate: context.sampleRate,
+        channels: 1,
+        sample_width: 2,
+      }));
     });
     socket.addEventListener("message", (event) => handleServerMessage(JSON.parse(event.data)));
     socket.addEventListener("close", () => {

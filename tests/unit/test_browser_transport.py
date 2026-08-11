@@ -5,6 +5,7 @@ import pytest
 
 import open_voice_agent.transport.browser as browser_module
 from open_voice_agent.asr.model import TranscriptUpdate
+from open_voice_agent.protocol import parse_hello_message
 from open_voice_agent.testing.fakes import FakeTTS
 from open_voice_agent.transport.browser import BrowserVadSession, create_browser_app
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
@@ -36,15 +37,25 @@ class RecordingAsr:
 
 
 def _hello(**changes: object) -> dict[str, object]:
-    message: dict[str, object] = {"type": "hello", "sample_rate": 16_000, "channels": 1, "sample_width": 2}
+    message: dict[str, object] = {
+        "type": "hello",
+        "protocol_version": 1,
+        "sample_rate": 16_000,
+        "channels": 1,
+        "sample_width": 2,
+    }
     message.update(changes)
     return message
+
+
+def _parsed_hello(**changes: object):
+    return parse_hello_message(_hello(**changes))
 
 
 def test_browser_session_emits_levels_and_endpoint_events() -> None:
     session = BrowserVadSession(EnergyModel)
 
-    ready = session.start(_hello())
+    ready = session.start(_parsed_hello())
     speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
     silence = bytes(PCM_FRAME_BYTES * 20)
     messages = session.push(speech + silence) + session.finish()
@@ -72,7 +83,7 @@ def test_browser_session_feeds_vad_preroll_and_emits_partial_and_final_transcrip
         return stream
 
     session = BrowserVadSession(EnergyModel, asr_factory)
-    ready = session.start(_hello())
+    ready = session.start(_parsed_hello())
     speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
     silence = bytes(PCM_FRAME_BYTES * 20)
 
@@ -95,7 +106,7 @@ def test_browser_session_timestamps_speech_end_before_asr_finalization() -> None
         return now
 
     session = BrowserVadSession(EnergyModel, RecordingAsr, clock=clock)
-    session.start(_hello())
+    session.start(_parsed_hello())
     speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
     messages = session.push(speech + bytes(PCM_FRAME_BYTES * 20))
 
@@ -114,20 +125,18 @@ def test_browser_session_timestamps_speech_end_before_asr_finalization() -> None
         (_hello(sample_rate=True), "integer"),
     ],
 )
-def test_browser_session_rejects_invalid_hello(message: dict[str, object], error: str) -> None:
-    session = BrowserVadSession(EnergyModel)
-
+def test_browser_protocol_rejects_invalid_hello(message: dict[str, object], error: str) -> None:
     with pytest.raises(ValueError, match=error):
-        session.start(message)
+        parse_hello_message(message)
 
 
 def test_browser_session_rejects_protocol_misuse() -> None:
     session = BrowserVadSession(EnergyModel)
     with pytest.raises(ValueError, match="not initialized"):
         session.push(b"\x00\x00")
-    session.start(_hello())
+    session.start(_parsed_hello())
     with pytest.raises(ValueError, match="already initialized"):
-        session.start(_hello())
+        session.start(_parsed_hello())
     with pytest.raises(ValueError, match="exceeds"):
         session.push(bytes(256 * 1024 + 1))
     session.finish()
@@ -153,7 +162,11 @@ def test_aiohttp_server_serves_assets_and_streams_websocket() -> None:
         try:
             async with aiohttp.ClientSession() as client:
                 async with client.get(f"http://127.0.0.1:{port}/health") as response:
-                    assert await response.json() == {"status": "ok", "version": "0.1.0.dev0"}
+                    assert await response.json() == {
+                        "status": "ok",
+                        "version": "0.1.0.dev0",
+                        "browser_protocol_version": 1,
+                    }
                 async with client.get(f"http://127.0.0.1:{port}/") as response:
                     assert response.status == 200
                     assert "开始监听" in await response.text()
@@ -179,8 +192,26 @@ def test_aiohttp_server_serves_assets_and_streams_websocket() -> None:
 
                 invalid = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
                 await invalid.send_bytes(b"\x00\x00")
-                assert (await invalid.receive_json()) == {"type": "error", "message": "audio stream is not initialized"}
+                assert await invalid.receive_json() == {
+                    "type": "error",
+                    "protocol_version": 1,
+                    "code": "invalid_audio_chunk",
+                    "message": "audio stream is not initialized",
+                }
                 await invalid.close()
+
+                incompatible = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
+                await incompatible.send_str(json.dumps(_hello(protocol_version=2)))
+                assert await incompatible.receive_json() == {
+                    "type": "error",
+                    "protocol_version": 1,
+                    "code": "unsupported_protocol_version",
+                    "message": "unsupported protocol version: 2",
+                    "supported_versions": [1],
+                }
+                close_message = await incompatible.receive()
+                assert close_message.type is aiohttp.WSMsgType.CLOSE
+                assert close_message.data == 1003
 
                 async with client.get(
                     f"http://127.0.0.1:{port}/ws/vad",

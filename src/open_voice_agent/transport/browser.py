@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from time import monotonic_ns
@@ -16,6 +16,16 @@ from open_voice_agent import __version__
 from open_voice_agent.asr.model import StreamingAsr, TranscriptUpdate
 from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
 from open_voice_agent.llm import OllamaStreamingLlm, StreamingTurnCoordinator
+from open_voice_agent.protocol import (
+    PROTOCOL_VERSION,
+    BrowserProtocolError,
+    HelloMessage,
+    PlaybackAckMessage,
+    PlaybackStartedMessage,
+    StopMessage,
+    parse_control_message,
+    parse_hello_message,
+)
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.playback import PlaybackInvariantError
 from open_voice_agent.runtime.providers import LLMProvider, TTSProvider
@@ -25,8 +35,6 @@ from open_voice_agent.vad.model import VadProbabilityModel
 from open_voice_agent.vad.policy import VadEvent, VadEventType
 
 MAX_AUDIO_CHUNK_BYTES = 256 * 1024
-MIN_SAMPLE_RATE = 8_000
-MAX_SAMPLE_RATE = 192_000
 LEVEL_REPORT_FRAMES = 5
 
 ModelFactory = Callable[[], VadProbabilityModel]
@@ -64,27 +72,19 @@ class BrowserVadSession:
     def started(self) -> bool:
         return self._normalizer is not None
 
-    def start(self, message: Mapping[str, Any]) -> dict[str, Any]:
+    def start(self, message: HelloMessage) -> dict[str, Any]:
         if self.started:
             raise ValueError("audio stream is already initialized")
-        if message.get("type") != "hello":
-            raise ValueError("first message must have type 'hello'")
-
-        sample_rate = self._required_int(message, "sample_rate")
-        channels = self._required_int(message, "channels")
-        sample_width = self._required_int(message, "sample_width")
-        if not MIN_SAMPLE_RATE <= sample_rate <= MAX_SAMPLE_RATE:
-            raise ValueError(f"sample_rate must be between {MIN_SAMPLE_RATE} and {MAX_SAMPLE_RATE}")
-
-        input_format = PcmInputFormat(sample_rate, channels, sample_width)
+        input_format = PcmInputFormat(message.sample_rate, message.channels, message.sample_width)
         self._normalizer = StreamingPcmNormalizer(input_format)
         self._processor = VadProcessor(self._model_factory())
         return {
             "type": "ready",
+            "protocol_version": PROTOCOL_VERSION,
             "input": {
-                "sample_rate": sample_rate,
-                "channels": channels,
-                "sample_width": sample_width,
+                "sample_rate": message.sample_rate,
+                "channels": message.channels,
+                "sample_width": message.sample_width,
             },
             "vad": {"sample_rate": 16_000, "channels": 1, "frame_samples": 512, "frame_ms": 32},
             "asr": {"enabled": self._asr_factory is not None},
@@ -191,14 +191,6 @@ class BrowserVadSession:
             }
         )
 
-    @staticmethod
-    def _required_int(message: Mapping[str, Any], key: str) -> int:
-        value = message.get(key)
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise ValueError(f"{key} must be an integer")
-        return value
-
-
 def _browser_asset(name: str) -> str:
     return files("open_voice_agent.browser").joinpath(name).read_text(encoding="utf-8")
 
@@ -252,7 +244,9 @@ def create_browser_app(
         return web.Response(text=_browser_asset(name), content_type=allowed[name], headers=_security_headers())
 
     async def health(_: Any) -> Any:
-        return web.json_response({"status": "ok", "version": __version__})
+        return web.json_response(
+            {"status": "ok", "version": __version__, "browser_protocol_version": PROTOCOL_VERSION}
+        )
 
     async def websocket(request: Any) -> Any:
         origin = request.headers.get("Origin")
@@ -289,6 +283,10 @@ def create_browser_app(
                     "payload": base64.b64encode(frame.payload).decode("ascii"),
                 }
             )
+
+        async def reject_protocol(error: BrowserProtocolError, *, close_code: int = 1003) -> None:
+            await emit(error.as_message())
+            await socket.close(code=close_code, message=b"invalid protocol message")
 
         coordinator = (
             StreamingTurnCoordinator(
@@ -342,34 +340,41 @@ def create_browser_app(
                     try:
                         payload = json.loads(message.data)
                         if not isinstance(payload, dict):
-                            raise ValueError("text message must be a JSON object")
+                            raise BrowserProtocolError("invalid_message", "text message must be a JSON object")
                         if not session.started:
-                            await emit(session.start(payload))
-                        elif payload.get("type") == "stop":
+                            await emit(session.start(parse_hello_message(payload)))
+                            continue
+
+                        control = parse_control_message(payload)
+                        if isinstance(control, StopMessage):
                             await send_responses(session.finish())
                             await socket.close(code=1000, message=b"stream complete")
-                        elif payload.get("type") in {"playback_started", "playback_ack"} and coordinator is not None:
-                            turn_id = payload.get("turn_id")
-                            frame_id = payload.get("frame_id")
-                            if isinstance(turn_id, bool) or not isinstance(turn_id, int):
-                                raise ValueError(f"{payload.get('type')} turn_id must be an integer")
-                            if not isinstance(frame_id, str) or not frame_id:
-                                raise ValueError(f"{payload.get('type')} frame_id must be non-empty text")
-                            if payload.get("type") == "playback_started":
-                                await coordinator.acknowledge_playback_started(turn_id, frame_id)
-                            else:
-                                await coordinator.acknowledge_played(turn_id, frame_id)
+                        elif coordinator is None:
+                            raise BrowserProtocolError(
+                                "feature_unavailable", "playback controls require an active LLM/TTS pipeline"
+                            )
+                        elif isinstance(control, PlaybackStartedMessage):
+                            await coordinator.acknowledge_playback_started(control.turn_id, control.frame_id)
+                        elif isinstance(control, PlaybackAckMessage):
+                            await coordinator.acknowledge_played(control.turn_id, control.frame_id)
                         else:
-                            raise ValueError("unsupported control message after initialization")
-                    except (json.JSONDecodeError, ValueError, PlaybackInvariantError) as error:
-                        await emit({"type": "error", "message": str(error)})
-                        await socket.close(code=1003, message=b"invalid protocol message")
+                            raise BrowserProtocolError("unsupported_control", "unsupported control message")
+                    except BrowserProtocolError as error:
+                        await reject_protocol(error)
+                    except json.JSONDecodeError:
+                        await reject_protocol(BrowserProtocolError("invalid_json", "text message must be valid JSON"))
+                    except PlaybackInvariantError as error:
+                        await reject_protocol(BrowserProtocolError("invalid_playback", str(error)))
+                    except ValueError as error:
+                        await reject_protocol(BrowserProtocolError("invalid_message", str(error)))
                 elif message.type is WSMsgType.BINARY:
                     try:
                         await send_responses(session.push(message.data))
                     except ValueError as error:
-                        await emit({"type": "error", "message": str(error)})
-                        await socket.close(code=1009, message=b"invalid audio chunk")
+                        await reject_protocol(
+                            BrowserProtocolError("invalid_audio_chunk", str(error)),
+                            close_code=1009,
+                        )
                 elif message.type is WSMsgType.ERROR:
                     break
         finally:
