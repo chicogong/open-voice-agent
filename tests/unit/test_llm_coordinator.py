@@ -8,6 +8,8 @@ from open_voice_agent.testing.fakes import FakeLLM, FakeTTS
 
 
 class ControlledLlm:
+    capabilities = FakeLLM.capabilities
+
     def __init__(self) -> None:
         self.cancelled = 0
 
@@ -152,6 +154,8 @@ def test_coordinator_requires_both_tts_and_audio_emitter() -> None:
 
 def test_tts_error_is_reported_without_relabeling_it_as_llm_error() -> None:
     class BrokenTts:
+        capabilities = FakeTTS.capabilities
+
         async def synthesize(self, text, *, round_id):
             if text and round_id:
                 raise RuntimeError("synth failed")
@@ -184,6 +188,8 @@ def test_tts_error_is_reported_without_relabeling_it_as_llm_error() -> None:
 
 def test_provider_error_is_sent_as_llm_error() -> None:
     class BrokenLlm:
+        capabilities = FakeLLM.capabilities
+
         async def stream(self, transcript):
             if transcript:
                 raise RuntimeError("offline")

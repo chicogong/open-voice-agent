@@ -6,12 +6,12 @@ Open Voice Agent is a provider-neutral runtime. Its core owns conversation corre
 
 ## Current implementation boundary
 
-The diagram below is the intended ownership model. Today, the deterministic
-`SessionRuntime` uses the typed `RoundController`, while the executable browser
-pipeline uses `BrowserVadSession` plus `StreamingTurnCoordinator`. The latter
-already proves incremental ASR, LLM, TTS, playback, and latency, but the two
-paths must be unified before the Python API is called stable. See
-[API and package design](api-design.md).
+The diagram below is the intended ownership model. Today, connection-scoped
+`AgentSession` owns browser work after the final transcript: round state,
+LLM/TTS tasks, playback, latency, and interruption. `BrowserVadSession` still
+owns VAD and incremental ASR, while deterministic `SessionRuntime` owns the
+batch utterance path. These input paths must still converge before the Python
+API is called stable. See [API and package design](api-design.md).
 
 ```mermaid
 flowchart LR
@@ -33,6 +33,7 @@ flowchart LR
 
 | Component | Owns | Must not own |
 |---|---|---|
+| `AgentSession` | streaming response turns, round state, LLM/TTS tasks, playback, latency | WebSocket framing or VAD policy |
 | `SessionRuntime` | long-lived tasks, provider lifecycle, and session shutdown | current Provider implementation details |
 | `ProviderLifecycleManager` | stage validation, readiness, ownership, reverse close | provider selection or shared-resource policy |
 | `RoundController` | lifecycle, terminal states, stale-event rejection | WebSocket or audio buffers |
@@ -127,8 +128,8 @@ as replaceable `transcript` partials. On `speech_end`, trailing silence is fed
 once, the stream is finished, and one final transcript is emitted. A connection
 stop also finalizes an active utterance before returning totals.
 
-When the LLM is enabled, each WebSocket also owns one
-`StreamingTurnCoordinator`. A final transcript starts a numbered generation.
+When the LLM is enabled, each WebSocket also owns one `AgentSession`. A final
+transcript starts a numbered round through the shared `RoundController`.
 New `speech_start` cancels the active HTTP stream and invalidates the generation
 number, so a late chunk cannot enter the current turn. The TTS path
 incrementally extracts completed sentences, runs
@@ -141,6 +142,11 @@ The browser path also emits a first-write-wins monotonic turn timeline spanning
 VAD end, ASR final, LLM first text and sentence, TTS first PCM, server send,
 browser scheduled playback, and playback completion. Browser callbacks are
 measured when received by the server and do not claim physical speaker latency.
+
+LLM and TTS providers are application-scoped and borrowed by connection
+sessions. One shared `ProviderLifecycleManager` validates and warms them during
+application startup. Disconnect closes the connection session and its tasks,
+but not shared providers; application cleanup closes the manager.
 
 Unexpected origins, invalid control order, unsupported formats, and chunks over
 256KiB are rejected. The browser stops rather than silently dropping audio if

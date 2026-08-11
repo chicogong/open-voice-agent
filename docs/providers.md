@@ -5,8 +5,9 @@
 Provider capabilities, structural contracts, and the core
 `ProviderLifecycleManager` are implemented. `SessionRuntime` validates stage
 metadata, blocks work until declared warmup completes, and closes owned
-providers in reverse stage order. The executable browser pipeline has not yet
-migrated to this manager. These declarations are not a provider registry or
+providers in reverse stage order. The browser application shares one manager
+for LLM/TTS warmup across connection-scoped `AgentSession` instances; streaming
+ASR has not migrated yet. These declarations are not a provider registry or
 automatic selection system.
 
 ## Capability model
@@ -100,6 +101,12 @@ await runtime.close()
 - close runs TTS, LLM, then ASR, attempts every provider, and aggregates failures;
 - warmup and close are idempotent from the manager's perspective.
 
+`create_browser_app(...)` likewise borrows caller-supplied providers unless
+`own_providers=True`. The CLI server constructs its own providers and transfers
+ownership to the application. WebSocket sessions always borrow the shared
+application lifecycle, so one disconnect cannot close resources used by other
+connections.
+
 ## Rules for future adapters
 
 1. Capabilities describe tested behavior, not desired behavior.
@@ -117,5 +124,5 @@ The unified `AgentSession` should reuse this lifecycle behavior and:
 1. distinguish session-owned providers from explicitly shared application providers;
 2. close turn streams before session-owned providers;
 3. expose warmup/close failures as typed lifecycle events;
-4. use the same manager in browser, replay, and deterministic paths;
+4. add streaming ASR to the browser manager and reuse the same lifecycle boundary in replay;
 5. reject an adapter whose claimed capability fails its conformance test.

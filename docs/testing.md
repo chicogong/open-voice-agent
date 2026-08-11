@@ -41,6 +41,10 @@ empty ASR output, LLM failure, external task cancellation, and session close.
 Provider lifecycle tests additionally prove stage validation, readiness gates,
 concurrent-idempotent warmup/close, partial warmup retry, borrowed-resource
 protection, reverse close order, and aggregated close failures.
+`AgentSession` tests prove browser-independent round transitions, replacement
+turn cancellation, shared-provider warmup, connection-safe shutdown, playback
+accounting, and immediate cross-task cancellation when TTS fails during a
+still-streaming LLM response.
 
 Run the executable acceptance scenario with `uv run ova demo`.
 
@@ -103,6 +107,12 @@ uv run ova asr validate /path/to/pcm.wav --model-dir /path/to/x-asr-model
 
 The Chromium gate enables full transcription by adding `--asr` to the browser
 server and setting `OVA_EXPECT_ASR=1` for the E2E process.
+
+For the complete ASR + LLM + TTS gate, also start the server with `--llm
+--tts` and set `OVA_EXPECT_LLM=1` plus `OVA_EXPECT_TTS=1`. Use a single spoken
+utterance followed by sufficient silence. A looping or multi-utterance fixture
+can correctly barge-in-cancel playback and is not a valid fixture for the
+non-zero played-audio assertion.
 
 ## Streaming LLM model gate
 

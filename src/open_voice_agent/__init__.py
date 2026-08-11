@@ -1,6 +1,7 @@
 """Open Voice Agent public package."""
 
 from open_voice_agent.runtime import (
+    AgentSession,
     AudioFrame,
     CancellationReport,
     CancellationScope,
@@ -19,6 +20,7 @@ from open_voice_agent.runtime import (
 )
 
 __all__ = [
+    "AgentSession",
     "AudioFrame",
     "CancellationReport",
     "CancellationScope",

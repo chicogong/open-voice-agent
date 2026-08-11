@@ -152,16 +152,16 @@ src/open_voice_agent/
 ├── audio/        # transport-independent PCM normalization
 ├── vad/          # acoustic VAD, endpoint policy, profiles, evaluation
 ├── asr/          # streaming ASR contract, local adapter, model validation
-├── llm/          # streaming LLM adapter and current browser coordinator
+├── llm/          # streaming LLM adapter and coordinator compatibility import
 ├── tts/          # sentence streaming, local TTS adapter, model validation
 ├── transport/    # browser/WebSocket adapter
 └── browser/      # local diagnostics UI
 ```
 
-The current browser coordinator and core `SessionRuntime` are separate paths.
-The core runtime now validates provider capabilities and manages explicit
-warmup plus owned-provider shutdown; the browser path has not migrated yet.
-Unifying them behind one session facade is the top architecture priority, not a
+`AgentSession` now owns browser LLM/TTS turns, round state, interruption,
+playback, latency, and shared-provider lifecycle. The browser VAD/streaming-ASR
+input path and the batch `SessionRuntime` remain separate. Moving those input
+paths onto the same facade is still the top architecture priority, not a
 completed claim.
 
 ## Documentation

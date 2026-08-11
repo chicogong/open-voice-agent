@@ -6,7 +6,12 @@ import pytest
 import open_voice_agent.transport.browser as browser_module
 from open_voice_agent.asr.model import TranscriptUpdate
 from open_voice_agent.protocol import parse_hello_message
-from open_voice_agent.testing.fakes import FakeTTS
+from open_voice_agent.runtime import (
+    CancellationMode,
+    ProviderCapabilities,
+    ProviderStage,
+)
+from open_voice_agent.testing.fakes import FakeLLM, FakeTTS
 from open_voice_agent.transport.browser import BrowserVadSession, create_browser_app
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
 
@@ -228,6 +233,8 @@ def test_browser_server_starts_llm_after_final_transcript() -> None:
     aiohttp = pytest.importorskip("aiohttp")
 
     class FastLlm:
+        capabilities = FakeLLM.capabilities
+
         async def stream(self, transcript):
             yield f"收到：{transcript}"
 
@@ -310,6 +317,8 @@ def test_browser_disconnect_cancels_slow_generation() -> None:
     aiohttp = pytest.importorskip("aiohttp")
 
     class SlowLlm:
+        capabilities = FakeLLM.capabilities
+
         def __init__(self):
             self.started = asyncio.Event()
             self.cancelled = asyncio.Event()
@@ -350,14 +359,72 @@ def test_browser_disconnect_cancels_slow_generation() -> None:
     asyncio.run(scenario())
 
 
+def test_browser_connections_borrow_application_owned_providers() -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+
+    class LifecycleLlm:
+        capabilities = ProviderCapabilities(
+            stage=ProviderStage.LLM,
+            streaming_input=False,
+            streaming_output=True,
+            cancellation=CancellationMode.COOPERATIVE,
+            warmup=True,
+            async_close=True,
+        )
+
+        def __init__(self) -> None:
+            self.events: list[str] = []
+
+        async def warmup(self) -> None:
+            self.events.append("warmup")
+
+        async def aclose(self) -> None:
+            self.events.append("close")
+
+        async def stream(self, transcript: str):
+            yield transcript
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        provider = LifecycleLlm()
+        app = create_browser_app(
+            model_factory=EnergyModel,
+            llm_provider=provider,
+            own_providers=True,
+        )
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+
+        async with aiohttp.ClientSession() as client:
+            websocket = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
+            await websocket.send_str(json.dumps(_hello()))
+            await websocket.receive_json()
+            await websocket.close()
+
+        assert provider.events == ["warmup"]
+        await runner.cleanup()
+        assert provider.events == ["warmup", "close"]
+
+    asyncio.run(scenario())
+
+
 def test_browser_disconnect_during_tts_cancels_audio_generation() -> None:
     aiohttp = pytest.importorskip("aiohttp")
 
     class FastLlm:
+        capabilities = FakeLLM.capabilities
+
         async def stream(self, transcript):
             yield f"收到：{transcript}。"
 
     class HangingTts:
+        capabilities = FakeTTS.capabilities
+
         def __init__(self):
             self.waiting = asyncio.Event()
             self.cancelled = asyncio.Event()
@@ -411,6 +478,8 @@ def test_browser_speech_start_cancels_active_llm_turn() -> None:
     aiohttp = pytest.importorskip("aiohttp")
 
     class SlowLlm:
+        capabilities = FakeLLM.capabilities
+
         def __init__(self):
             self.cancelled = 0
 

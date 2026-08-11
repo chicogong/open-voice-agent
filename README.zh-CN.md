@@ -136,13 +136,13 @@ src/open_voice_agent/
 ├── audio/        # 与 Transport 无关的 PCM 标准化
 ├── vad/          # 声学 VAD、端点策略、Profile、评测
 ├── asr/          # 流式 ASR 契约、本地 Adapter、模型验证
-├── llm/          # 流式 LLM Adapter 和当前浏览器 Coordinator
+├── llm/          # 流式 LLM Adapter 和 Coordinator 兼容导入
 ├── tts/          # 流式分句、本地 TTS Adapter、模型验证
 ├── transport/    # 浏览器 WebSocket Adapter
 └── browser/      # 本地诊断 UI
 ```
 
-当前浏览器 Coordinator 和核心 `SessionRuntime` 仍是两条独立路径。核心 Runtime 已能校验 Provider capabilities，并管理显式 warmup 和自有 Provider 的释放；浏览器链路尚未迁移。将它们统一到同一个 Session Facade 是最高优先级的结构工作，不是已经完成的能力。
+`AgentSession` 现在已经统一管理浏览器 LLM/TTS turn、Round 状态、打断、播放、延迟和共享 Provider 生命周期。浏览器 VAD/流式 ASR 输入链路与批量 `SessionRuntime` 仍是独立路径；把这些输入路径继续迁入同一个 Facade，仍是最高优先级的结构工作，不是已经完成的能力。
 
 ## 文档
 

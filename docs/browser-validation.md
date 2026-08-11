@@ -55,6 +55,16 @@ the next utterance and cancelled the remaining scheduled answer, which also
 exercised browser playback interruption rather than allowing stale audio to
 continue over new user speech.
 
+On 2026-08-11, the full real-model gate was rerun after browser LLM/TTS
+ownership moved into `AgentSession`. A two-second Mandarin utterance followed
+by twelve seconds of silence passed real Silero, X-ASR, Qwen3, Kokoro, Web
+Audio playback, acknowledgement, latency rendering, responsive layout, and
+console/page-error checks. A separate 60-second multi-utterance sample did not
+meet the `playedAudio > 0` assertion because each following utterance correctly
+barge-in-cancelled the current answer. Multi-utterance audio is therefore a VAD
+and interruption fixture; the completed-round gate requires one utterance with
+enough trailing silence for generation and playback.
+
 The protocol suite separately verifies:
 
 - same-origin HTML, JavaScript, worklet, health route, and WebSocket delivery;

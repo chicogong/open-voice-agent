@@ -1,5 +1,6 @@
 """Core session and round runtime."""
 
+from open_voice_agent.runtime.agent_session import AgentSession
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
 from open_voice_agent.runtime.events import RoundEvent, RoundEventType, RoundState
@@ -28,6 +29,7 @@ from open_voice_agent.runtime.round_controller import InvalidTransitionError, Ro
 from open_voice_agent.runtime.session import EmptyTranscriptError, RoundResult, SessionRuntime
 
 __all__ = [
+    "AgentSession",
     "AudioFrame",
     "ASRProvider",
     "AsyncCloseableProvider",

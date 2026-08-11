@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from importlib.resources import files
+from itertools import count
 from pathlib import Path
 from time import monotonic_ns
 from typing import Any
@@ -15,7 +16,7 @@ from urllib.parse import urlsplit
 from open_voice_agent import __version__
 from open_voice_agent.asr.model import StreamingAsr, TranscriptUpdate
 from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
-from open_voice_agent.llm import OllamaStreamingLlm, StreamingTurnCoordinator
+from open_voice_agent.llm import OllamaStreamingLlm
 from open_voice_agent.protocol import (
     PROTOCOL_VERSION,
     BrowserProtocolError,
@@ -26,9 +27,11 @@ from open_voice_agent.protocol import (
     parse_control_message,
     parse_hello_message,
 )
+from open_voice_agent.runtime.agent_session import AgentSession
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.playback import PlaybackInvariantError
-from open_voice_agent.runtime.providers import LLMProvider, TTSProvider
+from open_voice_agent.runtime.provider_lifecycle import ProviderBinding, ProviderLifecycleManager
+from open_voice_agent.runtime.providers import LLMProvider, ProviderStage, TTSProvider
 from open_voice_agent.vad import SileroVadOnnx, VadProcessor, ensure_silero_model
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
@@ -204,6 +207,7 @@ def create_browser_app(
     asr_factory: AsrFactory | None = None,
     llm_provider: LLMProvider | None = None,
     tts_provider: TTSProvider | None = None,
+    own_providers: bool = False,
 ) -> Any:
     """Create an aiohttp app without importing aiohttp in base installations."""
     try:
@@ -213,6 +217,14 @@ def create_browser_app(
 
     if tts_provider is not None and llm_provider is None:
         raise ValueError("TTS requires an LLM provider in the browser pipeline")
+
+    provider_lifecycle = None
+    if llm_provider is not None:
+        bindings = [ProviderBinding(ProviderStage.LLM, llm_provider, owned=own_providers)]
+        if tts_provider is not None:
+            bindings.append(ProviderBinding(ProviderStage.TTS, tts_provider, owned=own_providers))
+        provider_lifecycle = ProviderLifecycleManager(tuple(bindings))
+    session_ids = count(1)
 
     resolved_factory = model_factory
     if resolved_factory is None:
@@ -288,12 +300,15 @@ def create_browser_app(
             await emit(error.as_message())
             await socket.close(code=close_code, message=b"invalid protocol message")
 
-        coordinator = (
-            StreamingTurnCoordinator(
-                llm_provider,
-                emit,
-                tts_provider=tts_provider,
+        agent_session = (
+            AgentSession(
+                f"browser-{next(session_ids)}",
+                llm=llm_provider,
+                emit=emit,
+                tts=tts_provider,
                 emit_audio=emit_audio if tts_provider is not None else None,
+                provider_lifecycle=provider_lifecycle,
+                round_id_factory=lambda turn_id: f"browser-turn-{turn_id}",
             )
             if llm_provider is not None
             else None
@@ -306,20 +321,20 @@ def create_browser_app(
                 if not isinstance(observed_ns, int):
                     observed_ns = monotonic_ns()
                 if (
-                    coordinator is not None
+                    agent_session is not None
                     and response.get("type") == "vad_event"
                     and response.get("event") == "speech_start"
                 ):
                     speech_start_ns = observed_ns
                     speech_end_ns = None
-                    interrupted = await coordinator.interrupt()
+                    interrupted = await agent_session.interrupt(reason="user_speech")
                     if interrupted is not None:
                         await emit({"type": "assistant_cancelled", "turn_id": interrupted, "reason": "user_speech"})
                 await emit(response)
                 if response.get("type") == "vad_event" and response.get("event") == "speech_end":
                     speech_end_ns = observed_ns
                 if (
-                    coordinator is not None
+                    agent_session is not None
                     and response.get("type") == "transcript"
                     and response.get("is_final") is True
                     and isinstance(response.get("text"), str)
@@ -330,7 +345,7 @@ def create_browser_app(
                         "speech_end": speech_end_ns or observed_ns,
                         "asr_final": observed_ns,
                     }
-                    await coordinator.start(response["text"], initial_milestones=initial)
+                    await agent_session.start_turn(response["text"], initial_milestones=initial)
                     speech_start_ns = None
                     speech_end_ns = None
 
@@ -349,14 +364,16 @@ def create_browser_app(
                         if isinstance(control, StopMessage):
                             await send_responses(session.finish())
                             await socket.close(code=1000, message=b"stream complete")
-                        elif coordinator is None:
+                        elif agent_session is None:
                             raise BrowserProtocolError(
                                 "feature_unavailable", "playback controls require an active LLM/TTS pipeline"
                             )
                         elif isinstance(control, PlaybackStartedMessage):
-                            await coordinator.acknowledge_playback_started(control.turn_id, control.frame_id)
+                            await agent_session.acknowledge_playback_started(
+                                control.turn_id, control.frame_id
+                            )
                         elif isinstance(control, PlaybackAckMessage):
-                            await coordinator.acknowledge_played(control.turn_id, control.frame_id)
+                            await agent_session.acknowledge_played(control.turn_id, control.frame_id)
                         else:
                             raise BrowserProtocolError("unsupported_control", "unsupported control message")
                     except BrowserProtocolError as error:
@@ -378,8 +395,8 @@ def create_browser_app(
                 elif message.type is WSMsgType.ERROR:
                     break
         finally:
-            if coordinator is not None:
-                await coordinator.close()
+            if agent_session is not None:
+                await agent_session.close()
             if session.started:
                 try:
                     session.finish()
@@ -388,6 +405,14 @@ def create_browser_app(
         return socket
 
     app = web.Application(client_max_size=MAX_AUDIO_CHUNK_BYTES)
+    if provider_lifecycle is not None:
+
+        async def provider_lifecycle_context(_: Any) -> AsyncIterator[None]:
+            await provider_lifecycle.warmup()
+            yield
+            await provider_lifecycle.aclose()
+
+        app.cleanup_ctx.append(provider_lifecycle_context)
     app.router.add_get("/", index)
     app.router.add_get("/assets/{name}", asset)
     app.router.add_get("/health", health)
@@ -428,7 +453,6 @@ def run_browser_server(
     llm_provider = None
     if enable_llm:
         llm_provider = OllamaStreamingLlm(base_url=ollama_url, model=llm_model)
-        asyncio.run(llm_provider.warmup())
     tts_provider = None
     if enable_tts:
         if llm_provider is None:
@@ -448,6 +472,7 @@ def run_browser_server(
             enable_asr=enable_asr,
             llm_provider=llm_provider,
             tts_provider=tts_provider,
+            own_providers=True,
         ),
         host=host,
         port=port,
