@@ -61,6 +61,11 @@ class PlaybackLedger:
         record.played = True
         return self.snapshot(round_id)
 
+    def require_sent(self, round_id: str, frame_id: str) -> None:
+        record = self._require_frame(round_id, frame_id)
+        if not record.sent:
+            raise PlaybackInvariantError(f"frame was not sent: {frame_id}")
+
     def interrupt(self, round_id: str) -> None:
         self._interrupted.add(round_id)
 

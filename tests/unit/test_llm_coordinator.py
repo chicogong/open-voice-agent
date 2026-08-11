@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from open_voice_agent.llm.coordinator import StreamingTurnCoordinator
+from open_voice_agent.runtime.latency import TurnLatencyTracker
 from open_voice_agent.testing.fakes import FakeLLM, FakeTTS
 
 
@@ -40,7 +41,10 @@ def test_new_turn_cancels_old_generation_without_stale_chunks() -> None:
         assert second > first
         assert interrupted == second
         assert provider.cancelled == 2
-        assert [item["text"] for item in emitted if item["delta"]] == ["one:first", "two:first"]
+        assert [item["text"] for item in emitted if item.get("type") == "assistant" and item["delta"]] == [
+            "one:first",
+            "two:first",
+        ]
         assert coordinator.active_turn_id is None
 
     asyncio.run(scenario())
@@ -76,6 +80,64 @@ def test_coordinator_streams_sentences_to_tts_and_accounts_for_playback() -> Non
         played = await coordinator.acknowledge_played(turn_id, audio[1].frame_id)
         assert played.played_text == "第一句。第二句"
         assert emitted[-1]["played_frames"] == 2
+        latency = [item for item in emitted if item.get("type") == "latency"][-1]
+        assert "playback_first_ended" in latency["milestones_ms"]
+
+    asyncio.run(scenario())
+
+
+def test_coordinator_reports_first_token_sentence_audio_and_browser_start_once() -> None:
+    async def scenario() -> None:
+        emitted = []
+        audio = []
+        now = 1_000_000_000
+
+        def clock() -> int:
+            nonlocal now
+            now += 10_000_000
+            return now
+
+        async def emit(message):
+            emitted.append(message)
+
+        async def emit_audio(frame):
+            audio.append(frame)
+
+        coordinator = StreamingTurnCoordinator(
+            FakeLLM(["第一", "句。"]),
+            emit,
+            tts_provider=FakeTTS(duration_ms=120),
+            emit_audio=emit_audio,
+            latency=TurnLatencyTracker(clock),
+        )
+        turn_id = await coordinator.start(
+            "问题",
+            initial_milestones={
+                "speech_start": 900_000_000,
+                "speech_end": 950_000_000,
+                "asr_final": 970_000_000,
+            },
+        )
+        while coordinator.active_turn_id is not None:
+            await asyncio.sleep(0)
+        await coordinator.acknowledge_playback_started(turn_id, audio[0].frame_id)
+        await coordinator.acknowledge_playback_started(turn_id, audio[0].frame_id)
+
+        latest = [item for item in emitted if item.get("type") == "latency"][-1]
+        assert set(latest["durations_ms"]) >= {
+            "asr_finalize_ms",
+            "llm_ttft_ms",
+            "llm_first_sentence_ms",
+            "tts_first_audio_ms",
+            "server_first_audio_ms",
+            "playback_start_ms",
+        }
+        start_reports = [
+            item
+            for item in emitted
+            if item.get("type") == "latency" and "playback_first_started" in item["milestones_ms"]
+        ]
+        assert len(start_reports) == 1
 
     asyncio.run(scenario())
 

@@ -86,6 +86,24 @@ def test_browser_session_feeds_vad_preroll_and_emits_partial_and_final_transcrip
     assert streams[0].sequences[-1] == 25
 
 
+def test_browser_session_timestamps_speech_end_before_asr_finalization() -> None:
+    now = 1_000_000_000
+
+    def clock() -> int:
+        nonlocal now
+        now += 1_000_000
+        return now
+
+    session = BrowserVadSession(EnergyModel, RecordingAsr, clock=clock)
+    session.start(_hello())
+    speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
+    messages = session.push(speech + bytes(PCM_FRAME_BYTES * 20))
+
+    speech_end = next(item for item in messages if item.get("event") == "speech_end")
+    asr_final = next(item for item in messages if item.get("type") == "transcript" and item.get("is_final"))
+    assert speech_end["_observed_ns"] < asr_final["_observed_ns"]
+
+
 @pytest.mark.parametrize(
     ("message", "error"),
     [
@@ -223,18 +241,135 @@ def test_browser_server_starts_llm_after_final_transcript() -> None:
                 await websocket.send_str(
                     json.dumps(
                         {
+                            "type": "playback_started",
+                            "turn_id": audio_frame["turn_id"],
+                            "frame_id": audio_frame["frame_id"],
+                        }
+                    )
+                )
+                await websocket.send_str(
+                    json.dumps(
+                        {
                             "type": "playback_ack",
                             "turn_id": audio_frame["turn_id"],
                             "frame_id": audio_frame["frame_id"],
                         }
                     )
                 )
+                saw_playback_start = False
+                saw_playback_end = False
                 while True:
                     payload = await websocket.receive_json()
+                    if payload.get("type") == "latency":
+                        saw_playback_start |= "playback_first_started" in payload["milestones_ms"]
+                        saw_playback_end |= "playback_first_ended" in payload["milestones_ms"]
                     if payload.get("type") == "playback_state" and payload.get("played_frames") == 1:
                         assert payload["played_text"] == "收到：你好"
                         break
+                assert saw_playback_start is True
+                assert saw_playback_end is True
                 await websocket.close()
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())
+
+
+def test_browser_disconnect_cancels_slow_generation() -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+
+    class SlowLlm:
+        def __init__(self):
+            self.started = asyncio.Event()
+            self.cancelled = asyncio.Event()
+
+        async def stream(self, transcript):
+            self.started.set()
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                self.cancelled.set()
+                raise
+            yield transcript
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        llm = SlowLlm()
+        app = create_browser_app(model_factory=EnergyModel, asr_factory=RecordingAsr, llm_provider=llm)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            async with aiohttp.ClientSession() as client:
+                websocket = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
+                await websocket.send_str(json.dumps(_hello()))
+                await websocket.receive_json()
+                speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
+                await websocket.send_bytes(speech + bytes(PCM_FRAME_BYTES * 20))
+                await asyncio.wait_for(llm.started.wait(), timeout=2)
+                await websocket.close()
+                await asyncio.wait_for(llm.cancelled.wait(), timeout=2)
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())
+
+
+def test_browser_disconnect_during_tts_cancels_audio_generation() -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+
+    class FastLlm:
+        async def stream(self, transcript):
+            yield f"收到：{transcript}。"
+
+    class HangingTts:
+        def __init__(self):
+            self.waiting = asyncio.Event()
+            self.cancelled = asyncio.Event()
+
+        async def synthesize(self, text, *, round_id):
+            async for frame in FakeTTS(duration_ms=120).synthesize(text, round_id=round_id):
+                yield frame
+            self.waiting.set()
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                self.cancelled.set()
+                raise
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        tts = HangingTts()
+        app = create_browser_app(
+            model_factory=EnergyModel,
+            asr_factory=RecordingAsr,
+            llm_provider=FastLlm(),
+            tts_provider=tts,
+        )
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            async with aiohttp.ClientSession() as client:
+                websocket = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
+                await websocket.send_str(json.dumps(_hello()))
+                await websocket.receive_json()
+                speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
+                await websocket.send_bytes(speech + bytes(PCM_FRAME_BYTES * 20))
+                while True:
+                    if (await websocket.receive_json()).get("type") == "audio_frame":
+                        break
+                await asyncio.wait_for(tts.waiting.wait(), timeout=2)
+                await websocket.close()
+                await asyncio.wait_for(tts.cancelled.wait(), timeout=2)
         finally:
             await runner.cleanup()
 

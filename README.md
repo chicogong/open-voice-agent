@@ -49,6 +49,7 @@ its audio, and prints a machine-readable isolation summary.
 - [Streaming ASR validation](docs/asr-validation.md)
 - [Streaming LLM validation](docs/llm-validation.md)
 - [Streaming TTS and playback validation](docs/tts-validation.md)
+- [Turn latency validation](docs/latency-validation.md)
 - [Provider candidates](docs/resources.md)
 - [Open-source landscape](docs/open-source-landscape.md)
 

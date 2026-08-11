@@ -30,7 +30,7 @@
 - fake-provider 50-session test for 10 minutes without task growth;
 - 30-minute/100-round endurance test without cross-round events.
 
-Latency targets are provisional until a reproducible real-provider baseline exists. Measurements must distinguish VAD endpoint, ASR final, LLM first token, first sentence, TTS first audio, server send, and client playback acknowledgement.
+Latency targets are provisional until a reproducible real-provider baseline exists. The browser protocol now distinguishes VAD endpoint, ASR final, LLM first token, first sentence, TTS first audio, server send, browser scheduled playback, and client playback completion. See [Turn latency validation](latency-validation.md).
 
 ## Automated v0.1 scenarios
 

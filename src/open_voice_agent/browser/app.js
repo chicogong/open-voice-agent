@@ -19,6 +19,10 @@ const elements = {
   sentAudio: document.querySelector("#sentAudio"),
   playedAudio: document.querySelector("#playedAudio"),
   playedText: document.querySelector("#playedText"),
+  asrLatency: document.querySelector("#asrLatency"),
+  llmLatency: document.querySelector("#llmLatency"),
+  ttsLatency: document.querySelector("#ttsLatency"),
+  playbackLatency: document.querySelector("#playbackLatency"),
   errors: document.querySelector("#errorMessage"),
   events: document.querySelector("#eventList"),
   canvas: document.querySelector("#waveform"),
@@ -33,6 +37,7 @@ let stopping = false;
 let waveform = new Float32Array(512);
 const playbackSources = new Map();
 const playbackNextTime = new Map();
+const playbackStartTimers = new Map();
 
 function setConnection(label, live = false) {
   elements.connectionStatus.textContent = label;
@@ -104,6 +109,9 @@ function cancelPlayback(turnId) {
   const sources = playbackSources.get(turnId) || new Set();
   playbackSources.delete(turnId);
   playbackNextTime.delete(turnId);
+  const timers = playbackStartTimers.get(turnId) || new Map();
+  playbackStartTimers.delete(turnId);
+  for (const timer of timers.values()) window.clearTimeout(timer);
   for (const source of sources) {
     try { source.stop(); } catch (_) { /* already stopped */ }
   }
@@ -136,14 +144,29 @@ function scheduleAudio(message) {
   playbackSources.set(message.turn_id, sources);
   const startAt = Math.max(context.currentTime + 0.02, playbackNextTime.get(message.turn_id) || 0);
   playbackNextTime.set(message.turn_id, startAt + buffer.duration);
+  const timers = playbackStartTimers.get(message.turn_id) || new Map();
+  const timer = window.setTimeout(() => {
+    timers.delete(message.frame_id);
+    if (socket?.readyState === WebSocket.OPEN && playbackSources.get(message.turn_id)?.has(source)) {
+      socket.send(JSON.stringify({ type: "playback_started", turn_id: message.turn_id, frame_id: message.frame_id }));
+    }
+  }, Math.max(0, (startAt - context.currentTime) * 1000));
+  timers.set(message.frame_id, timer);
+  playbackStartTimers.set(message.turn_id, timers);
   elements.ttsStatus.textContent = "正在播放";
   source.addEventListener("ended", () => {
     const active = playbackSources.get(message.turn_id);
     if (!active?.has(source)) return;
     active.delete(source);
+    const activeTimers = playbackStartTimers.get(message.turn_id);
+    if (activeTimers?.has(message.frame_id)) {
+      window.clearTimeout(activeTimers.get(message.frame_id));
+      activeTimers.delete(message.frame_id);
+    }
     if (active.size === 0) {
       playbackSources.delete(message.turn_id);
       playbackNextTime.delete(message.turn_id);
+      playbackStartTimers.delete(message.turn_id);
       elements.ttsStatus.textContent = "播放完成";
     }
     if (socket?.readyState === WebSocket.OPEN) {
@@ -212,6 +235,18 @@ function handleServerMessage(message) {
     elements.sentAudio.textContent = `${(message.sent_ms / 1000).toFixed(2)} s`;
     elements.playedAudio.textContent = `${(message.played_ms / 1000).toFixed(2)} s`;
     elements.playedText.textContent = message.played_text || "—";
+  } else if (message.type === "latency") {
+    const duration = message.durations_ms;
+    const format = (value) => {
+      if (!Number.isFinite(value)) return "—";
+      if (value < 1) return `${value.toFixed(3)} ms`;
+      if (value < 10) return `${value.toFixed(1)} ms`;
+      return `${Math.round(value)} ms`;
+    };
+    elements.asrLatency.textContent = format(duration.asr_finalize_ms);
+    elements.llmLatency.textContent = format(duration.llm_ttft_ms);
+    elements.ttsLatency.textContent = format(duration.tts_first_audio_ms);
+    elements.playbackLatency.textContent = format(duration.playback_start_ms);
   } else if (message.type === "stopped") {
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
     cleanup("已停止");

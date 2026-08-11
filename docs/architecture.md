@@ -122,6 +122,11 @@ and accepts a frame acknowledgement only after browser playback ends. New user
 speech invalidates the turn, stops scheduled browser sources, and returns zero
 from the next model callback.
 
+The browser path also emits a first-write-wins monotonic turn timeline spanning
+VAD end, ASR final, LLM first text and sentence, TTS first PCM, server send,
+browser scheduled playback, and playback completion. Browser callbacks are
+measured when received by the server and do not claim physical speaker latency.
+
 Unexpected origins, invalid control order, unsupported formats, and chunks over
 256KiB are rejected. The browser stops rather than silently dropping audio if
 its WebSocket send buffer grows beyond 512KiB. The default bind address is

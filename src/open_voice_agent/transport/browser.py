@@ -8,6 +8,7 @@ import json
 from collections.abc import Callable, Mapping
 from importlib.resources import files
 from pathlib import Path
+from time import monotonic_ns
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -30,6 +31,7 @@ LEVEL_REPORT_FRAMES = 5
 
 ModelFactory = Callable[[], VadProbabilityModel]
 AsrFactory = Callable[[], StreamingAsr]
+Clock = Callable[[], int]
 
 
 class BrowserVadSession:
@@ -42,11 +44,13 @@ class BrowserVadSession:
         *,
         llm_enabled: bool = False,
         tts_enabled: bool = False,
+        clock: Clock = monotonic_ns,
     ) -> None:
         self._model_factory = model_factory
         self._asr_factory = asr_factory
         self._llm_enabled = llm_enabled
         self._tts_enabled = tts_enabled
+        self._clock = clock
         self._normalizer: StreamingPcmNormalizer | None = None
         self._processor: VadProcessor | None = None
         self._active_asr: StreamingAsr | None = None
@@ -161,8 +165,7 @@ class BrowserVadSession:
             )
         return messages
 
-    @staticmethod
-    def _vad_message(event: VadEvent) -> dict[str, Any]:
+    def _vad_message(self, event: VadEvent) -> dict[str, Any]:
         return {
             "type": "vad_event",
             "event": event.type.value,
@@ -171,6 +174,7 @@ class BrowserVadSession:
             "energy_dbfs": round(event.energy_dbfs, 2),
             "noise_floor_dbfs": round(event.noise_floor_dbfs, 2),
             "speech_duration_ms": event.speech_duration_ms,
+            "_observed_ns": self._clock(),
         }
 
     def _append_transcript(self, messages: list[dict[str, Any]], update: TranscriptUpdate | None) -> None:
@@ -183,6 +187,7 @@ class BrowserVadSession:
                 "text": update.text,
                 "is_final": update.is_final,
                 "at_ms": self._processed_frames * 32,
+                "_observed_ns": self._clock(),
             }
         )
 
@@ -262,6 +267,8 @@ def create_browser_app(
             tts_enabled=tts_provider is not None,
         )
         send_lock = asyncio.Lock()
+        speech_start_ns: int | None = None
+        speech_end_ns: int | None = None
 
         async def emit(payload: dict[str, object]) -> None:
             async with send_lock:
@@ -295,16 +302,24 @@ def create_browser_app(
         )
 
         async def send_responses(responses: list[dict[str, Any]]) -> None:
+            nonlocal speech_start_ns, speech_end_ns
             for response in responses:
+                observed_ns = response.pop("_observed_ns", None)
+                if not isinstance(observed_ns, int):
+                    observed_ns = monotonic_ns()
                 if (
                     coordinator is not None
                     and response.get("type") == "vad_event"
                     and response.get("event") == "speech_start"
                 ):
+                    speech_start_ns = observed_ns
+                    speech_end_ns = None
                     interrupted = await coordinator.interrupt()
                     if interrupted is not None:
                         await emit({"type": "assistant_cancelled", "turn_id": interrupted, "reason": "user_speech"})
                 await emit(response)
+                if response.get("type") == "vad_event" and response.get("event") == "speech_end":
+                    speech_end_ns = observed_ns
                 if (
                     coordinator is not None
                     and response.get("type") == "transcript"
@@ -312,7 +327,14 @@ def create_browser_app(
                     and isinstance(response.get("text"), str)
                     and response["text"].strip()
                 ):
-                    await coordinator.start(response["text"])
+                    initial = {
+                        "speech_start": speech_start_ns or observed_ns,
+                        "speech_end": speech_end_ns or observed_ns,
+                        "asr_final": observed_ns,
+                    }
+                    await coordinator.start(response["text"], initial_milestones=initial)
+                    speech_start_ns = None
+                    speech_end_ns = None
 
         try:
             async for message in socket:
@@ -326,14 +348,17 @@ def create_browser_app(
                         elif payload.get("type") == "stop":
                             await send_responses(session.finish())
                             await socket.close(code=1000, message=b"stream complete")
-                        elif payload.get("type") == "playback_ack" and coordinator is not None:
+                        elif payload.get("type") in {"playback_started", "playback_ack"} and coordinator is not None:
                             turn_id = payload.get("turn_id")
                             frame_id = payload.get("frame_id")
                             if isinstance(turn_id, bool) or not isinstance(turn_id, int):
-                                raise ValueError("playback_ack turn_id must be an integer")
+                                raise ValueError(f"{payload.get('type')} turn_id must be an integer")
                             if not isinstance(frame_id, str) or not frame_id:
-                                raise ValueError("playback_ack frame_id must be non-empty text")
-                            await coordinator.acknowledge_played(turn_id, frame_id)
+                                raise ValueError(f"{payload.get('type')} frame_id must be non-empty text")
+                            if payload.get("type") == "playback_started":
+                                await coordinator.acknowledge_playback_started(turn_id, frame_id)
+                            else:
+                                await coordinator.acknowledge_played(turn_id, frame_id)
                         else:
                             raise ValueError("unsupported control message after initialization")
                     except (json.JSONDecodeError, ValueError, PlaybackInvariantError) as error:

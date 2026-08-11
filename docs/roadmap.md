@@ -25,7 +25,8 @@ completes a fourth round without cross-round text or audio.
 - [x] first real streaming LLM adapter, warmup, browser output, and barge-in cancellation;
 - [x] first real streaming TTS adapter;
 - [x] browser Web Audio playback and per-frame acknowledgements;
-- replay corpus and end-to-end latency timeline.
+- [x] per-turn monotonic latency timeline through browser playback acknowledgement;
+- replay corpus and repeatable percentile benchmark reports.
 
 ## v0.3 — Provider and Eval Kit
 
