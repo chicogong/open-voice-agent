@@ -6,12 +6,13 @@ Open Voice Agent is a provider-neutral runtime. Its core owns conversation corre
 
 ## Current implementation boundary
 
-The diagram below is the intended ownership model. Today, connection-scoped
-`AgentSession` owns browser work after the final transcript: round state,
-LLM/TTS tasks, playback, latency, and interruption. `BrowserVadSession` still
-owns VAD and incremental ASR, while deterministic `SessionRuntime` owns the
-batch utterance path. These input paths must still converge before the Python
-API is called stable. See [API and package design](api-design.md).
+The diagram below is the implemented live ownership model. A connection-scoped
+`AgentSession` owns streaming ASR, one identity from speech start through final
+playback, LLM/TTS tasks, latency, lifecycle, and interruption.
+`BrowserVadSession` owns only normalization, acoustic VAD, and typed speech
+actions. `SessionRuntime` keeps its batch-ASR input adapter for compatibility,
+then delegates response execution to `AgentSession`. See [API and package
+design](api-design.md).
 
 ```mermaid
 flowchart LR
@@ -33,8 +34,9 @@ flowchart LR
 
 | Component | Owns | Must not own |
 |---|---|---|
-| `AgentSession` | streaming response turns, round state, LLM/TTS tasks, playback, latency | WebSocket framing or VAD policy |
-| `SessionRuntime` | long-lived tasks, provider lifecycle, and session shutdown | current Provider implementation details |
+| `AgentSession` | streaming ASR utterances, response turns, round state, LLM/TTS tasks, playback, latency | WebSocket framing or VAD policy |
+| `SessionRuntime` | compatibility batch-ASR input and deterministic session API | duplicate response orchestration or Provider implementation details |
+| `AgentSessionReplay` | deterministic canonical-frame input through the live session core | a second round controller or response pipeline |
 | `ProviderLifecycleManager` | stage validation, readiness, ownership, reverse close | provider selection or shared-resource policy |
 | `RoundController` | lifecycle, terminal states, stale-event rejection | WebSocket or audio buffers |
 | `CancellationScope` | work belonging to one round | session-wide transport shutdown |
@@ -56,11 +58,11 @@ Terminal rounds cannot resume. Starting another round requires the previous one 
 
 ## Round execution
 
-`SessionRuntime` creates one `CancellationScope` per round. The scope owns the
-round task across ASR, LLM, TTS, and transport delivery. Interruption first marks
-the round terminal, then closes its playback ledger, then cancels only that
-scope. Provider output arriving after that point is counted and rejected before
-it reaches the audio sink.
+`AgentSession` allocates one turn at speech start and keeps that identity through
+transcribing, thinking, speaking, and completion. Interruption first marks the
+round terminal and playback ledger interrupted, then cancels only the active
+response tasks or closes the pending ASR stream. Provider output arriving after
+that point is counted and rejected before it reaches the audio sink.
 
 The runtime also creates one `ProviderLifecycleManager`. Provider declarations
 are validated during construction. Declared warmup gates the first round, while
@@ -122,14 +124,15 @@ state, and endpoint policy. Its protocol is deliberately small:
 5. a JSON `stop` flushes the final partial frame and returns `stopped` totals.
 
 When ASR is enabled, acoustic VAD owns utterance boundaries. On
-`speech_start`, the transport creates a fresh streaming ASR state and supplies
-the VAD pre-roll before subsequent live frames. Changed hypotheses are emitted
-as replaceable `transcript` partials. On `speech_end`, trailing silence is fed
-once, the stream is finished, and one final transcript is emitted. A connection
-stop also finalizes an active utterance before returning totals.
+`speech_start`, `BrowserVadSession` emits pre-roll and `AgentSession` creates a
+fresh streaming ASR state and round. Live frames become typed speech-frame
+actions. Changed hypotheses are emitted as replaceable `transcript` partials.
+On `speech_end`, trailing silence is delivered once, `AgentSession` finishes the
+stream, and one final transcript advances the same round into LLM/TTS. A
+connection stop also finalizes an active utterance before returning totals.
 
-When the LLM is enabled, each WebSocket also owns one `AgentSession`. A final
-transcript starts a numbered round through the shared `RoundController`.
+Each WebSocket owns one `AgentSession`. A final transcript advances the numbered
+round already created at speech start through the shared `RoundController`.
 New `speech_start` cancels the active HTTP stream and invalidates the generation
 number, so a late chunk cannot enter the current turn. The TTS path
 incrementally extracts completed sentences, runs
@@ -143,7 +146,7 @@ VAD end, ASR final, LLM first text and sentence, TTS first PCM, server send,
 browser scheduled playback, and playback completion. Browser callbacks are
 measured when received by the server and do not claim physical speaker latency.
 
-LLM and TTS providers are application-scoped and borrowed by connection
+ASR, LLM, and TTS providers are application-scoped and borrowed by connection
 sessions. One shared `ProviderLifecycleManager` validates and warms them during
 application startup. Disconnect closes the connection session and its tasks,
 but not shared providers; application cleanup closes the manager.

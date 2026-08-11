@@ -12,8 +12,9 @@ from `open_voice_agent` and covered by contract tests.
 | --- | --- | --- |
 | `ova ...` | recommended | local diagnostics, model acquisition, validation, and demos |
 | `create_browser_app(...)` | experimental | assemble the current browser pipeline with replacement providers |
-| `AgentSession` | experimental core | transport-neutral streaming LLM/TTS turns, cancellation, playback, latency, and lifecycle |
-| `SessionRuntime` | experimental core | deterministic utterance lifecycle, provider warmup/close, and cancellation tests |
+| `AgentSession` | experimental core | transport-neutral streaming ASR/LLM/TTS turns, cancellation, playback, latency, and lifecycle |
+| `AgentSessionReplay` | experimental | deterministic canonical-frame replay through `AgentSession` |
+| `SessionRuntime` | compatibility core | batch-ASR input followed by the shared `AgentSession` response core |
 | `StreamingTurnCoordinator` | compatibility | deprecated import wrapper around `AgentSession` |
 | `AdaptiveVadPolicy`, `VadProcessor` | experimental | acoustic endpoint policy and replay evaluation |
 | Provider protocols and capabilities | experimental | typed stage, streaming, cancellation, warmup, async-close, metrics, language, and sample-rate facts |
@@ -22,23 +23,20 @@ The project must not call these APIs stable merely because they are importable.
 
 ## Audit findings
 
-### P1: two orchestration paths
+### Resolved: one live orchestration core
 
-`AgentSession` now owns the executable browser pipeline after final ASR:
-LLM/TTS tasks, `RoundController`, interruption, playback, latency, and provider
-lifecycle share one transport-neutral implementation. `SessionRuntime` still
-consumes one complete audio utterance through a batch ASR contract, while
-`BrowserVadSession` still owns VAD and incremental ASR before the final
-transcript. Two input/orchestration paths therefore remain.
+`AgentSession` owns streaming ASR, LLM/TTS tasks, `RoundController`,
+interruption, playback, latency, and provider lifecycle. Browser VAD emits typed
+actions into this facade. `AgentSessionReplay` feeds canonical frames into the
+same API, and `SessionRuntime` delegates post-transcript response execution to
+it. The remaining split is an intentional compatibility input adapter for
+batch ASR, not a second response orchestrator.
 
-Target: extend the existing `AgentSession` facade to own streaming ASR input and
-make deterministic, replay, browser, and future WebRTC adapters feed the same
-session API.
+### P1: batch ASR compatibility boundary
 
-### P1: ASR contract mismatch
-
-`runtime.providers.ASRProvider` accepts a complete `bytes` utterance, while the
-real browser adapter uses `StreamingAsr.accept(PcmFrame)` and `finish()`.
+`runtime.providers.ASRProvider` accepts a complete `bytes` utterance for the
+legacy deterministic API, while the live session uses
+`StreamingAsr.accept(PcmFrame)` and `finish()`.
 
 Target: make the distinction explicit:
 
@@ -77,8 +75,9 @@ cancellation, warmup, metrics, language, and sample rates. Optional
 owned resources in reverse order while aggregating failures. `SessionRuntime`
 uses a session-local manager. Browser application startup shares one manager
 across connection-scoped `AgentSession` instances, so provider warmup happens
-once and a disconnect cannot close shared providers. Streaming ASR lifecycle is
-not yet part of that manager.
+once and a disconnect cannot close shared providers. Streaming ASR is included
+in that application lifecycle, while each recognizer stream remains scoped to
+one utterance.
 
 The remaining target behavior is:
 
@@ -89,8 +88,8 @@ class Provider(Protocol):
     async def aclose(self) -> None: ...
 ```
 
-The unified session must reuse this manager, close per-turn streams before
-session providers, and emit typed lifecycle failure events. Capabilities remain
+The unified session reuses this manager. It must still expose typed lifecycle
+failure events and make per-turn stream cleanup explicit. Capabilities remain
 data, not assumptions inferred from a concrete class name. See [Provider
 contracts](providers.md).
 
@@ -98,8 +97,8 @@ contracts](providers.md).
 
 `StreamingTurnCoordinator` is now only a compatibility wrapper around
 `runtime.AgentSession`; cross-stage coordination no longer lives under `llm/`.
-`transport/browser.py` still owns VAD/ASR input, session assembly, protocol, and
-security responsibilities and remains too broad.
+`transport/browser.py` still owns VAD action routing, session assembly,
+protocol, and security responsibilities and remains too broad.
 
 Target structure:
 
@@ -159,8 +158,8 @@ download or configuration semantics.
 
 1. Complete typed outbound wire messages and freeze protocol v1 compatibility rules.
 2. Define streaming STT, LLM, TTS, sink, and provider capability contracts.
-3. Move streaming ASR ownership into the transport-independent `AgentSession`.
-4. Adapt deterministic and replay inputs to the same session and retire `SessionRuntime` duplication.
+3. [done] Move streaming ASR ownership into transport-independent `AgentSession`.
+4. [done] Adapt deterministic replay and batch response execution to the same session core.
 5. Split browser protocol/server/security assembly and remove the coordinator compatibility wrapper.
 6. Freeze a `0.x` compatibility policy and publish generated API reference.
 

@@ -67,8 +67,8 @@ def test_demo_completes_fourth_round_without_cross_round_audio() -> None:
         "interrupted_rounds": ["round-1", "round-2", "round-3"],
         "completed_round": "round-4",
         "response_text": "The fourth round is clean.",
-        "sent_frames": 2,
-        "played_frames": 2,
+        "sent_frames": 1,
+        "played_frames": 1,
         "stale_events": 0,
     }
 

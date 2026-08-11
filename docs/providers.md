@@ -6,9 +6,9 @@ Provider capabilities, structural contracts, and the core
 `ProviderLifecycleManager` are implemented. `SessionRuntime` validates stage
 metadata, blocks work until declared warmup completes, and closes owned
 providers in reverse stage order. The browser application shares one manager
-for LLM/TTS warmup across connection-scoped `AgentSession` instances; streaming
-ASR has not migrated yet. These declarations are not a provider registry or
-automatic selection system.
+for ASR/LLM/TTS warmup across connection-scoped `AgentSession` instances.
+Streaming ASR streams are utterance-scoped inside `AgentSession`. These
+declarations are not a provider registry or automatic selection system.
 
 ## Capability model
 
@@ -119,10 +119,9 @@ connections.
 
 ## Remaining implementation
 
-The unified `AgentSession` should reuse this lifecycle behavior and:
+`AgentSession` now reuses this lifecycle behavior. Remaining work is to:
 
 1. distinguish session-owned providers from explicitly shared application providers;
 2. close turn streams before session-owned providers;
 3. expose warmup/close failures as typed lifecycle events;
-4. add streaming ASR to the browser manager and reuse the same lifecycle boundary in replay;
-5. reject an adapter whose claimed capability fails its conformance test.
+4. reject an adapter whose claimed capability fails its conformance test.

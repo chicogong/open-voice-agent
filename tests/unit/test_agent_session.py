@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from open_voice_agent.asr import StreamingAsrFactoryAdapter, TranscriptUpdate
 from open_voice_agent.runtime import (
     AgentSession,
     CancellationMode,
@@ -14,6 +15,7 @@ from open_voice_agent.runtime import (
     RoundState,
 )
 from open_voice_agent.testing import FakeLLM, FakeTTS
+from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
 
 
 async def wait_until_idle(session: AgentSession) -> None:
@@ -22,6 +24,115 @@ async def wait_until_idle(session: AgentSession) -> None:
             return
         await asyncio.sleep(0)
     raise AssertionError("session did not become idle")
+
+
+def test_agent_session_owns_streaming_asr_utterance_state_and_preroll() -> None:
+    streams = []
+
+    class RecordingStream:
+        def __init__(self) -> None:
+            self.sequences: list[int] = []
+            self.finished = False
+
+        def accept(self, frame: PcmFrame) -> TranscriptUpdate | None:
+            self.sequences.append(frame.sequence)
+            if len(self.sequences) == 2:
+                return TranscriptUpdate("你", is_final=False)
+            return None
+
+        def finish(self) -> TranscriptUpdate:
+            self.finished = True
+            return TranscriptUpdate("你好", is_final=True)
+
+        def reset(self) -> None:
+            self.sequences.clear()
+            self.finished = False
+
+    def create_stream() -> RecordingStream:
+        stream = RecordingStream()
+        streams.append(stream)
+        return stream
+
+    async def scenario() -> None:
+        async def emit(_: dict[str, object]) -> None:
+            pass
+
+        session = AgentSession(
+            "asr-session",
+            asr=StreamingAsrFactoryAdapter(create_stream),
+            llm=None,
+            emit=emit,
+        )
+        await session.warmup()
+        pre_roll = (
+            PcmFrame(sequence=0, data=bytes(PCM_FRAME_BYTES)),
+            PcmFrame(sequence=1, data=bytes(PCM_FRAME_BYTES)),
+        )
+
+        started = await session.start_utterance(pre_roll)
+        middle = session.accept_audio(
+            PcmFrame(sequence=2, data=bytes(PCM_FRAME_BYTES))
+        )
+        final = session.finish_utterance()
+
+        assert started.utterance_id == 1
+        assert started.interrupted_turn_id is None
+        assert [(item.text, item.is_final) for item in started.transcripts] == [("你", False)]
+        assert middle is None
+        assert final is not None
+        assert (final.utterance_id, final.text, final.is_final) == (1, "你好", True)
+        assert streams[0].sequences == [0, 1, 2]
+        assert streams[0].finished is True
+        assert session.accept_audio(pre_roll[0]) is None
+        assert started.turn_id == 1
+        assert [event.type for event in session.controller.events] == [
+            RoundEventType.ROUND_STARTED,
+            RoundEventType.TRANSCRIPTION_STARTED,
+            RoundEventType.TRANSCRIPT_FINAL,
+            RoundEventType.ROUND_COMPLETED,
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_agent_session_attributes_streaming_asr_failure_to_asr_stage() -> None:
+    class BrokenStream:
+        def accept(self, frame: PcmFrame) -> TranscriptUpdate | None:
+            raise RuntimeError(f"decoder rejected frame {frame.sequence}")
+
+        def finish(self) -> TranscriptUpdate | None:
+            return None
+
+        def reset(self) -> None:
+            pass
+
+    async def scenario() -> None:
+        async def emit(_: dict[str, object]) -> None:
+            pass
+
+        session = AgentSession(
+            "asr-failure",
+            asr=StreamingAsrFactoryAdapter(BrokenStream),
+            llm=FakeLLM(["unused"]),
+            emit=emit,
+        )
+        await session.warmup()
+
+        started = await session.start_utterance()
+        with pytest.raises(RuntimeError, match="decoder rejected frame 7"):
+            session.accept_audio(PcmFrame(sequence=7, data=bytes(PCM_FRAME_BYTES)))
+
+        assert started.turn_id == 1
+        snapshot = session.controller.get_round("asr-failure:turn-1")
+        assert snapshot is not None
+        assert snapshot.state is RoundState.FAILED
+        assert session.controller.events[-1].data == {
+            "stage": "asr",
+            "error": "decoder rejected frame 7",
+        }
+        assert session.active_turn_id is None
+
+    asyncio.run(scenario())
 
 
 def test_agent_session_owns_round_state_streaming_and_playback() -> None:
@@ -62,6 +173,35 @@ def test_agent_session_owns_round_state_streaming_and_playback() -> None:
         played = await session.acknowledge_played(turn_id, audio[1].frame_id)
         assert played.played_text == "第一句。第二句。"
         assert any(message.get("played_frames") == 2 for message in messages)
+
+    asyncio.run(scenario())
+
+
+def test_agent_session_repeated_turns_leave_no_session_tasks() -> None:
+    async def scenario() -> None:
+        async def emit(_: dict[str, object]) -> None:
+            pass
+
+        session = AgentSession(
+            "session-repeat",
+            llm=FakeLLM(["done"]),
+            emit=emit,
+        )
+        await session.warmup()
+
+        for index in range(50):
+            turn_id = await session.start_turn(f"question {index}")
+            assert await session.wait_turn(turn_id) == "done"
+
+        await session.close()
+        leaked = [
+            task.get_name()
+            for task in asyncio.all_tasks()
+            if task is not asyncio.current_task()
+            and not task.done()
+            and task.get_name().startswith("agent-session")
+        ]
+        assert leaked == []
 
     asyncio.run(scenario())
 

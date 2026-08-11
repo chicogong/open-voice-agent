@@ -60,9 +60,9 @@ Official references used for these decisions:
 
 ## Immediate iteration order
 
-1. Unify `SessionRuntime` and the executable browser coordinator.
-2. Version and type the browser event protocol.
+1. Complete typed outbound browser events and freeze protocol compatibility.
+2. Add manifest/provenance around the new shared-core replay runner.
 3. Build and label the replay corpus before further threshold tuning.
-4. Define provider lifecycle, capabilities, and conformance tests.
+4. Add provider conformance fixtures for claimed lifecycle capabilities.
 5. Add semantic turn completion behind a replaceable interface.
 6. Test false interruption recovery and backchannels before adding more providers.

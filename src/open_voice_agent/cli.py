@@ -249,7 +249,9 @@ async def run_tts_validation(
 
 
 def run_asr_validation(wav_path: Path, model_dir: Path | None) -> dict[str, Any]:
-    from open_voice_agent.asr import SherpaOnnxRecognizer, ensure_x_asr_model, validate_asr_wave
+    from open_voice_agent.asr.evaluation import validate_asr_wave
+    from open_voice_agent.asr.model_store import ensure_x_asr_model
+    from open_voice_agent.asr.sherpa import SherpaOnnxRecognizer
 
     verified_dir = ensure_x_asr_model(model_dir)
     recognizer = SherpaOnnxRecognizer.from_model_dir(verified_dir)
@@ -278,7 +280,7 @@ def main() -> None:
             args.tts_speed,
         )
     elif args.command == "asr" and args.asr_command == "download":
-        from open_voice_agent.asr import ensure_x_asr_model
+        from open_voice_agent.asr.model_store import ensure_x_asr_model
 
         print(ensure_x_asr_model(args.destination))
     elif args.command == "asr" and args.asr_command == "validate":

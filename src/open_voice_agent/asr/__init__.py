@@ -1,7 +1,15 @@
-"""Streaming speech-recognition contracts and local adapters."""
+"""Streaming speech-recognition contracts and optional local adapters."""
 
-from open_voice_agent.asr.evaluation import AsrValidationReport, validate_asr_wave
-from open_voice_agent.asr.model import StreamingAsr, StreamingAsrProvider, TranscriptUpdate
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from open_voice_agent.asr.model import (
+    StreamingAsr,
+    StreamingAsrFactoryAdapter,
+    StreamingAsrProvider,
+    TranscriptUpdate,
+)
 from open_voice_agent.asr.model_store import (
     X_ASR_ARCHIVE_SHA256,
     X_ASR_VERSION,
@@ -10,6 +18,20 @@ from open_voice_agent.asr.model_store import (
 )
 from open_voice_agent.asr.sherpa import SherpaOnnxRecognizer, SherpaOnnxStreamingAsr
 
+if TYPE_CHECKING:
+    from open_voice_agent.asr.evaluation import AsrValidationReport
+
+_EVALUATION_EXPORTS = {"AsrValidationReport", "validate_asr_wave"}
+
+
+def __getattr__(name: str) -> object:
+    """Load adapters with optional dependencies only when requested."""
+    if name in _EVALUATION_EXPORTS:
+        from open_voice_agent.asr import evaluation
+
+        return getattr(evaluation, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 __all__ = [
     "X_ASR_ARCHIVE_SHA256",
     "X_ASR_VERSION",
@@ -17,6 +39,7 @@ __all__ = [
     "SherpaOnnxRecognizer",
     "SherpaOnnxStreamingAsr",
     "StreamingAsr",
+    "StreamingAsrFactoryAdapter",
     "StreamingAsrProvider",
     "TranscriptUpdate",
     "XAsrModelFiles",

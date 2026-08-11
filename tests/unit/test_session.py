@@ -44,16 +44,14 @@ def test_normal_round_requires_playback_ack_for_played_history() -> None:
         assert runtime.controller.get_round("round-1").state is RoundState.COMPLETED  # type: ignore[union-attr]
         assert result.transcript == "hello"
         assert result.response_text == "hi there"
-        assert result.playback.generated_frames == 2
-        assert result.playback.sent_frames == 2
+        assert result.playback.generated_frames == 1
+        assert result.playback.sent_frames == 1
         assert result.playback.played_frames == 0
-        assert len(sink.frames) == 2
+        assert len(sink.frames) == 1
 
-        first = runtime.acknowledge_played("round-1", sink.frames[0].frame_id)
-        final = runtime.acknowledge_played("round-1", sink.frames[1].frame_id)
-        assert first.played_text == "hi"
+        final = runtime.acknowledge_played("round-1", sink.frames[0].frame_id)
         assert final.played_text == "hi there"
-        assert final.played_ms == 200
+        assert final.played_ms == 100
 
     asyncio.run(scenario())
 
@@ -110,7 +108,7 @@ def test_three_interruptions_do_not_contaminate_fourth_round() -> None:
         result = await runtime.start_round("round-4", b"pcm")
 
         assert result.response_text == "hi there"
-        assert [frame.round_id for frame in sink.frames] == ["round-4", "round-4"]
+        assert [frame.round_id for frame in sink.frames] == ["round-4"]
         assert runtime.controller.get_round("round-4").state is RoundState.COMPLETED  # type: ignore[union-attr]
 
     asyncio.run(scenario())
@@ -135,7 +133,7 @@ def test_empty_transcript_and_provider_error_fail_the_round() -> None:
             await failed_runtime.start_round("round-failed", b"pcm")
         event = failed_runtime.controller.events[-1]
         assert event.type is RoundEventType.ROUND_FAILED
-        assert event.data["stage"] == "thinking"
+        assert event.data["stage"] == "llm"
 
     asyncio.run(scenario())
 

@@ -6,13 +6,13 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from open_voice_agent.runtime.agent_session import AgentSession
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
 from open_voice_agent.runtime.events import RoundState
-from open_voice_agent.runtime.playback import PlaybackLedger, PlaybackSnapshot
+from open_voice_agent.runtime.playback import PlaybackSnapshot
 from open_voice_agent.runtime.provider_lifecycle import ProviderBinding, ProviderLifecycleManager
 from open_voice_agent.runtime.providers import LLMProvider, ProviderStage, TTSProvider, UtteranceASRProvider
-from open_voice_agent.runtime.round_controller import RoundController
 
 AudioSink = Callable[[AudioFrame], Awaitable[None]]
 
@@ -42,12 +42,8 @@ class SessionRuntime:
         audio_sink: AudioSink,
         own_providers: bool = False,
     ) -> None:
-        self.controller = RoundController(session_id)
-        self.playback = PlaybackLedger()
         self._asr = asr
-        self._llm = llm
-        self._tts = tts
-        self._audio_sink = audio_sink
+        self._llm = llm  # compatibility for callers that tune deterministic fakes
         self.provider_lifecycle = ProviderLifecycleManager(
             (
                 ProviderBinding(ProviderStage.ASR, asr, owned=own_providers),
@@ -55,6 +51,20 @@ class SessionRuntime:
                 ProviderBinding(ProviderStage.TTS, tts, owned=own_providers),
             )
         )
+
+        async def ignore_event(_: dict[str, object]) -> None:
+            return None
+
+        self._agent_session = AgentSession(
+            session_id,
+            llm=llm,
+            tts=tts,
+            emit=ignore_event,
+            emit_audio=audio_sink,
+            provider_lifecycle=self.provider_lifecycle,
+        )
+        self.controller = self._agent_session.controller
+        self.playback = self._agent_session.playback
         self._scopes: dict[str, CancellationScope] = {}
         self._closed = False
 
@@ -82,9 +92,16 @@ class SessionRuntime:
         active = self.controller.active_round
         if active is None:
             return CancellationReport(requested=0, completed=0, pending=0)
-        self.controller.interrupt(active.round_id, reason=reason)
-        self.playback.interrupt(active.round_id)
-        return await self._scopes[active.round_id].cancel(timeout_s=timeout_s)
+        scope = self._scopes[active.round_id]
+        if self._agent_session.active_turn_id is not None:
+            await self._agent_session.interrupt(reason=reason)
+        elif self.controller.active_round is not None:
+            self.controller.interrupt(active.round_id, reason=reason)
+            self.playback.interrupt(active.round_id)
+        report = await scope.cancel(timeout_s=timeout_s)
+        if report.requested == 0:
+            return CancellationReport(requested=1, completed=1, pending=0)
+        return report
 
     def acknowledge_played(self, round_id: str, frame_id: str) -> PlaybackSnapshot:
         self.playback.acknowledge_played(round_id, frame_id)
@@ -95,6 +112,7 @@ class SessionRuntime:
             return CancellationReport(requested=0, completed=0, pending=0)
         self._closed = True
         cancellation = await self.interrupt_active(reason="session_closed", timeout_s=timeout_s)
+        await self._agent_session.close()
         await self.provider_lifecycle.aclose()
         return cancellation
 
@@ -106,38 +124,18 @@ class SessionRuntime:
 
     async def _run_round(self, round_id: str, audio: bytes) -> RoundResult:
         transcript = ""
-        response_parts: list[str] = []
+        response_text = ""
         try:
             self.controller.transition(round_id, RoundState.TRANSCRIBING)
             transcript = (await self._asr.transcribe(audio)).strip()
             if not self.controller.accepts_provider_event(round_id, source="asr"):
-                return self._result(round_id, transcript, response_parts)
+                return self._result(round_id, transcript, "")
             if not transcript:
                 raise EmptyTranscriptError("ASR returned an empty transcript")
 
-            self.controller.transition(round_id, RoundState.THINKING, data={"transcript": transcript})
-            first_audio = True
-            async for text in self._llm.stream(transcript):
-                if not self.controller.accepts_provider_event(round_id, source="llm"):
-                    return self._result(round_id, transcript, response_parts)
-                if not text:
-                    continue
-                response_parts.append(text)
-                async for frame in self._tts.synthesize(text, round_id=round_id):
-                    if not self.controller.accepts_provider_event(round_id, source="tts"):
-                        return self._result(round_id, transcript, response_parts)
-                    self.playback.record_generated(frame)
-                    if first_audio:
-                        self.controller.transition(round_id, RoundState.SPEAKING)
-                        first_audio = False
-                    await self._audio_sink(frame)
-                    if not self.controller.accepts_provider_event(round_id, source="transport"):
-                        return self._result(round_id, transcript, response_parts)
-                    self.playback.record_sent(round_id, frame.frame_id)
-
-            if self.controller.active_round is not None:
-                self.controller.transition(round_id, RoundState.COMPLETED)
-            return self._result(round_id, transcript, response_parts)
+            turn_id = await self._agent_session.start_turn(transcript, round_id=round_id)
+            response_text = await self._agent_session.wait_turn(turn_id)
+            return self._result(round_id, transcript, response_text)
         except asyncio.CancelledError:
             active = self.controller.active_round
             if active is not None and active.round_id == round_id:
@@ -152,10 +150,10 @@ class SessionRuntime:
         finally:
             self._scopes.pop(round_id, None)
 
-    def _result(self, round_id: str, transcript: str, response_parts: list[str]) -> RoundResult:
+    def _result(self, round_id: str, transcript: str, response_text: str) -> RoundResult:
         return RoundResult(
             round_id=round_id,
             transcript=transcript,
-            response_text="".join(response_parts),
+            response_text=response_text,
             playback=self.playback.snapshot(round_id),
         )

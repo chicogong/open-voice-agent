@@ -18,25 +18,28 @@ Checked items are implemented in the repository; unchecked items are plans.
 - [x] typed provider stages, capabilities, and optional lifecycle contracts;
 - [x] deterministic provider validation, warmup, ownership, and reverse close management;
 - [x] browser LLM/TTS coordination moved into transport-neutral `AgentSession`;
+- [x] browser streaming ASR ownership and lifecycle moved into `AgentSession`;
+- [x] deterministic replay and batch response execution reuse the session core;
 - [x] deterministic, real-model, and Chromium test layers;
 - [x] English and Simplified Chinese README entrypoints.
 
-Known boundary: browser VAD/streaming ASR input and batch `SessionRuntime` are
-not yet the same orchestration path. The browser protocol and Python API are experimental.
+Known boundary: `SessionRuntime` retains a batch-ASR compatibility adapter,
+while live and replay paths use streaming ASR. The browser protocol and Python
+API remain experimental.
 
 ## Phase 1 — one stable session core
 
 Objective: remove duplicate definitions of turn ownership before adding more
 features.
 
-- [ ] replace the ambiguous batch ASR boundary with streaming ASR in the live session core;
+- [x] replace the ambiguous batch ASR boundary with streaming ASR in the live session core;
 - [ ] introduce typed `AgentSessionConfig`, `TurnPolicy`, and provider configs;
 - [x] move browser LLM/TTS coordination from `llm/` into a provider-neutral session facade;
-- [ ] make deterministic demo, replay runner, and browser use the same session core;
+- [x] make deterministic response execution, replay runner, and browser use the same session core;
 - [ ] centralize typed events and latency metrics on one event bus;
 - [ ] split browser session, protocol, server assembly, and security concerns;
 - [ ] split CLI parsing from command implementations;
-- [ ] migrate streaming ASR ownership and lifecycle into `AgentSession`;
+- [x] migrate streaming ASR ownership and lifecycle into `AgentSession`;
 - [ ] add compatibility imports and deprecation notes for moved symbols.
 
 Acceptance:

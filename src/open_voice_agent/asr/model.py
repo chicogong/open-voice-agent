@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from open_voice_agent.runtime.providers import ProviderCapabilities
-from open_voice_agent.vad.frame import PcmFrame
+from open_voice_agent.runtime.providers import (
+    CancellationMode,
+    ProviderCapabilities,
+    ProviderStage,
+)
+from open_voice_agent.vad.frame import PCM_SAMPLE_RATE, PcmFrame
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,3 +41,21 @@ class StreamingAsrProvider(Protocol):
 
     def create_stream(self) -> StreamingAsr:
         """Return a fresh stream that owns no state from prior utterances."""
+
+
+class StreamingAsrFactoryAdapter:
+    """Attach explicit provider metadata to a legacy stream factory."""
+
+    capabilities = ProviderCapabilities(
+        stage=ProviderStage.ASR,
+        streaming_input=True,
+        streaming_output=True,
+        cancellation=CancellationMode.COOPERATIVE,
+        sample_rates=(PCM_SAMPLE_RATE,),
+    )
+
+    def __init__(self, factory: Callable[[], StreamingAsr]) -> None:
+        self._factory = factory
+
+    def create_stream(self) -> StreamingAsr:
+        return self._factory()

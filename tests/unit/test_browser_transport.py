@@ -12,7 +12,13 @@ from open_voice_agent.runtime import (
     ProviderStage,
 )
 from open_voice_agent.testing.fakes import FakeLLM, FakeTTS
-from open_voice_agent.transport.browser import BrowserVadSession, create_browser_app
+from open_voice_agent.transport.browser import (
+    BrowserVadSession,
+    SpeechEndAction,
+    SpeechFrameAction,
+    SpeechStartAction,
+    create_browser_app,
+)
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
 
 
@@ -67,7 +73,13 @@ def test_browser_session_emits_levels_and_endpoint_events() -> None:
 
     assert ready["type"] == "ready"
     assert ready["vad"] == {"sample_rate": 16_000, "channels": 1, "frame_samples": 512, "frame_ms": 32}
-    assert [message["event"] for message in messages if message["type"] == "vad_event"] == [
+    vad_messages = [
+        output.message
+        for output in messages
+        if isinstance(output, (SpeechStartAction, SpeechEndAction))
+        and output.message is not None
+    ]
+    assert [message["event"] for message in vad_messages] == [
         "speech_start",
         "speech_end",
     ]
@@ -79,30 +91,23 @@ def test_browser_session_emits_levels_and_endpoint_events() -> None:
     }
 
 
-def test_browser_session_feeds_vad_preroll_and_emits_partial_and_final_transcripts() -> None:
-    streams: list[RecordingAsr] = []
-
-    def asr_factory() -> RecordingAsr:
-        stream = RecordingAsr()
-        streams.append(stream)
-        return stream
-
-    session = BrowserVadSession(EnergyModel, asr_factory)
+def test_browser_session_emits_ordered_speech_actions_without_owning_asr() -> None:
+    session = BrowserVadSession(EnergyModel, asr_enabled=True)
     ready = session.start(_parsed_hello())
     speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
     silence = bytes(PCM_FRAME_BYTES * 20)
 
-    messages = session.push(speech + silence)
+    outputs = session.push(speech + silence)
 
     assert ready["asr"] == {"enabled": True}
-    transcripts = [message for message in messages if message["type"] == "transcript"]
-    assert [message["text"] for message in transcripts] == ["你", "你好"]
-    assert [message["is_final"] for message in transcripts] == [False, True]
-    assert streams[0].sequences[0] == 0
-    assert streams[0].sequences[-1] == 25
+    assert isinstance(outputs[0], SpeechStartAction)
+    assert outputs[0].pre_roll[0].sequence == 0
+    assert any(isinstance(output, SpeechFrameAction) for output in outputs)
+    assert isinstance(next(output for output in outputs if isinstance(output, SpeechEndAction)), SpeechEndAction)
+    assert not any(isinstance(output, dict) and output.get("type") == "transcript" for output in outputs)
 
 
-def test_browser_session_timestamps_speech_end_before_asr_finalization() -> None:
+def test_browser_session_speech_action_timestamps_are_monotonic() -> None:
     now = 1_000_000_000
 
     def clock() -> int:
@@ -110,14 +115,14 @@ def test_browser_session_timestamps_speech_end_before_asr_finalization() -> None
         now += 1_000_000
         return now
 
-    session = BrowserVadSession(EnergyModel, RecordingAsr, clock=clock)
+    session = BrowserVadSession(EnergyModel, asr_enabled=True, clock=clock)
     session.start(_parsed_hello())
     speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
     messages = session.push(speech + bytes(PCM_FRAME_BYTES * 20))
 
-    speech_end = next(item for item in messages if item.get("event") == "speech_end")
-    asr_final = next(item for item in messages if item.get("type") == "transcript" and item.get("is_final"))
-    assert speech_end["_observed_ns"] < asr_final["_observed_ns"]
+    speech_start = next(item for item in messages if isinstance(item, SpeechStartAction))
+    speech_end = next(item for item in messages if isinstance(item, SpeechEndAction))
+    assert speech_start.observed_ns < speech_end.observed_ns
 
 
 @pytest.mark.parametrize(
@@ -223,6 +228,51 @@ def test_aiohttp_server_serves_assets_and_streams_websocket() -> None:
                     headers={"Origin": "https://evil.example"},
                 ) as response:
                     assert response.status == 403
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())
+
+
+def test_browser_server_reports_streaming_asr_failure_before_closing() -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+
+    class BrokenAsr:
+        def accept(self, frame: PcmFrame) -> TranscriptUpdate | None:
+            raise RuntimeError(f"decoder failed at frame {frame.sequence}")
+
+        def finish(self) -> TranscriptUpdate | None:
+            return None
+
+        def reset(self) -> None:
+            pass
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        app = create_browser_app(model_factory=EnergyModel, asr_factory=BrokenAsr)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            async with aiohttp.ClientSession() as client:
+                websocket = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
+                await websocket.send_str(json.dumps(_hello()))
+                await websocket.receive_json()
+                speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
+                await websocket.send_bytes(speech)
+
+                assert await websocket.receive_json() == {
+                    "type": "error",
+                    "stage": "asr",
+                    "message": "decoder failed at frame 0",
+                }
+                close_message = await websocket.receive()
+                assert close_message.type is aiohttp.WSMsgType.CLOSE
+                assert close_message.data == 1011
         finally:
             await runner.cleanup()
 

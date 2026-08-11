@@ -43,8 +43,11 @@ concurrent-idempotent warmup/close, partial warmup retry, borrowed-resource
 protection, reverse close order, and aggregated close failures.
 `AgentSession` tests prove browser-independent round transitions, replacement
 turn cancellation, shared-provider warmup, connection-safe shutdown, playback
-accounting, and immediate cross-task cancellation when TTS fails during a
-still-streaming LLM response.
+accounting, ASR-stage failure attribution, one turn identity from ASR through
+LLM/TTS, immediate cross-task cancellation when TTS fails during a
+still-streaming LLM response, and no named task leak after 50 sequential turns.
+`AgentSessionReplay` tests feed pre-roll and live canonical frames through the
+same ASR/response/playback core and reject missing final transcripts before LLM.
 
 Run the executable acceptance scenario with `uv run ova demo`.
 

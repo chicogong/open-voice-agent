@@ -70,3 +70,16 @@ Instruct, and Kokoro int8 models with Chromium fake-microphone input:
 This is execution evidence, not a percentile benchmark. The fake input's
 detected speech interval was 7526.679 ms, and model warmth, answer wording,
 speaker, hardware load, and sentence length all affect the result.
+
+After streaming ASR moved into `AgentSession`, a second full Chromium run on
+the same date reported the UI-rounded measurements below. The fixture was a
+two-second Mandarin WAV followed by twelve seconds of silence.
+
+| Measurement | Observed |
+| --- | ---: |
+| ASR finalize after VAD end | 15 ms |
+| LLM first text after ASR final | 264 ms |
+| TTS first PCM after first sentence | 1081 ms |
+| Browser scheduled start after VAD end | 1676 ms |
+
+These are single warm-run observations, not P50/P95 claims.

@@ -142,7 +142,7 @@ src/open_voice_agent/
 └── browser/      # 本地诊断 UI
 ```
 
-`AgentSession` 现在已经统一管理浏览器 LLM/TTS turn、Round 状态、打断、播放、延迟和共享 Provider 生命周期。浏览器 VAD/流式 ASR 输入链路与批量 `SessionRuntime` 仍是独立路径；把这些输入路径继续迁入同一个 Facade，仍是最高优先级的结构工作，不是已经完成的能力。
+`AgentSession` 现在统一管理流式 ASR utterance 和完整浏览器 turn：Round 身份、LLM/TTS 任务、打断、播放、延迟以及共享 Provider 生命周期。`BrowserVadSession` 只产生类型化语音动作，不再持有识别器；确定性 Replay 也使用同一个公开 Session Core。`SessionRuntime` 的旧批量 ASR 输入契约仍作为明确的兼容边界保留。
 
 ## 文档
 
@@ -154,6 +154,7 @@ src/open_voice_agent/
 - [贡献与工程规范](CONTRIBUTING.md)
 - [安全策略](SECURITY.md)
 - [测试策略](docs/testing.md)
+- [确定性 Replay](docs/replay.md)
 - [VAD 验证](docs/vad-validation.md)
 - [ASR 验证](docs/asr-validation.md)
 - [LLM 验证](docs/llm-validation.md)
@@ -164,7 +165,7 @@ src/open_voice_agent/
 
 ## 下一阶段方向
 
-1. 统一 Session Facade、Provider capabilities 和带版本的事件协议。
+1. 稳定类型化 Session 配置和带版本的出站事件协议。
 2. 建立标注 Replay Corpus，产出 P50/P95 延迟和质量报告。
 3. 增加语义轮次完成检测与误打断恢复。
 4. 每层至少增加第二个 Provider，并实验 WebRTC Transport。

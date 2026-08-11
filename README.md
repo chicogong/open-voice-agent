@@ -158,11 +158,12 @@ src/open_voice_agent/
 └── browser/      # local diagnostics UI
 ```
 
-`AgentSession` now owns browser LLM/TTS turns, round state, interruption,
-playback, latency, and shared-provider lifecycle. The browser VAD/streaming-ASR
-input path and the batch `SessionRuntime` remain separate. Moving those input
-paths onto the same facade is still the top architecture priority, not a
-completed claim.
+`AgentSession` now owns streaming ASR utterances and the complete browser turn:
+round identity, LLM/TTS tasks, interruption, playback, latency, and shared
+provider lifecycle. `BrowserVadSession` emits typed speech actions and no
+longer owns a recognizer. Deterministic replay uses the same public session
+core; the legacy batch-ASR input contract in `SessionRuntime` remains an
+explicit compatibility boundary.
 
 ## Documentation
 
@@ -174,6 +175,7 @@ completed claim.
 - [Contributing and engineering rules](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [Testing](docs/testing.md)
+- [Deterministic replay](docs/replay.md)
 - [VAD validation](docs/vad-validation.md)
 - [ASR validation](docs/asr-validation.md)
 - [LLM validation](docs/llm-validation.md)
@@ -184,7 +186,7 @@ completed claim.
 
 ## Roadmap direction
 
-1. Stabilize one session facade, provider capabilities, and a versioned event protocol.
+1. Stabilize typed session configuration and a versioned outbound event protocol.
 2. Build a labeled replay corpus and percentile latency/quality reports.
 3. Add semantic turn completion and false-interruption recovery.
 4. Add a second provider per stage and an experimental WebRTC transport.

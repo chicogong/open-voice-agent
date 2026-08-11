@@ -1,6 +1,11 @@
 """Core session and round runtime."""
 
-from open_voice_agent.runtime.agent_session import AgentSession
+from open_voice_agent.runtime.agent_session import (
+    AgentSession,
+    SessionProviderError,
+    SessionTranscript,
+    UtteranceStartResult,
+)
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
 from open_voice_agent.runtime.events import RoundEvent, RoundEventType, RoundState
@@ -25,11 +30,19 @@ from open_voice_agent.runtime.providers import (
     UtteranceASRProvider,
     WarmableProvider,
 )
+from open_voice_agent.runtime.replay import (
+    AgentSessionReplay,
+    ReplayResult,
+    ReplayTranscriptError,
+    ReplayUtterance,
+)
 from open_voice_agent.runtime.round_controller import InvalidTransitionError, RoundController, RoundSnapshot
 from open_voice_agent.runtime.session import EmptyTranscriptError, RoundResult, SessionRuntime
 
 __all__ = [
     "AgentSession",
+    "SessionProviderError",
+    "AgentSessionReplay",
     "AudioFrame",
     "ASRProvider",
     "AsyncCloseableProvider",
@@ -51,6 +64,9 @@ __all__ = [
     "ProviderLifecycleState",
     "ProviderMetadata",
     "ProviderStage",
+    "ReplayResult",
+    "ReplayTranscriptError",
+    "ReplayUtterance",
     "RoundController",
     "RoundEvent",
     "RoundEventType",
@@ -58,7 +74,9 @@ __all__ = [
     "RoundSnapshot",
     "RoundState",
     "SessionRuntime",
+    "SessionTranscript",
     "TTSProvider",
     "UtteranceASRProvider",
+    "UtteranceStartResult",
     "WarmableProvider",
 ]

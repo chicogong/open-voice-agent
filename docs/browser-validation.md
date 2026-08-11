@@ -65,6 +65,14 @@ barge-in-cancelled the current answer. Multi-utterance audio is therefore a VAD
 and interruption fixture; the completed-round gate requires one utterance with
 enough trailing silence for generation and playback.
 
+The subsequent session-core migration moved streaming ASR ownership into the
+same `AgentSession`: speech start now creates the round, ASR final advances that
+same turn into LLM/TTS, and `BrowserVadSession` only emits typed acoustic
+actions. A fresh full-cascade Chromium run passed after this migration. It
+recognized `今天天气怎么么`, rendered a completed Qwen3 response, generated
+6.77 seconds of audio, acknowledged 5.12 seconds as played before the
+screenshot, and reported no console or page errors.
+
 The protocol suite separately verifies:
 
 - same-origin HTML, JavaScript, worklet, health route, and WebSocket delivery;

@@ -2,6 +2,7 @@
 
 from open_voice_agent.runtime import (
     AgentSession,
+    AgentSessionReplay,
     AudioFrame,
     CancellationReport,
     CancellationScope,
@@ -10,17 +11,22 @@ from open_voice_agent.runtime import (
     PlaybackInvariantError,
     PlaybackLedger,
     PlaybackSnapshot,
+    ReplayResult,
+    ReplayTranscriptError,
+    ReplayUtterance,
     RoundController,
     RoundEvent,
     RoundEventType,
     RoundResult,
     RoundSnapshot,
     RoundState,
+    SessionProviderError,
     SessionRuntime,
 )
 
 __all__ = [
     "AgentSession",
+    "AgentSessionReplay",
     "AudioFrame",
     "CancellationReport",
     "CancellationScope",
@@ -35,7 +41,11 @@ __all__ = [
     "RoundResult",
     "RoundSnapshot",
     "RoundState",
+    "ReplayResult",
+    "ReplayTranscriptError",
+    "ReplayUtterance",
     "SessionRuntime",
+    "SessionProviderError",
 ]
 
 __version__ = "0.1.0.dev0"
