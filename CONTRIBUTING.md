@@ -50,6 +50,8 @@ session/runtime layer rather than under one provider package.
 8. Do not put credentials, recorded personal audio, or proprietary test data in fixtures.
 9. New public symbols, protocol fields, and CLI flags require documentation and tests.
 10. Update both README languages when user-facing setup or capability claims change.
+11. Declare warmup and async close only when the adapter implements and tests those hooks.
+12. A session may close a provider only when construction explicitly transferred ownership.
 
 ## Provider adapter checklist
 

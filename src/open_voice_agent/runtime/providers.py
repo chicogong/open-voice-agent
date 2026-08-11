@@ -31,6 +31,7 @@ class ProviderCapabilities:
     streaming_output: bool
     cancellation: CancellationMode
     warmup: bool = False
+    async_close: bool = False
     metrics: bool = False
     languages: tuple[str, ...] = ()
     sample_rates: tuple[int, ...] = ()

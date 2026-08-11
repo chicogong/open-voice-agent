@@ -10,7 +10,8 @@ from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
 from open_voice_agent.runtime.events import RoundState
 from open_voice_agent.runtime.playback import PlaybackLedger, PlaybackSnapshot
-from open_voice_agent.runtime.providers import LLMProvider, TTSProvider, UtteranceASRProvider
+from open_voice_agent.runtime.provider_lifecycle import ProviderBinding, ProviderLifecycleManager
+from open_voice_agent.runtime.providers import LLMProvider, ProviderStage, TTSProvider, UtteranceASRProvider
 from open_voice_agent.runtime.round_controller import RoundController
 
 AudioSink = Callable[[AudioFrame], Awaitable[None]]
@@ -39,6 +40,7 @@ class SessionRuntime:
         llm: LLMProvider,
         tts: TTSProvider,
         audio_sink: AudioSink,
+        own_providers: bool = False,
     ) -> None:
         self.controller = RoundController(session_id)
         self.playback = PlaybackLedger()
@@ -46,6 +48,13 @@ class SessionRuntime:
         self._llm = llm
         self._tts = tts
         self._audio_sink = audio_sink
+        self.provider_lifecycle = ProviderLifecycleManager(
+            (
+                ProviderBinding(ProviderStage.ASR, asr, owned=own_providers),
+                ProviderBinding(ProviderStage.LLM, llm, owned=own_providers),
+                ProviderBinding(ProviderStage.TTS, tts, owned=own_providers),
+            )
+        )
         self._scopes: dict[str, CancellationScope] = {}
         self._closed = False
 
@@ -56,6 +65,7 @@ class SessionRuntime:
     def start_round(self, round_id: str, audio: bytes) -> asyncio.Task[RoundResult]:
         if self._closed:
             raise RuntimeError("session is closed")
+        self.provider_lifecycle.require_ready()
         self.controller.start_round(round_id)
         scope = CancellationScope(round_id)
         task = asyncio.create_task(self._run_round(round_id, audio), name=f"voice-round:{round_id}")
@@ -84,7 +94,15 @@ class SessionRuntime:
         if self._closed:
             return CancellationReport(requested=0, completed=0, pending=0)
         self._closed = True
-        return await self.interrupt_active(reason="session_closed", timeout_s=timeout_s)
+        cancellation = await self.interrupt_active(reason="session_closed", timeout_s=timeout_s)
+        await self.provider_lifecycle.aclose()
+        return cancellation
+
+    async def warmup(self) -> None:
+        """Prepare providers that explicitly advertise a warmup lifecycle."""
+        if self._closed:
+            raise RuntimeError("session is closed")
+        await self.provider_lifecycle.warmup()
 
     async def _run_round(self, round_id: str, audio: bytes) -> RoundResult:
         transcript = ""

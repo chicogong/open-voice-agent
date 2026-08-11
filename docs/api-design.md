@@ -12,7 +12,7 @@ from `open_voice_agent` and covered by contract tests.
 | --- | --- | --- |
 | `ova ...` | recommended | local diagnostics, model acquisition, validation, and demos |
 | `create_browser_app(...)` | experimental | assemble the current browser pipeline with replacement providers |
-| `SessionRuntime` | experimental core | deterministic utterance-based lifecycle and cancellation tests |
+| `SessionRuntime` | experimental core | deterministic utterance lifecycle, provider warmup/close, and cancellation tests |
 | `StreamingTurnCoordinator` | internal/experimental | browser LLM, TTS, playback, and barge-in ownership |
 | `AdaptiveVadPolicy`, `VadProcessor` | experimental | acoustic endpoint policy and replay evaluation |
 | Provider protocols and capabilities | experimental | typed stage, streaming, cancellation, warmup, metrics, language, and sample-rate facts |
@@ -70,7 +70,9 @@ additive/incompatible field rules, and golden JSON tests for every message. See
 Typed immutable capabilities now describe stage, streaming direction,
 cancellation, warmup, metrics, language, and sample rates. Optional
 `WarmableProvider` and `AsyncCloseableProvider` protocols are also defined.
-The current session does not yet validate or orchestrate those lifecycle hooks.
+`ProviderLifecycleManager` validates declarations, tracks readiness, and closes
+owned resources in reverse order while aggregating failures. `SessionRuntime`
+uses it; the browser coordinator does not yet.
 
 The remaining target behavior is:
 
@@ -81,10 +83,10 @@ class Provider(Protocol):
     async def aclose(self) -> None: ...
 ```
 
-The unified session validates stage capabilities, warms providers before audio,
-and closes owned resources in deterministic reverse order. Capabilities remain
-data, not assumptions inferred from a concrete class name. See
-[Provider contracts](providers.md).
+The unified session must reuse this manager, close per-turn streams before
+session providers, and emit typed lifecycle failure events. Capabilities remain
+data, not assumptions inferred from a concrete class name. See [Provider
+contracts](providers.md).
 
 ### P2: package ownership
 

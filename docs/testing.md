@@ -38,6 +38,9 @@ The unit suite currently proves normal completion, interruption during ASR,
 three consecutive interruptions followed by clean completion, rejection of a
 late TTS frame, generated/sent/played accounting, idempotent playback ACK,
 empty ASR output, LLM failure, external task cancellation, and session close.
+Provider lifecycle tests additionally prove stage validation, readiness gates,
+concurrent-idempotent warmup/close, partial warmup retry, borrowed-resource
+protection, reverse close order, and aggregated close failures.
 
 Run the executable acceptance scenario with `uv run ova demo`.
 

@@ -33,7 +33,8 @@ flowchart LR
 
 | Component | Owns | Must not own |
 |---|---|---|
-| `SessionRuntime` | long-lived tasks and session shutdown | current Provider implementation details |
+| `SessionRuntime` | long-lived tasks, provider lifecycle, and session shutdown | current Provider implementation details |
+| `ProviderLifecycleManager` | stage validation, readiness, ownership, reverse close | provider selection or shared-resource policy |
 | `RoundController` | lifecycle, terminal states, stale-event rejection | WebSocket or audio buffers |
 | `CancellationScope` | work belonging to one round | session-wide transport shutdown |
 | `AdaptiveVadPolicy` | thresholds, pre-roll, hysteresis, endpoints | ASR network connection |
@@ -59,6 +60,11 @@ round task across ASR, LLM, TTS, and transport delivery. Interruption first mark
 the round terminal, then closes its playback ledger, then cancels only that
 scope. Provider output arriving after that point is counted and rejected before
 it reaches the audio sink.
+
+The runtime also creates one `ProviderLifecycleManager`. Provider declarations
+are validated during construction. Declared warmup gates the first round, while
+shutdown first interrupts the active round and then closes only session-owned
+providers in TTS-to-ASR order. Borrowed providers remain application-owned.
 
 `PlaybackLedger` keeps three separate facts:
 

@@ -4,6 +4,14 @@ from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
 from open_voice_agent.runtime.events import RoundEvent, RoundEventType, RoundState
 from open_voice_agent.runtime.playback import PlaybackInvariantError, PlaybackLedger, PlaybackSnapshot
+from open_voice_agent.runtime.provider_lifecycle import (
+    ProviderBinding,
+    ProviderCloseError,
+    ProviderCloseFailure,
+    ProviderContractError,
+    ProviderLifecycleManager,
+    ProviderLifecycleState,
+)
 from open_voice_agent.runtime.providers import (
     ASRProvider,
     AsyncCloseableProvider,
@@ -33,6 +41,12 @@ __all__ = [
     "PlaybackLedger",
     "PlaybackSnapshot",
     "ProviderCapabilities",
+    "ProviderBinding",
+    "ProviderCloseError",
+    "ProviderCloseFailure",
+    "ProviderContractError",
+    "ProviderLifecycleManager",
+    "ProviderLifecycleState",
     "ProviderMetadata",
     "ProviderStage",
     "RoundController",

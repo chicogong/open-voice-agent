@@ -142,7 +142,7 @@ src/open_voice_agent/
 └── browser/      # 本地诊断 UI
 ```
 
-当前浏览器 Coordinator 和核心 `SessionRuntime` 仍是两条独立路径。将它们统一到同一个 Session Facade 是最高优先级的结构工作，不是已经完成的能力。
+当前浏览器 Coordinator 和核心 `SessionRuntime` 仍是两条独立路径。核心 Runtime 已能校验 Provider capabilities，并管理显式 warmup 和自有 Provider 的释放；浏览器链路尚未迁移。将它们统一到同一个 Session Facade 是最高优先级的结构工作，不是已经完成的能力。
 
 ## 文档
 

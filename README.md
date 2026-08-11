@@ -159,6 +159,8 @@ src/open_voice_agent/
 ```
 
 The current browser coordinator and core `SessionRuntime` are separate paths.
+The core runtime now validates provider capabilities and manages explicit
+warmup plus owned-provider shutdown; the browser path has not migrated yet.
 Unifying them behind one session facade is the top architecture priority, not a
 completed claim.
 

@@ -2,10 +2,12 @@
 
 ## Status
 
-Provider capabilities and structural contracts are implemented. Session-level
-warmup, close ordering, and runtime capability enforcement are not implemented
-yet. The declarations below describe adapter behavior; they are not a provider
-registry or automatic selection system.
+Provider capabilities, structural contracts, and the core
+`ProviderLifecycleManager` are implemented. `SessionRuntime` validates stage
+metadata, blocks work until declared warmup completes, and closes owned
+providers in reverse stage order. The executable browser pipeline has not yet
+migrated to this manager. These declarations are not a provider registry or
+automatic selection system.
 
 ## Capability model
 
@@ -18,6 +20,7 @@ Every typed provider publishes one immutable `ProviderCapabilities` value:
 | `streaming_output` | partial text/audio can be consumed before the operation finishes |
 | `cancellation` | `none`, `cooperative`, or provider-native cancellation |
 | `warmup` | an explicit async warmup method is available |
+| `async_close` | an explicit async resource-release method is available |
 | `metrics` | the adapter exposes provider/model metrics beyond session timing |
 | `languages` | known language identifiers; empty means unspecified, not all languages |
 | `sample_rates` | accepted ASR input or produced TTS output rates; empty means not applicable/unspecified |
@@ -28,14 +31,14 @@ remote provider has a native cancellation API.
 
 ## Current matrix
 
-| Adapter | Stage | Input | Output | Cancellation | Warmup | Metrics | Language/rate |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `FakeASR` | ASR | batch utterance | final | cooperative | no | no | unspecified |
-| `SherpaOnnxRecognizer` | ASR | streaming PCM | partial + final | cooperative between frames | no | no | zh/en, 16kHz |
-| `FakeLLM` | LLM | final transcript | streaming text | cooperative | no | no | unspecified |
-| `OllamaStreamingLlm` | LLM | final transcript | streaming text | cooperative HTTP close | yes | token/timing | model-dependent |
-| `FakeTTS` | TTS | text chunk | audio frame | cooperative | no | no | 24kHz |
-| `KokoroStreamingTts` | TTS | text chunk | callback PCM frames | cooperative stop event | constructor load | no | zh/en, 24kHz |
+| Adapter | Stage | Input | Output | Cancellation | Warmup | Async close | Metrics | Language/rate |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `FakeASR` | ASR | batch utterance | final | cooperative | no | no | no | unspecified |
+| `SherpaOnnxRecognizer` | ASR | streaming PCM | partial + final | cooperative between frames | no | no | no | zh/en, 16kHz |
+| `FakeLLM` | LLM | final transcript | streaming text | cooperative | no | no | no | unspecified |
+| `OllamaStreamingLlm` | LLM | final transcript | streaming text | cooperative HTTP close | yes | no | token/timing | model-dependent |
+| `FakeTTS` | TTS | text chunk | audio frame | cooperative | no | no | no | 24kHz |
+| `KokoroStreamingTts` | TTS | text chunk | callback PCM frames | cooperative stop event | constructor load | no | no | zh/en, 24kHz |
 
 ## Contracts
 
@@ -75,6 +78,28 @@ Python structural typing means the adapter does not inherit a framework base
 class. The conformance suite checks the required attributes and observed
 behavior.
 
+## Lifecycle and ownership
+
+`SessionRuntime` borrows providers by default. Set `own_providers=True` only
+when that session created the provider instances and is responsible for
+releasing them:
+
+```python
+runtime = SessionRuntime(..., own_providers=True)
+await runtime.warmup()
+result = await runtime.start_round("round-1", pcm)
+await runtime.close()
+```
+
+- stage/capability mismatches fail during session construction;
+- a provider declaring `warmup=True` must implement async `warmup()`;
+- no round starts until all declared warmups have completed;
+- successful warmups are retained if a later provider fails, so retry does not
+  repeat them;
+- only owned providers declaring `async_close=True` receive `aclose()`;
+- close runs TTS, LLM, then ASR, attempts every provider, and aggregates failures;
+- warmup and close are idempotent from the manager's perspective.
+
 ## Rules for future adapters
 
 1. Capabilities describe tested behavior, not desired behavior.
@@ -85,13 +110,12 @@ behavior.
 6. `aclose()` must be idempotent and must not close resources owned by another session.
 7. Session timing remains available even when provider-specific `metrics` is false.
 
-## Next implementation
+## Remaining implementation
 
-The unified `AgentSession` should:
+The unified `AgentSession` should reuse this lifecycle behavior and:
 
-1. validate the configured stage against each capability declaration;
-2. warm providers once before accepting audio;
-3. close turn streams before shared providers;
-4. close providers in reverse construction order;
-5. report warmup/close failures as lifecycle events;
-6. reject an adapter whose claimed capability fails its conformance test.
+1. distinguish session-owned providers from explicitly shared application providers;
+2. close turn streams before session-owned providers;
+3. expose warmup/close failures as typed lifecycle events;
+4. use the same manager in browser, replay, and deterministic paths;
+5. reject an adapter whose claimed capability fails its conformance test.

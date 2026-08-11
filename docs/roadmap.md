@@ -16,6 +16,7 @@ Checked items are implemented in the repository; unchecked items are plans.
 - [x] monotonic turn timeline through browser playback completion;
 - [x] browser protocol v1 negotiation and typed inbound controls;
 - [x] typed provider stages, capabilities, and optional lifecycle contracts;
+- [x] deterministic provider validation, warmup, ownership, and reverse close management;
 - [x] deterministic, real-model, and Chromium test layers;
 - [x] English and Simplified Chinese README entrypoints.
 
@@ -34,7 +35,7 @@ features.
 - [ ] centralize typed events and latency metrics on one event bus;
 - [ ] split browser session, protocol, server assembly, and security concerns;
 - [ ] split CLI parsing from command implementations;
-- [ ] make the session validate capabilities and orchestrate warmup/async close lifecycle;
+- [ ] migrate browser and unified `AgentSession` paths onto the lifecycle manager;
 - [ ] add compatibility imports and deprecation notes for moved symbols.
 
 Acceptance:
