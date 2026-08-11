@@ -10,11 +10,21 @@ from pathlib import Path
 from typing import Any
 
 from open_voice_agent.runtime.audio import AudioFrame
+from open_voice_agent.runtime.providers import CancellationMode, ProviderCapabilities, ProviderStage
 from open_voice_agent.tts.model_store import KokoroModelFiles
 
 
 class KokoroStreamingTts:
     """Generate callback-sized PCM16 frames and stop promptly on cancellation."""
+
+    capabilities = ProviderCapabilities(
+        stage=ProviderStage.TTS,
+        streaming_input=False,
+        streaming_output=True,
+        cancellation=CancellationMode.COOPERATIVE,
+        languages=("zh", "en"),
+        sample_rates=(24_000,),
+    )
 
     def __init__(
         self,

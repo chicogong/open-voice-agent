@@ -10,7 +10,7 @@ from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
 from open_voice_agent.runtime.events import RoundState
 from open_voice_agent.runtime.playback import PlaybackLedger, PlaybackSnapshot
-from open_voice_agent.runtime.providers import ASRProvider, LLMProvider, TTSProvider
+from open_voice_agent.runtime.providers import LLMProvider, TTSProvider, UtteranceASRProvider
 from open_voice_agent.runtime.round_controller import RoundController
 
 AudioSink = Callable[[AudioFrame], Awaitable[None]]
@@ -35,7 +35,7 @@ class SessionRuntime:
         self,
         session_id: str,
         *,
-        asr: ASRProvider,
+        asr: UtteranceASRProvider,
         llm: LLMProvider,
         tts: TTSProvider,
         audio_sink: AudioSink,

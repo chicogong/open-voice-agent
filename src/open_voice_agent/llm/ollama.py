@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from open_voice_agent.runtime.providers import CancellationMode, ProviderCapabilities, ProviderStage
+
 DEFAULT_SYSTEM_PROMPT = (
     "你是一个低延迟语音助手。直接给出最终答案，口语化，不使用 Markdown；除非用户要求详细解释，否则最多回答三句话。"
 )
@@ -31,6 +33,15 @@ class LlmMetrics:
 
 class OllamaStreamingLlm:
     """Stream final-answer text from a local Ollama server."""
+
+    capabilities = ProviderCapabilities(
+        stage=ProviderStage.LLM,
+        streaming_input=False,
+        streaming_output=True,
+        cancellation=CancellationMode.COOPERATIVE,
+        warmup=True,
+        metrics=True,
+    )
 
     def __init__(
         self,

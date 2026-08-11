@@ -15,7 +15,7 @@ from `open_voice_agent` and covered by contract tests.
 | `SessionRuntime` | experimental core | deterministic utterance-based lifecycle and cancellation tests |
 | `StreamingTurnCoordinator` | internal/experimental | browser LLM, TTS, playback, and barge-in ownership |
 | `AdaptiveVadPolicy`, `VadProcessor` | experimental | acoustic endpoint policy and replay evaluation |
-| Provider protocols | internal/experimental | structural typing for current adapters |
+| Provider protocols and capabilities | experimental | typed stage, streaming, cancellation, warmup, metrics, language, and sample-rate facts |
 
 The project must not call these APIs stable merely because they are importable.
 
@@ -65,12 +65,14 @@ Target: typed outbound models generated from one schema source, explicit
 additive/incompatible field rules, and golden JSON tests for every message. See
 [Protocol](protocol.md).
 
-### P1: missing provider lifecycle and capabilities
+### P1: provider lifecycle orchestration
 
-Current LLM and TTS protocols describe streaming output but not warmup, close,
-cancellation guarantees, supported sample formats, language, usage, or metrics.
+Typed immutable capabilities now describe stage, streaming direction,
+cancellation, warmup, metrics, language, and sample rates. Optional
+`WarmableProvider` and `AsyncCloseableProvider` protocols are also defined.
+The current session does not yet validate or orchestrate those lifecycle hooks.
 
-Target provider shape:
+The remaining target behavior is:
 
 ```python
 class Provider(Protocol):
@@ -79,8 +81,10 @@ class Provider(Protocol):
     async def aclose(self) -> None: ...
 ```
 
-Stage-specific protocols extend this lifecycle contract. Capabilities are data,
-not assumptions inferred from a concrete class name.
+The unified session validates stage capabilities, warms providers before audio,
+and closes owned resources in deterministic reverse order. Capabilities remain
+data, not assumptions inferred from a concrete class name. See
+[Provider contracts](providers.md).
 
 ### P2: package ownership
 

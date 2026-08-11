@@ -95,10 +95,18 @@ uv run ova browser --asr --llm --tts
 ```python
 from aiohttp import web
 
+from open_voice_agent.runtime import CancellationMode, ProviderCapabilities, ProviderStage
 from open_voice_agent.transport import create_browser_app
 
 
 class EchoLlm:
+    capabilities = ProviderCapabilities(
+        stage=ProviderStage.LLM,
+        streaming_input=False,
+        streaming_output=True,
+        cancellation=CancellationMode.COOPERATIVE,
+    )
+
     async def stream(self, transcript: str):
         yield f"你刚才说：{transcript}"
 
@@ -140,6 +148,7 @@ src/open_voice_agent/
 
 - [架构](docs/architecture.md)
 - [API 与包结构设计](docs/api-design.md)
+- [Provider 契约与能力声明](docs/providers.md)
 - [WebSocket 协议](docs/protocol.md)
 - [路线图](docs/roadmap.md)
 - [贡献与工程规范](CONTRIBUTING.md)

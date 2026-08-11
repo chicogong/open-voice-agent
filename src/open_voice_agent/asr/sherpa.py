@@ -7,11 +7,21 @@ from typing import Any
 
 from open_voice_agent.asr.model import TranscriptUpdate
 from open_voice_agent.asr.model_store import XAsrModelFiles
+from open_voice_agent.runtime.providers import CancellationMode, ProviderCapabilities, ProviderStage
 from open_voice_agent.vad.frame import PCM_SAMPLE_RATE, PcmFrame
 
 
 class SherpaOnnxRecognizer:
     """Share immutable model sessions while creating one stream per utterance."""
+
+    capabilities = ProviderCapabilities(
+        stage=ProviderStage.ASR,
+        streaming_input=True,
+        streaming_output=True,
+        cancellation=CancellationMode.COOPERATIVE,
+        languages=("zh", "en"),
+        sample_rates=(PCM_SAMPLE_RATE,),
+    )
 
     def __init__(self, files: XAsrModelFiles, *, num_threads: int = 2) -> None:
         try:

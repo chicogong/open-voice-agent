@@ -6,9 +6,17 @@ import asyncio
 from collections.abc import AsyncIterator
 
 from open_voice_agent.runtime.audio import AudioFrame
+from open_voice_agent.runtime.providers import CancellationMode, ProviderCapabilities, ProviderStage
 
 
 class FakeASR:
+    capabilities = ProviderCapabilities(
+        stage=ProviderStage.ASR,
+        streaming_input=False,
+        streaming_output=False,
+        cancellation=CancellationMode.COOPERATIVE,
+    )
+
     def __init__(self, transcript: str, *, delay_s: float = 0.0, error: Exception | None = None) -> None:
         self.transcript = transcript
         self.delay_s = delay_s
@@ -24,6 +32,13 @@ class FakeASR:
 
 
 class FakeLLM:
+    capabilities = ProviderCapabilities(
+        stage=ProviderStage.LLM,
+        streaming_input=False,
+        streaming_output=True,
+        cancellation=CancellationMode.COOPERATIVE,
+    )
+
     def __init__(self, chunks: list[str], *, delay_s: float = 0.0, error_after: int | None = None) -> None:
         self.chunks = chunks
         self.delay_s = delay_s
@@ -40,6 +55,14 @@ class FakeLLM:
 
 
 class FakeTTS:
+    capabilities = ProviderCapabilities(
+        stage=ProviderStage.TTS,
+        streaming_input=False,
+        streaming_output=True,
+        cancellation=CancellationMode.COOPERATIVE,
+        sample_rates=(24_000,),
+    )
+
     def __init__(
         self,
         *,

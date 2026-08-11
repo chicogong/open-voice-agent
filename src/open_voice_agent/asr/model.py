@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
+from open_voice_agent.runtime.providers import ProviderCapabilities
 from open_voice_agent.vad.frame import PcmFrame
 
 
@@ -25,3 +26,13 @@ class StreamingAsr(Protocol):
 
     def reset(self) -> None:
         """Start a new independent utterance."""
+
+
+@runtime_checkable
+class StreamingAsrProvider(Protocol):
+    """Create isolated incremental ASR state for one utterance."""
+
+    capabilities: ProviderCapabilities
+
+    def create_stream(self) -> StreamingAsr:
+        """Return a fresh stream that owns no state from prior utterances."""

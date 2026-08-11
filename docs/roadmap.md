@@ -15,6 +15,7 @@ Checked items are implemented in the repository; unchecked items are plans.
 - [x] browser barge-in cancellation and playback acknowledgements;
 - [x] monotonic turn timeline through browser playback completion;
 - [x] browser protocol v1 negotiation and typed inbound controls;
+- [x] typed provider stages, capabilities, and optional lifecycle contracts;
 - [x] deterministic, real-model, and Chromium test layers;
 - [x] English and Simplified Chinese README entrypoints.
 
@@ -26,14 +27,14 @@ yet one orchestration path. The browser protocol and Python API are experimental
 Objective: remove duplicate definitions of turn ownership before adding more
 features.
 
-- [ ] define streaming STT, LLM, TTS, audio sink, lifecycle, and capability contracts;
+- [ ] replace the ambiguous batch ASR boundary with streaming ASR in the live session core;
 - [ ] introduce typed `AgentSessionConfig`, `TurnPolicy`, and provider configs;
 - [ ] move browser coordination from `llm/` into a provider-neutral session facade;
 - [ ] make deterministic demo, replay runner, and browser use the same session core;
 - [ ] centralize typed events and latency metrics on one event bus;
 - [ ] split browser session, protocol, server assembly, and security concerns;
 - [ ] split CLI parsing from command implementations;
-- [ ] add explicit provider warmup and async close lifecycle;
+- [ ] make the session validate capabilities and orchestrate warmup/async close lifecycle;
 - [ ] add compatibility imports and deprecation notes for moved symbols.
 
 Acceptance:

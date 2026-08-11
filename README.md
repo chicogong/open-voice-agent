@@ -107,10 +107,18 @@ into the browser pipeline:
 ```python
 from aiohttp import web
 
+from open_voice_agent.runtime import CancellationMode, ProviderCapabilities, ProviderStage
 from open_voice_agent.transport import create_browser_app
 
 
 class EchoLlm:
+    capabilities = ProviderCapabilities(
+        stage=ProviderStage.LLM,
+        streaming_input=False,
+        streaming_output=True,
+        cancellation=CancellationMode.COOPERATIVE,
+    )
+
     async def stream(self, transcript: str):
         yield f"You said: {transcript}"
 
@@ -158,6 +166,7 @@ completed claim.
 
 - [Architecture](docs/architecture.md)
 - [API and package design](docs/api-design.md)
+- [Provider contracts and capabilities](docs/providers.md)
 - [WebSocket protocol](docs/protocol.md)
 - [Roadmap](docs/roadmap.md)
 - [Contributing and engineering rules](CONTRIBUTING.md)

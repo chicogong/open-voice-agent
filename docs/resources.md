@@ -16,5 +16,9 @@
 Candidates are evaluated on streaming support, cancellation semantics, latency,
 quality, deployment model, cost, and license compatibility before integration.
 
+Implemented behavior is recorded in the typed
+[provider capability matrix](providers.md); this candidate list alone is not a
+claim that an adapter exists or conforms.
+
 Optional dependencies retain their own licenses; installing the `vad` extra
 does not relicense those packages under this repository's MIT license.
