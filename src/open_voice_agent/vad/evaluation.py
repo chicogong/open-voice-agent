@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PCM_SAMPLE_RATE, PcmFrame
+from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PCM_FRAME_MS, PCM_SAMPLE_RATE, PcmFrame
 from open_voice_agent.vad.policy import VadEventType
 from open_voice_agent.vad.processor import VadProcessor
 
@@ -40,6 +40,46 @@ class VadValidationReport:
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def detect_frames(frames: tuple[PcmFrame, ...], processor: VadProcessor) -> tuple[VadSegment, ...]:
+    """Run canonical frames through a reset processor and return endpoint intervals."""
+    segments: list[VadSegment] = []
+    open_start_ms: int | None = None
+    processor.reset()
+    try:
+        for frame in frames:
+            _, event = processor.process(frame)
+            if event is not None and event.type is VadEventType.SPEECH_START:
+                previous_end_ms = segments[-1].end_ms if segments else 0
+                open_start_ms = max(
+                    previous_end_ms,
+                    event.frame_sequence * PCM_FRAME_MS - len(event.pre_roll) * PCM_FRAME_MS,
+                )
+            elif (
+                event is not None
+                and event.type is VadEventType.SPEECH_END
+                and open_start_ms is not None
+            ):
+                segments.append(
+                    VadSegment(
+                        start_ms=open_start_ms,
+                        end_ms=(event.frame_sequence + 1) * PCM_FRAME_MS,
+                    )
+                )
+                open_start_ms = None
+        audio_duration_ms = len(frames) * PCM_FRAME_MS
+        if open_start_ms is not None:
+            segments.append(VadSegment(start_ms=open_start_ms, end_ms=audio_duration_ms))
+        return tuple(
+            VadSegment(
+                start_ms=min(segment.start_ms, audio_duration_ms),
+                end_ms=min(segment.end_ms, audio_duration_ms),
+            )
+            for segment in segments
+        )
+    finally:
+        processor.reset()
 
 
 def validate_wave(path: Path, processor: VadProcessor) -> VadValidationReport:

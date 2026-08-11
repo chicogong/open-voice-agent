@@ -187,8 +187,8 @@ explicit compatibility boundary.
 
 ## Roadmap direction
 
-1. Stabilize typed session configuration and a versioned outbound event protocol.
-2. Build a labeled replay corpus and percentile latency/quality reports.
+1. Stabilize typed session configuration and centralize the event bus.
+2. Build the labeled replay corpus and add per-stage latency percentiles.
 3. Add semantic turn completion and false-interruption recovery.
 4. Add a second provider per stage and an experimental WebRTC transport.
 5. Add tools/MCP only after interruption and confirmation semantics are explicit.

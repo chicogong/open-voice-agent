@@ -2,7 +2,7 @@
 
 from open_voice_agent.vad.comparison import VadComparisonResult, VadModelSpec, compare_vad
 from open_voice_agent.vad.dynamic import EnergyPromotionConfig, EnergyPromotionController, HistoricalDynamicVadPolicy
-from open_voice_agent.vad.evaluation import VadValidationReport, validate_wave
+from open_voice_agent.vad.evaluation import VadSegment, VadValidationReport, detect_frames, validate_wave
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PCM_FRAME_MS, PCM_SAMPLES_PER_FRAME, PcmFrame
 from open_voice_agent.vad.model_store import SILERO_VAD_SHA256, SILERO_VAD_VERSION, ensure_silero_model
 from open_voice_agent.vad.policy import (
@@ -37,9 +37,11 @@ __all__ = [
     "VadModelSpec",
     "VadProfile",
     "VadProcessor",
+    "VadSegment",
     "VadState",
     "VadValidationReport",
     "compare_vad",
+    "detect_frames",
     "ensure_silero_model",
     "validate_wave",
 ]

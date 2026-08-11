@@ -54,7 +54,10 @@ Replay manifest tests enforce schema version, safe relative paths, unique case
 IDs, SHA-256 integrity, provenance, license, classification, and outcomes.
 Manifest-runner tests exercise stereo 48kHz WAV normalization, completed and
 no-speech outcomes, transcript/segment assertions, fresh session ownership, and
-JSON, JUnit, and self-contained HTML rendering.
+JSON, JUnit, and self-contained HTML rendering. Labeled interval tests also
+cover VAD speech coverage, false-positive time, false starts, misses, signed
+endpoint delay, negative controls, private-data redaction, and aggregate
+nearest-rank percentiles.
 
 Run the executable acceptance scenario with `uv run ova demo`.
 

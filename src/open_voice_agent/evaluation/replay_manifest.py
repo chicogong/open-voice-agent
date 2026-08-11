@@ -41,10 +41,19 @@ class ReplayAudioSource:
 
 
 @dataclass(frozen=True, slots=True)
+class SpeechInterval:
+    """Human-reviewed half-open speech interval in source-audio milliseconds."""
+
+    start_ms: int
+    end_ms: int
+
+
+@dataclass(frozen=True, slots=True)
 class ReplayExpectation:
     outcome: ReplayOutcome
     transcript_contains: tuple[str, ...] = ()
     min_speech_segments: int = 0
+    speech_intervals_ms: tuple[SpeechInterval, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +157,7 @@ def _parse_case(value: object, index: int) -> ReplayCase:
     min_segments = expected_raw.get("min_speech_segments", 0)
     if isinstance(min_segments, bool) or not isinstance(min_segments, int) or min_segments < 0:
         raise ReplayManifestError("min_speech_segments must be a non-negative integer")
+    speech_intervals = _parse_speech_intervals(expected_raw, index)
 
     audio = ReplayAudioSource(
         path=audio_path,
@@ -162,6 +172,7 @@ def _parse_case(value: object, index: int) -> ReplayCase:
         outcome=cast(ReplayOutcome, outcome),
         transcript_contains=transcript_contains,
         min_speech_segments=min_segments,
+        speech_intervals_ms=speech_intervals,
     )
     return ReplayCase(
         id=_text(item, "id"),
@@ -169,6 +180,30 @@ def _parse_case(value: object, index: int) -> ReplayCase:
         tags=tags,
         expected=expected,
     )
+
+
+def _parse_speech_intervals(
+    expected: Mapping[str, object], case_index: int
+) -> tuple[SpeechInterval, ...] | None:
+    raw = expected.get("speech_intervals_ms")
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ReplayManifestError("speech_intervals_ms must be an array")
+    intervals: list[SpeechInterval] = []
+    previous_end = 0
+    for interval_index, value in enumerate(raw):
+        label = f"cases[{case_index}].expected.speech_intervals_ms[{interval_index}]"
+        item = _object(value, label)
+        start_ms = _integer(item, "start_ms")
+        end_ms = _integer(item, "end_ms")
+        if start_ms < 0 or end_ms <= start_ms:
+            raise ReplayManifestError(f"{label} must satisfy 0 <= start_ms < end_ms")
+        if intervals and start_ms < previous_end:
+            raise ReplayManifestError("speech_intervals_ms must be sorted and non-overlapping")
+        intervals.append(SpeechInterval(start_ms=start_ms, end_ms=end_ms))
+        previous_end = end_ms
+    return tuple(intervals)
 
 
 def _object(value: object, label: str) -> Mapping[str, object]:

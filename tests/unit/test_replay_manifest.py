@@ -38,6 +38,10 @@ def manifest_payload(checksum: str) -> dict[str, object]:
                     "outcome": "completed",
                     "transcript_contains": ["你好"],
                     "min_speech_segments": 1,
+                    "speech_intervals_ms": [
+                        {"start_ms": 100, "end_ms": 900},
+                        {"start_ms": 1_100, "end_ms": 1_500},
+                    ],
                 },
             }
         ],
@@ -64,6 +68,8 @@ def test_replay_manifest_loads_provenance_and_verifies_audio(tmp_path: Path) -> 
     assert manifest.cases[0].audio.classification == "synthetic"
     assert manifest.cases[0].audio.redistribution_allowed is True
     assert manifest.cases[0].expected.transcript_contains == ("你好",)
+    assert manifest.cases[0].expected.speech_intervals_ms is not None
+    assert manifest.cases[0].expected.speech_intervals_ms[1].start_ms == 1_100
     assert verify_replay_audio(manifest_path, manifest.cases[0].audio) == audio
 
 
@@ -77,6 +83,7 @@ def test_replay_manifest_loads_provenance_and_verifies_audio(tmp_path: Path) -> 
         (("audio.classification", "private"), "private audio cannot be marked"),
         (("audio.source", ""), "source must be non-empty"),
         (("expected.outcome", "maybe"), "unsupported replay outcome"),
+        (("expected.speech_intervals_ms", "invalid"), "must be an array"),
     ],
 )
 def test_replay_manifest_rejects_unsafe_or_unverifiable_fields(
@@ -116,3 +123,26 @@ def test_replay_manifest_rejects_duplicate_ids_and_checksum_drift(tmp_path: Path
     manifest = load_replay_manifest(manifest_path)
     with pytest.raises(ReplayManifestError, match="checksum mismatch"):
         verify_replay_audio(manifest_path, manifest.cases[0].audio)
+
+
+@pytest.mark.parametrize(
+    "intervals",
+    [
+        [{"start_ms": -1, "end_ms": 10}],
+        [{"start_ms": 10, "end_ms": 10}],
+        [
+            {"start_ms": 100, "end_ms": 200},
+            {"start_ms": 150, "end_ms": 250},
+        ],
+    ],
+)
+def test_replay_manifest_rejects_invalid_speech_intervals(
+    tmp_path: Path, intervals: list[dict[str, int]]
+) -> None:
+    payload = manifest_payload("0" * 64)
+    payload["cases"][0]["expected"]["speech_intervals_ms"] = intervals  # type: ignore[index]
+    manifest_path = tmp_path / "manifest.json"
+    write_manifest(manifest_path, payload)
+
+    with pytest.raises(ReplayManifestError, match="speech_intervals_ms|start_ms"):
+        load_replay_manifest(manifest_path)

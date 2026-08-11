@@ -20,12 +20,19 @@ from open_voice_agent.evaluation.replay_manifest import (
     ReplayOutcome,
     verify_replay_audio,
 )
+from open_voice_agent.evaluation.vad_metrics import (
+    VadQualityMetrics,
+    evaluate_vad_segments,
+    percentile,
+)
 from open_voice_agent.runtime.agent_session import AgentSession
 from open_voice_agent.runtime.replay import AgentSessionReplay, ReplayTranscriptError, ReplayUtterance
+from open_voice_agent.vad.evaluation import VadSegment
 from open_voice_agent.vad.frame import PcmFrame
 
 SessionFactory = Callable[[ReplayCase], AgentSession]
 SpeechSegmentCounter = Callable[[tuple[PcmFrame, ...]], int]
+VadSegmentDetector = Callable[[tuple[PcmFrame, ...]], tuple[VadSegment, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +46,7 @@ class ReplayCaseReport:
     audio_duration_ms: int
     processed_frames: int
     speech_segments: int | None
+    vad_metrics: VadQualityMetrics | None
     execution_ms: float
     execution_error: str | None
     failures: tuple[str, ...]
@@ -62,13 +70,43 @@ class ReplaySuiteReport:
         return len(self.cases) - self.passed
 
     def as_dict(self) -> dict[str, object]:
+        summary: dict[str, object] = {
+            "total": len(self.cases),
+            "passed": self.passed,
+            "failed": self.failed,
+        }
+        if (vad_summary := self.vad_summary()) is not None:
+            summary["vad"] = vad_summary
         return {
             "schema_version": self.schema_version,
             "corpus": {"name": self.corpus_name, "version": self.corpus_version},
             "generated_at": self.generated_at,
             "environment": dict(self.environment),
-            "summary": {"total": len(self.cases), "passed": self.passed, "failed": self.failed},
+            "summary": summary,
             "cases": [asdict(case) for case in self.cases],
+        }
+
+    def vad_summary(self) -> dict[str, object] | None:
+        labeled = tuple(case.vad_metrics for case in self.cases if case.vad_metrics is not None)
+        if not labeled:
+            return None
+        reference_ms = sum(item.reference_speech_ms for item in labeled)
+        overlap_ms = sum(item.overlap_ms for item in labeled)
+        endpoint_delays = tuple(delay for item in labeled for delay in item.endpoint_delays_ms)
+        return {
+            "labeled_cases": len(labeled),
+            "reference_segments": sum(item.reference_segments for item in labeled),
+            "detected_segments": sum(item.detected_segments for item in labeled),
+            "false_starts": sum(item.false_starts for item in labeled),
+            "missed_segments": sum(item.missed_segments for item in labeled),
+            "speech_coverage": overlap_ms / reference_ms if reference_ms else 1.0,
+            "false_positive_ms": sum(item.false_positive_ms for item in labeled),
+            "endpoint_delay_ms": {
+                "samples": len(endpoint_delays),
+                "p50": percentile(endpoint_delays, 0.50),
+                "p95": percentile(endpoint_delays, 0.95),
+                "p99": percentile(endpoint_delays, 0.99),
+            },
         }
 
 
@@ -82,6 +120,7 @@ class ManifestReplayRunner:
         session_factory: SessionFactory,
         *,
         segment_counter: SpeechSegmentCounter | None = None,
+        vad_segment_detector: VadSegmentDetector | None = None,
         environment: Mapping[str, str] | None = None,
         include_private_text: bool = False,
     ) -> None:
@@ -89,6 +128,7 @@ class ManifestReplayRunner:
         self._manifest = manifest
         self._session_factory = session_factory
         self._segment_counter = segment_counter
+        self._vad_segment_detector = vad_segment_detector
         self._include_private_text = include_private_text
         self._environment = _default_environment()
         self._environment.update(environment or {})
@@ -113,6 +153,7 @@ class ManifestReplayRunner:
         processed_frames = 0
         audio_duration_ms = 0
         speech_segments: int | None = None
+        vad_metrics: VadQualityMetrics | None = None
         actual_outcome: ReplayOutcome = "failure"
         execution_error: str | None = None
         session: AgentSession | None = None
@@ -120,7 +161,15 @@ class ManifestReplayRunner:
             audio_path = verify_replay_audio(self._manifest_path, case.audio)
             frames, audio_duration_ms = load_replay_wave(audio_path)
             processed_frames = len(frames)
-            if self._segment_counter is not None:
+            if self._vad_segment_detector is not None:
+                detected_segments = self._vad_segment_detector(frames)
+                speech_segments = len(detected_segments)
+                if case.expected.speech_intervals_ms is not None:
+                    vad_metrics = evaluate_vad_segments(
+                        case.expected.speech_intervals_ms,
+                        detected_segments,
+                    )
+            elif self._segment_counter is not None:
                 speech_segments = self._segment_counter(frames)
             session = self._session_factory(case)
             result = await AgentSessionReplay(session).run(ReplayUtterance(frames=frames))
@@ -174,6 +223,7 @@ class ManifestReplayRunner:
             audio_duration_ms=audio_duration_ms,
             processed_frames=processed_frames,
             speech_segments=speech_segments,
+            vad_metrics=vad_metrics,
             execution_ms=round((time.perf_counter() - started) * 1000, 3),
             execution_error=(
                 "[REDACTED_PRIVATE_ERROR]"
@@ -242,6 +292,7 @@ def replay_report_html(report: ReplaySuiteReport) -> str:
         f"<td>{html.escape(case.expected_outcome)}</td>"
         f"<td>{html.escape(case.actual_outcome)}</td>"
         f"<td>{html.escape(case.transcript)}</td>"
+        f"<td>{_format_vad_metrics(case.vad_metrics)}</td>"
         f"<td>{case.execution_ms:.3f}</td>"
         f"<td>{html.escape('; '.join(case.failures) or case.execution_error or '')}</td>"
         "</tr>"
@@ -257,9 +308,20 @@ th,td{{border:1px solid #ccd4dc;padding:.55rem;text-align:left;vertical-align:to
 <h1>{html.escape(report.corpus_name)} <small>{html.escape(report.corpus_version)}</small></h1>
 <p>{report.passed}/{len(report.cases)} passed · generated {html.escape(report.generated_at)}</p>
 <table><thead><tr><th>Case</th><th>Status</th><th>Expected</th><th>Actual</th><th>Transcript</th>
+<th>VAD quality</th>
 <th>Execution ms</th><th>Failures</th></tr></thead><tbody>{rows}</tbody></table>
 <details><summary>Machine-readable report</summary><pre>{data}</pre></details></body></html>
 """
+
+
+def _format_vad_metrics(metrics: VadQualityMetrics | None) -> str:
+    if metrics is None:
+        return "unlabeled"
+    return html.escape(
+        f"coverage={metrics.speech_coverage:.3f}; false_starts={metrics.false_starts}; "
+        f"misses={metrics.missed_segments}; false_positive_ms={metrics.false_positive_ms}; "
+        f"endpoint_delays_ms={list(metrics.endpoint_delays_ms)}"
+    )
 
 
 def _evaluate_case(

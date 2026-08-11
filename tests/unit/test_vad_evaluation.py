@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from open_voice_agent.vad.evaluation import validate_wave
+from open_voice_agent.vad.evaluation import VadSegment, detect_frames, validate_wave
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
 from open_voice_agent.vad.policy import AdaptiveVadConfig, AdaptiveVadPolicy
 from open_voice_agent.vad.processor import VadProcessor
@@ -69,3 +69,22 @@ def test_wave_replay_rejects_wrong_format_and_empty_audio(tmp_path: Path) -> Non
     write_wave(empty, 0)
     with pytest.raises(ValueError, match="no audio"):
         validate_wave(empty, VadProcessor(ScriptedModel([])))
+
+
+def test_detect_frames_returns_reset_endpoint_intervals() -> None:
+    frames = tuple(PcmFrame(sequence=index, data=bytes(PCM_FRAME_BYTES)) for index in range(4))
+    processor = VadProcessor(
+        ScriptedModel([0.8, 0.8, 0.1, 0.1]),
+        AdaptiveVadPolicy(
+            AdaptiveVadConfig(
+                start_window_ms=64,
+                start_ratio=1.0,
+                end_silence_ms=64,
+                min_speech_ms=32,
+                pre_roll_ms=32,
+                min_snr_db=-200,
+            )
+        ),
+    )
+
+    assert detect_frames(frames, processor) == (VadSegment(start_ms=0, end_ms=128),)

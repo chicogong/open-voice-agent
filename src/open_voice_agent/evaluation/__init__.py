@@ -8,9 +8,11 @@ from open_voice_agent.evaluation.replay_manifest import (
     ReplayExpectation,
     ReplayManifest,
     ReplayManifestError,
+    SpeechInterval,
     load_replay_manifest,
     verify_replay_audio,
 )
+from open_voice_agent.evaluation.vad_metrics import VadQualityMetrics, evaluate_vad_segments
 
 __all__ = [
     "REPLAY_MANIFEST_SCHEMA_VERSION",
@@ -20,6 +22,9 @@ __all__ = [
     "ReplayExpectation",
     "ReplayManifest",
     "ReplayManifestError",
+    "SpeechInterval",
+    "VadQualityMetrics",
+    "evaluate_vad_segments",
     "load_replay_manifest",
     "verify_replay_audio",
 ]

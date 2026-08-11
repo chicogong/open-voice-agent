@@ -166,8 +166,8 @@ src/open_voice_agent/
 
 ## 下一阶段方向
 
-1. 稳定类型化 Session 配置和带版本的出站事件协议。
-2. 建立标注 Replay Corpus，产出 P50/P95 延迟和质量报告。
+1. 稳定类型化 Session 配置，并统一事件总线。
+2. 建立标注 Replay Corpus，补齐分阶段延迟百分位报告。
 3. 增加语义轮次完成检测与误打断恢复。
 4. 每层至少增加第二个 Provider，并实验 WebRTC Transport。
 5. 在打断和确认语义明确后，再接 Tools/MCP。

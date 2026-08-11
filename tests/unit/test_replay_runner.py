@@ -16,6 +16,7 @@ from open_voice_agent.evaluation.replay_runner import (
 )
 from open_voice_agent.runtime import AgentSession
 from open_voice_agent.testing import FakeLLM
+from open_voice_agent.vad.evaluation import VadSegment
 from open_voice_agent.vad.frame import PcmFrame
 
 
@@ -160,6 +161,56 @@ def test_manifest_runner_reports_expectation_failures(tmp_path: Path) -> None:
     assert "does not contain 'missing'" in report.cases[0].failures[0]
     assert "no segment counter" in report.cases[0].failures[1]
     assert "<failure" in replay_report_junit(report)
+
+
+def test_manifest_runner_aggregates_labeled_vad_quality(tmp_path: Path) -> None:
+    audio = tmp_path / "sample.wav"
+    manifest_path = tmp_path / "manifest.json"
+    write_wave(audio)
+    write_manifest(manifest_path, audio)
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["cases"] = [payload["cases"][0]]
+    payload["cases"][0]["expected"]["speech_intervals_ms"] = [{"start_ms": 10, "end_ms": 70}]
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    manifest = load_replay_manifest(manifest_path)
+
+    async def emit(_: dict[str, object]) -> None:
+        pass
+
+    def session_factory(_):
+        return AgentSession(
+            "vad-quality",
+            asr=StreamingAsrFactoryAdapter(lambda: ScriptedAsr("hello")),
+            llm=FakeLLM(["answer"]),
+            emit=emit,
+        )
+
+    report = asyncio.run(
+        ManifestReplayRunner(
+            manifest_path,
+            manifest,
+            session_factory,
+            vad_segment_detector=lambda _: (
+                VadSegment(start_ms=0, end_ms=90),
+                VadSegment(start_ms=96, end_ms=100),
+            ),
+        ).run()
+    )
+
+    metrics = report.cases[0].vad_metrics
+    assert metrics is not None
+    assert metrics.speech_coverage == 1.0
+    assert metrics.false_starts == 1
+    assert metrics.false_positive_ms == 34
+    assert metrics.endpoint_delays_ms == (20,)
+    summary = report.as_dict()["summary"]
+    assert summary["vad"]["endpoint_delay_ms"] == {  # type: ignore[index]
+        "samples": 1,
+        "p50": 20.0,
+        "p95": 20.0,
+        "p99": 20.0,
+    }
+    assert "coverage=1.000" in replay_report_html(report)
 
 
 def test_manifest_runner_redacts_private_text_by_default(tmp_path: Path) -> None:

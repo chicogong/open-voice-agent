@@ -33,7 +33,7 @@ LLM execution.
 
 Replay bypasses microphone capture, network jitter, and physical playback.
 Manifest execution does exercise device-rate/channel normalization, but acoustic
-VAD segmentation is optional and must be supplied through a segment counter.
+VAD segmentation is optional and must be supplied through a segment detector.
 Browser E2E and device testing remain separate gates.
 
 ## Replay manifest v1
@@ -68,11 +68,20 @@ rejects paths outside the corpus directory.
     "expected": {
       "outcome": "completed",
       "transcript_contains": ["你好"],
-      "min_speech_segments": 1
+      "min_speech_segments": 1,
+      "speech_intervals_ms": [
+        {"start_ms": 240, "end_ms": 1640}
+      ]
     }
   }]
 }
 ```
+
+`speech_intervals_ms` is optional so older v1 manifests remain valid. When it is
+present, it is the human-reviewed truth for VAD quality. Intervals are half-open,
+sorted, non-overlapping source-audio millisecond ranges. An empty array means a
+labeled negative control with no speech; a missing field means the case has not
+been labeled and must not contribute to aggregate VAD quality metrics.
 
 Private audio may be referenced locally with `classification: "private"` and
 `redistribution_allowed: false`; it must not be committed or included in
@@ -104,6 +113,7 @@ from open_voice_agent.evaluation.replay_runner import (
     replay_report_json,
     replay_report_junit,
 )
+from open_voice_agent.vad import detect_frames
 
 manifest_path = Path("corpus/manifest.json")
 manifest = load_replay_manifest(manifest_path)
@@ -111,7 +121,7 @@ report = await ManifestReplayRunner(
     manifest_path,
     manifest,
     session_factory=create_session_for_case,
-    segment_counter=count_speech_segments,
+    vad_segment_detector=lambda frames: detect_frames(frames, vad_processor),
     environment={"model_set": "local-v1", "warmth": "warm"},
 ).run()
 
@@ -123,5 +133,15 @@ Path("report.html").write_text(replay_report_html(report), encoding="utf-8")
 The JSON report is intended for further analysis, JUnit for CI, and the HTML is
 self-contained for local review. Reports include corpus identity, environment,
 per-case outcome, transcript, response, frame/audio counts, execution duration,
-errors, and expectation failures. They do not yet provide VAD false-start/miss
-metrics or latency percentiles.
+errors, and expectation failures. Labeled cases additionally report speech
+coverage, false-positive milliseconds, false starts, missed reference segments,
+and signed endpoint delay. The suite summary reports coverage weighted by
+reference speech duration and nearest-rank endpoint-delay P50/P95/P99. A
+negative endpoint delay means the detector ended before the reference boundary.
+Stage latency percentiles remain a separate roadmap item.
+
+The detector callback must return non-overlapping `VadSegment` values in source
+audio time. `detect_frames()` resets the supplied processor before and after a
+case, so one model/policy pair can be reused sequentially without carrying VAD
+state across cases. Corpus labels still require human review; model probability
+thresholds are not acceptable ground truth.
