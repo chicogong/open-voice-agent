@@ -22,8 +22,15 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
 ]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/chicogong/open-voice-agent"
+Repository = "https://github.com/chicogong/open-voice-agent.git"
+Documentation = "https://github.com/chicogong/open-voice-agent/tree/main/docs"
+Issues = "https://github.com/chicogong/open-voice-agent/issues"
 
 [project.optional-dependencies]
 dev = [

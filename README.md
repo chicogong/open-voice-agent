@@ -1,62 +1,193 @@
 # Open Voice Agent
 
-An open, provider-neutral runtime for natural realtime voice agents.
+[English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 
-Open Voice Agent focuses on the parts that make a voice conversation correct and natural: turn-taking, scoped interruption, playback consistency, adaptive VAD, and measurable end-to-end latency.
+A local-first, provider-neutral runtime for interruptible realtime voice agents.
 
-## Current status
+Open Voice Agent focuses on the hard boundary between a voice demo and a
+trustworthy conversation runtime: when a turn starts and ends, what a barge-in
+cancels, which late output must be rejected, and what audio the client actually
+played.
 
-The `v0.1 Correct Turns` runtime is implemented with deterministic providers.
-`v0.2 Adaptive Conversation` has started with a pinned Silero ONNX adapter,
-streaming 48kHz input normalization, canonical PCM frames, adaptive endpoint
-policy, local true-streaming Chinese/English ASR, and model-backed browser tests.
-The browser path also streams final ASR text into a cancellable local Ollama
-adapter and rejects output from an interrupted turn.
+> Status: pre-alpha (`0.1.0.dev0`). The local cascaded pipeline is executable
+> and model-tested. The Python API and WebSocket protocol are not stable yet.
+
+## Why it is useful
+
+| Capability | What is different here |
+| --- | --- |
+| Correct interruption | Work is scoped to a turn; stale ASR, LLM, TTS, and transport output is rejected |
+| Playback truth | Generated, sent, and browser-acknowledged audio are separate facts |
+| Measurable latency | One monotonic timeline covers VAD end through browser playback |
+| Local validation | Silero, X-ASR, Qwen3, and Kokoro are exercised as real models, not only mocked |
+| Replaceable components | ASR, LLM, TTS, VAD policy, and transport boundaries are kept separate |
+| Reproducible models | Local model downloads are pinned and checksum-verified |
+
+This project is intentionally narrower than LiveKit Agents, Pipecat, or TEN. It
+does not yet provide production WebRTC, telephony, deployment orchestration, or
+a large provider catalog.
+
+## Current pipeline
+
+```mermaid
+flowchart LR
+    Mic["Browser microphone"] --> PCM["PCM normalization"]
+    PCM --> VAD["Silero VAD + endpoint policy"]
+    VAD --> ASR["X-ASR via sherpa-onnx"]
+    ASR --> LLM["Qwen3 via Ollama"]
+    LLM --> Split["Sentence stream"]
+    Split --> TTS["Kokoro via sherpa-onnx"]
+    TTS --> Audio["Web Audio"]
+    Audio --> Ack["Playback acknowledgement"]
+    VAD -. "barge-in" .-> Cancel["Turn-scoped cancellation"]
+    Cancel -.-> LLM
+    Cancel -.-> TTS
+```
+
+All model and transport implementations shown above are adapters. The runtime
+contracts are intended to support alternatives.
+
+## Quick start
+
+### Requirements
+
+- Python 3.10–3.13
+- [uv](https://docs.astral.sh/uv/)
+- [Ollama](https://ollama.com/) for the local LLM path
+- macOS or Linux; the current real-model baseline was measured on Apple Silicon
+
+### Run the complete local browser pipeline
 
 ```bash
-uv sync --extra dev
-uv run pytest --cov
-uv run ruff check .
-uv run mypy
-uv run ova info
-uv run ova demo
-uv sync --extra vad
+git clone https://github.com/chicogong/open-voice-agent.git
+cd open-voice-agent
+
+uv sync --extra dev --extra browser --extra asr --extra llm --extra tts
 uv run ova vad download
-uv run ova vad compare /path/to/pcm16-16k.wav
-uv sync --extra browser
-uv run ova browser
-uv sync --extra browser --extra asr
 uv run ova asr download
-uv run ova browser --asr
-uv sync --extra browser --extra asr --extra llm
-ollama pull qwen3:4b-instruct
-uv run ova browser --asr --llm
-uv sync --extra browser --extra asr --extra llm --extra tts
 uv run ova tts download
+
+ollama pull qwen3:4b-instruct
+ollama serve
+```
+
+In another terminal:
+
+```bash
 uv run ova browser --asr --llm --tts
 ```
 
-The demo interrupts three consecutive rounds, completes a fourth, acknowledges
-its audio, and prints a machine-readable isolation summary.
+Open <http://127.0.0.1:8765>, select **Start listening**, grant microphone
+permission, speak, and pause. The page shows VAD events, partial/final
+transcripts, streamed response text, playback accounting, and per-turn latency.
+
+The server binds to loopback by default. Do not expose it publicly: the current
+diagnostics transport has no authentication or TLS.
+
+### Run only what you need
+
+| Goal | Command |
+| --- | --- |
+| VAD diagnostics | `uv run ova browser` |
+| VAD + streaming ASR | `uv run ova browser --asr` |
+| VAD + ASR + LLM | `uv run ova browser --asr --llm` |
+| Full ASR + LLM + TTS | `uv run ova browser --asr --llm --tts` |
+| Deterministic interruption demo | `uv run ova demo` |
+| Validate one WAV with VAD | `uv run ova vad validate sample.wav` |
+| Validate one WAV with ASR | `uv run ova asr validate sample.wav` |
+| Measure one LLM prompt | `uv run ova llm validate "Answer briefly: hello"` |
+| Measure TTS and write a WAV | `uv run ova tts validate "Hello"` |
+
+## Python integration (experimental)
+
+The CLI is the supported entrypoint today. Provider and runtime APIs are typed,
+but remain pre-1.0 and may change. A custom streaming LLM can already be wired
+into the browser pipeline:
+
+```python
+from aiohttp import web
+
+from open_voice_agent.transport import create_browser_app
+
+
+class EchoLlm:
+    async def stream(self, transcript: str):
+        yield f"You said: {transcript}"
+
+
+app = create_browser_app(enable_asr=True, llm_provider=EchoLlm())
+web.run_app(app, host="127.0.0.1", port=8765)
+```
+
+Install the `browser` and `asr` extras for this example. The planned stable API
+is described in [API and package design](docs/api-design.md).
+
+## Validation status
+
+The current repository gate includes:
+
+- deterministic lifecycle, cancellation, playback, VAD, protocol, and adapter tests;
+- strict Ruff and mypy checks;
+- at least 90% source coverage;
+- optional real-model gates for Silero, X-ASR, Ollama/Qwen3, and Kokoro;
+- a real Chromium fake-microphone E2E through Web Audio playback;
+- clean wheel build and isolated installation verification.
+
+See [Testing](docs/testing.md) for reproducible commands and the distinction
+between unit, model, browser, and physical-device evidence.
+
+## Project structure
+
+```text
+src/open_voice_agent/
+├── runtime/      # turn lifecycle, cancellation, playback, latency, contracts
+├── audio/        # transport-independent PCM normalization
+├── vad/          # acoustic VAD, endpoint policy, profiles, evaluation
+├── asr/          # streaming ASR contract, local adapter, model validation
+├── llm/          # streaming LLM adapter and current browser coordinator
+├── tts/          # sentence streaming, local TTS adapter, model validation
+├── transport/    # browser/WebSocket adapter
+└── browser/      # local diagnostics UI
+```
+
+The current browser coordinator and core `SessionRuntime` are separate paths.
+Unifying them behind one session facade is the top architecture priority, not a
+completed claim.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [API and package design](docs/api-design.md)
+- [WebSocket protocol](docs/protocol.md)
 - [Roadmap](docs/roadmap.md)
-- [Testing strategy](docs/testing.md)
+- [Contributing and engineering rules](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Testing](docs/testing.md)
 - [VAD validation](docs/vad-validation.md)
-- [Browser input validation](docs/browser-validation.md)
-- [Streaming ASR validation](docs/asr-validation.md)
-- [Streaming LLM validation](docs/llm-validation.md)
-- [Streaming TTS and playback validation](docs/tts-validation.md)
+- [ASR validation](docs/asr-validation.md)
+- [LLM validation](docs/llm-validation.md)
+- [TTS and playback validation](docs/tts-validation.md)
 - [Turn latency validation](docs/latency-validation.md)
-- [Provider candidates](docs/resources.md)
 - [Open-source landscape](docs/open-source-landscape.md)
+- [Provider and model resources](docs/resources.md)
 
-## Why another project?
+## Roadmap direction
 
-Most voice demos connect ASR, LLM, and TTS. Open Voice Agent starts one layer lower: it defines what a round means, which work an interruption cancels, which late events must be rejected, and how generated output differs from audio the user actually heard.
+1. Stabilize one session facade, provider capabilities, and a versioned event protocol.
+2. Build a labeled replay corpus and percentile latency/quality reports.
+3. Add semantic turn completion and false-interruption recovery.
+4. Add a second provider per stage and an experimental WebRTC transport.
+5. Add tools/MCP only after interruption and confirmation semantics are explicit.
+
+Detailed acceptance criteria are in [Roadmap](docs/roadmap.md).
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing public contracts,
+protocol messages, model pins, or turn semantics. Small adapters are welcome,
+but each one must prove streaming, cancellation, latency, failure, and license
+behavior.
 
 ## License
 
-MIT
+MIT. Optional dependencies and model artifacts retain their own licenses.

@@ -1,0 +1,157 @@
+# API and package design
+
+## Status
+
+This document separates the API that exists today from the target public API.
+Nothing in the target sections is a compatibility promise until it is exported
+from `open_voice_agent` and covered by contract tests.
+
+## Current callable surfaces
+
+| Surface | Status | Intended use |
+| --- | --- | --- |
+| `ova ...` | recommended | local diagnostics, model acquisition, validation, and demos |
+| `create_browser_app(...)` | experimental | assemble the current browser pipeline with replacement providers |
+| `SessionRuntime` | experimental core | deterministic utterance-based lifecycle and cancellation tests |
+| `StreamingTurnCoordinator` | internal/experimental | browser LLM, TTS, playback, and barge-in ownership |
+| `AdaptiveVadPolicy`, `VadProcessor` | experimental | acoustic endpoint policy and replay evaluation |
+| Provider protocols | internal/experimental | structural typing for current adapters |
+
+The project must not call these APIs stable merely because they are importable.
+
+## Audit findings
+
+### P1: two orchestration paths
+
+`SessionRuntime` owns the typed `RoundController`, but consumes one complete
+audio utterance through a batch ASR contract. The executable browser pipeline
+uses incremental ASR and a separate `StreamingTurnCoordinator`. This creates
+two definitions of session ownership, events, cancellation, and metrics.
+
+Target: one `AgentSession` facade owns turn state, cancellation, latency, and
+playback for every transport. Browser, replay, and future WebRTC adapters feed
+the same session API.
+
+### P1: ASR contract mismatch
+
+`runtime.providers.ASRProvider` accepts a complete `bytes` utterance, while the
+real browser adapter uses `StreamingAsr.accept(PcmFrame)` and `finish()`.
+
+Target: make the distinction explicit:
+
+```python
+class StreamingSTT(Protocol):
+    def push(self, frame: PcmFrame) -> TranscriptUpdate | None: ...
+    def finish(self) -> TranscriptUpdate | None: ...
+    async def aclose(self) -> None: ...
+
+
+class STTProvider(Protocol):
+    capabilities: STTCapabilities
+    def create_stream(self, config: STTStreamConfig) -> StreamingSTT: ...
+```
+
+Batch transcription can remain a separate optional protocol. It should not be
+named as if it represents the streaming runtime.
+
+### P1: dictionary protocol without a version
+
+Browser messages are currently assembled as dictionaries with string literals.
+There is no negotiated protocol version or centralized schema.
+
+Target: typed message models, a `protocol_version` in `hello`/`ready`, explicit
+compatibility rules, and golden JSON contract tests. See [Protocol](protocol.md).
+
+### P1: missing provider lifecycle and capabilities
+
+Current LLM and TTS protocols describe streaming output but not warmup, close,
+cancellation guarantees, supported sample formats, language, usage, or metrics.
+
+Target provider shape:
+
+```python
+class Provider(Protocol):
+    capabilities: ProviderCapabilities
+    async def warmup(self) -> None: ...
+    async def aclose(self) -> None: ...
+```
+
+Stage-specific protocols extend this lifecycle contract. Capabilities are data,
+not assumptions inferred from a concrete class name.
+
+### P2: package ownership
+
+`StreamingTurnCoordinator` lives under `llm/` but owns sentence splitting, TTS,
+playback, and latency. `transport/browser.py` also owns session assembly and is
+large enough to hide protocol, lifecycle, and security responsibilities.
+
+Target structure:
+
+```text
+open_voice_agent/
+├── session/          # AgentSession, Turn, policy, cancellation
+├── protocol/         # typed events and versioned wire messages
+├── metrics/          # stage metrics, timelines, exporters
+├── providers/        # protocols and capabilities only
+├── plugins/
+│   ├── silero/
+│   ├── sherpa_asr/
+│   ├── ollama/
+│   └── kokoro/
+├── transports/
+│   ├── websocket/
+│   └── replay/
+└── cli/
+```
+
+This migration should be incremental. Compatibility imports remain until one
+documented minor release removes them.
+
+### P2: configuration and construction
+
+The browser server currently has a long list of primitive arguments. Add typed,
+immutable configuration objects and one builder/factory:
+
+```python
+session = AgentSession(
+    turn_policy=TurnPolicy(...),
+    stt=stt,
+    llm=llm,
+    tts=tts,
+    metrics=metrics,
+)
+
+transport = WebSocketTransport(config=WebSocketConfig(...))
+await transport.serve(session_factory=lambda: session.clone())
+```
+
+Construction must not make transport code responsible for a provider's model
+download or configuration semantics.
+
+## Public API rules
+
+1. A public symbol is exported from one documented package entrypoint.
+2. Public inputs and outputs are typed; `dict[str, Any]` stays at wire edges.
+3. Async resources expose explicit warmup and close behavior.
+4. Cancellation behavior is part of the contract and has a timeout test.
+5. Provider-specific configuration never enters the core session model.
+6. Events have stable names, monotonic timestamps, session/turn identity, and
+   a documented ordering rule.
+7. API changes update English and Chinese usage docs in the same commit.
+
+## Migration sequence
+
+1. Add typed wire messages and protocol version without changing behavior.
+2. Define streaming STT, LLM, TTS, sink, and provider capability contracts.
+3. Move turn coordination into a transport-independent `AgentSession`.
+4. Adapt the browser transport to the new session and delete the duplicate path.
+5. Freeze a `0.x` compatibility policy and publish generated API reference.
+
+## Acceptance criteria for the stable facade
+
+- the deterministic demo and real browser use the same turn controller;
+- a provider matrix proves swap, warmup, cancellation, close, and failure;
+- no provider class is imported by core session modules;
+- browser reconnect creates a clean session with no leaked model stream state;
+- latency and playback events use the same typed event bus;
+- mypy verifies a third-party example adapter without importing internals.

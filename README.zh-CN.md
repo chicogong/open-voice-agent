@@ -1,0 +1,172 @@
+# Open Voice Agent
+
+[English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
+
+一个本地优先、Provider 无关、支持可靠打断的实时 Voice Agent Runtime。
+
+Open Voice Agent 关注语音 Demo 和可信对话运行时之间最难的边界：一轮对话何时开始和结束、用户插话应该取消哪些任务、哪些迟到输出必须丢弃，以及用户端究竟播放了哪些音频。
+
+> 当前状态：Pre-alpha（`0.1.0.dev0`）。本地级联链路已经能够真实运行并通过模型测试，但 Python API 和 WebSocket 协议尚未稳定。
+
+## 项目优势
+
+| 能力 | 这里的不同点 |
+| --- | --- |
+| 正确打断 | ASR、LLM、TTS 和传输任务按 turn 隔离，迟到输出不会污染下一轮 |
+| 播放事实 | 分开记录“已生成、已发送、浏览器确认播放”，不把发送成功当成用户听到 |
+| 可测延迟 | 使用同一条单调时钟时间线覆盖 VAD 结束到浏览器播放 |
+| 真实本地验证 | Silero、X-ASR、Qwen3、Kokoro 都有真实模型门禁，不只有 Fake Provider |
+| 模块可替换 | ASR、LLM、TTS、VAD 策略和 Transport 保持独立边界 |
+| 可复现模型 | 本地模型使用固定版本、下载地址和 SHA-256 校验 |
+
+本项目目前比 LiveKit Agents、Pipecat、TEN 更聚焦。它尚未提供生产级 WebRTC、电话、部署编排或大量 Provider 集成。
+
+## 当前链路
+
+```mermaid
+flowchart LR
+    Mic["浏览器麦克风"] --> PCM["PCM 标准化"]
+    PCM --> VAD["Silero VAD + 端点策略"]
+    VAD --> ASR["X-ASR / sherpa-onnx"]
+    ASR --> LLM["Qwen3 / Ollama"]
+    LLM --> Split["流式分句"]
+    Split --> TTS["Kokoro / sherpa-onnx"]
+    TTS --> Audio["Web Audio"]
+    Audio --> Ack["播放确认"]
+    VAD -. "用户插话" .-> Cancel["Turn 级取消"]
+    Cancel -.-> LLM
+    Cancel -.-> TTS
+```
+
+图中的模型和传输都是 Adapter，运行时契约将支持替换实现。
+
+## 快速开始
+
+### 环境要求
+
+- Python 3.10–3.13
+- [uv](https://docs.astral.sh/uv/)
+- 本地 LLM 链路需要 [Ollama](https://ollama.com/)
+- macOS 或 Linux；当前真实模型基线来自 Apple Silicon
+
+### 启动完整本地链路
+
+```bash
+git clone https://github.com/chicogong/open-voice-agent.git
+cd open-voice-agent
+
+uv sync --extra dev --extra browser --extra asr --extra llm --extra tts
+uv run ova vad download
+uv run ova asr download
+uv run ova tts download
+
+ollama pull qwen3:4b-instruct
+ollama serve
+```
+
+另开一个终端：
+
+```bash
+uv run ova browser --asr --llm --tts
+```
+
+打开 <http://127.0.0.1:8765>，点击“开始监听”，允许麦克风权限，然后说话并停顿。页面会展示 VAD 事件、实时/最终转写、流式回答、播放记账和单轮延迟。
+
+服务默认只监听本机回环地址。当前诊断 Transport 没有认证和 TLS，不要直接暴露到公网。
+
+### 按需运行
+
+| 目标 | 命令 |
+| --- | --- |
+| 仅 VAD 诊断 | `uv run ova browser` |
+| VAD + 流式 ASR | `uv run ova browser --asr` |
+| VAD + ASR + LLM | `uv run ova browser --asr --llm` |
+| 完整 ASR + LLM + TTS | `uv run ova browser --asr --llm --tts` |
+| 确定性打断 Demo | `uv run ova demo` |
+| 用一个 WAV 验证 VAD | `uv run ova vad validate sample.wav` |
+| 用一个 WAV 验证 ASR | `uv run ova asr validate sample.wav` |
+| 测量一次 LLM 请求 | `uv run ova llm validate "只回答两个字：你好"` |
+| 测量 TTS 并输出 WAV | `uv run ova tts validate "你好"` |
+
+## Python 接入（实验性）
+
+目前 CLI 是推荐入口。Provider 和 Runtime API 已有类型约束，但在 1.0 前仍可能调整。下面示例把自定义流式 LLM 接入浏览器链路：
+
+```python
+from aiohttp import web
+
+from open_voice_agent.transport import create_browser_app
+
+
+class EchoLlm:
+    async def stream(self, transcript: str):
+        yield f"你刚才说：{transcript}"
+
+
+app = create_browser_app(enable_asr=True, llm_provider=EchoLlm())
+web.run_app(app, host="127.0.0.1", port=8765)
+```
+
+该示例需要安装 `browser` 和 `asr` extras。计划中的稳定 API 见 [API 与包结构设计](docs/api-design.md)。
+
+## 当前验证范围
+
+- 生命周期、打断、播放、VAD、协议和 Adapter 的确定性测试；
+- 严格 Ruff 和 mypy 检查；
+- 源码覆盖率不低于 90%；
+- Silero、X-ASR、Ollama/Qwen3、Kokoro 可选真实模型门禁；
+- 使用真实 Chromium 假麦克风，通过 Web Audio 播放的 E2E；
+- wheel 构建和全新虚拟环境安装验证。
+
+复现命令和“单测、模型、浏览器、真实物理设备”证据边界见 [测试说明](docs/testing.md)。
+
+## 代码结构
+
+```text
+src/open_voice_agent/
+├── runtime/      # turn 生命周期、取消、播放、延迟、契约
+├── audio/        # 与 Transport 无关的 PCM 标准化
+├── vad/          # 声学 VAD、端点策略、Profile、评测
+├── asr/          # 流式 ASR 契约、本地 Adapter、模型验证
+├── llm/          # 流式 LLM Adapter 和当前浏览器 Coordinator
+├── tts/          # 流式分句、本地 TTS Adapter、模型验证
+├── transport/    # 浏览器 WebSocket Adapter
+└── browser/      # 本地诊断 UI
+```
+
+当前浏览器 Coordinator 和核心 `SessionRuntime` 仍是两条独立路径。将它们统一到同一个 Session Facade 是最高优先级的结构工作，不是已经完成的能力。
+
+## 文档
+
+- [架构](docs/architecture.md)
+- [API 与包结构设计](docs/api-design.md)
+- [WebSocket 协议](docs/protocol.md)
+- [路线图](docs/roadmap.md)
+- [贡献与工程规范](CONTRIBUTING.md)
+- [安全策略](SECURITY.md)
+- [测试策略](docs/testing.md)
+- [VAD 验证](docs/vad-validation.md)
+- [ASR 验证](docs/asr-validation.md)
+- [LLM 验证](docs/llm-validation.md)
+- [TTS 与播放验证](docs/tts-validation.md)
+- [单轮延迟验证](docs/latency-validation.md)
+- [开源项目调研](docs/open-source-landscape.md)
+- [Provider 与模型资源](docs/resources.md)
+
+## 下一阶段方向
+
+1. 统一 Session Facade、Provider capabilities 和带版本的事件协议。
+2. 建立标注 Replay Corpus，产出 P50/P95 延迟和质量报告。
+3. 增加语义轮次完成检测与误打断恢复。
+4. 每层至少增加第二个 Provider，并实验 WebRTC Transport。
+5. 在打断和确认语义明确后，再接 Tools/MCP。
+
+详细验收标准见 [路线图](docs/roadmap.md)。
+
+## 贡献
+
+修改公共契约、协议消息、模型固定版本或 turn 语义前，请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。欢迎小而清晰的 Adapter，但每个 Adapter 都必须验证流式输出、取消、延迟、失败行为和许可证。
+
+## License
+
+MIT。可选依赖和模型文件保留各自许可证。

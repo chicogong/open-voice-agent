@@ -4,6 +4,15 @@
 
 Open Voice Agent is a provider-neutral runtime. Its core owns conversation correctness; providers own network/model behavior; transports own bytes and client connections.
 
+## Current implementation boundary
+
+The diagram below is the intended ownership model. Today, the deterministic
+`SessionRuntime` uses the typed `RoundController`, while the executable browser
+pipeline uses `BrowserVadSession` plus `StreamingTurnCoordinator`. The latter
+already proves incremental ASR, LLM, TTS, playback, and latency, but the two
+paths must be unified before the Python API is called stable. See
+[API and package design](api-design.md).
+
 ```mermaid
 flowchart LR
     Client["Client audio and playback acknowledgements"] --> Transport["Transport"]
