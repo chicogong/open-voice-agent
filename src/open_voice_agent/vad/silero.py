@@ -14,7 +14,7 @@ class SileroVadOnnx:
     def __init__(self, model_path: Path) -> None:
         try:
             import numpy as np
-            import onnxruntime as ort  # type: ignore[import-untyped]
+            import onnxruntime as ort
         except ImportError as error:
             raise RuntimeError("install the 'vad' extra to use SileroVadOnnx") from error
 

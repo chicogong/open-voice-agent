@@ -25,7 +25,7 @@ class SherpaOnnxRecognizer:
 
     def __init__(self, files: XAsrModelFiles, *, num_threads: int = 2) -> None:
         try:
-            import sherpa_onnx  # type: ignore[import-untyped]
+            import sherpa_onnx
         except ImportError as error:
             message = "install the 'asr' extra, including its native core, to use SherpaOnnxRecognizer"
             raise RuntimeError(message) from error

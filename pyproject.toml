@@ -113,3 +113,7 @@ select = ["B", "E", "F", "I", "UP"]
 python_version = "3.10"
 strict = true
 packages = ["open_voice_agent"]
+
+[[tool.mypy.overrides]]
+module = ["onnxruntime", "sherpa_onnx"]
+ignore_missing_imports = true

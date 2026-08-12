@@ -42,7 +42,7 @@ class KokoroStreamingTts:
             raise ValueError("num_threads must be positive")
         try:
             import numpy as np
-            import sherpa_onnx  # type: ignore[import-untyped]
+            import sherpa_onnx
         except ImportError as error:
             raise RuntimeError("install the 'tts' extra to use KokoroStreamingTts") from error
 
