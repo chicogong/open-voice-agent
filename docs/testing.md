@@ -188,6 +188,9 @@ uv run ova vad benchmark corpus/manifest.json \
 
 The command writes JSON, JUnit XML, and self-contained HTML. It records the
 model path and SHA-256, endpoint profile, hardware, detected intervals,
-inference time, coverage, false-positive duration, false starts, misses, and
-endpoint-delay percentiles. It refuses a manifest containing an unlabeled case;
+inference time, coverage, false-positive duration, false starts, misses, onset,
+and endpoint-delay percentiles. It refuses a manifest containing an unlabeled case;
 use an explicit empty `speech_intervals_ms` array for a reviewed no-speech case.
+
+See [Local VAD control corpus](vad-corpus.md) for the reproducible macOS-only
+synthetic generator, current four-profile results, and the limits of that evidence.

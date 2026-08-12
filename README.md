@@ -179,6 +179,7 @@ explicit compatibility boundary.
 - [Testing](docs/testing.md)
 - [Deterministic replay](docs/replay.md)
 - [VAD validation](docs/vad-validation.md)
+- [Local VAD control corpus](docs/vad-corpus.md)
 - [ASR validation](docs/asr-validation.md)
 - [LLM validation](docs/llm-validation.md)
 - [TTS and playback validation](docs/tts-validation.md)

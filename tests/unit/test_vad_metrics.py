@@ -26,6 +26,7 @@ def test_vad_metrics_report_coverage_false_starts_misses_and_endpoint_delay() ->
     assert metrics.false_positive_ms == 200
     assert metrics.false_starts == 1
     assert metrics.missed_segments == 1
+    assert metrics.onset_delays_ms == (-50, 50)
     assert metrics.endpoint_delays_ms == (50, -50)
     assert metrics.as_dict()["false_starts"] == 1
 

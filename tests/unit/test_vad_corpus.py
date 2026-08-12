@@ -100,6 +100,7 @@ def test_vad_corpus_runner_executes_labels_and_renders_reports(tmp_path: Path) -
     assert report.cases[0].processed_frames == 4
     assert report.cases[0].metrics.speech_coverage == 1.0
     assert report.cases[0].metrics.false_positive_ms == 48
+    assert report.cases[0].metrics.onset_delays_ms == (-16,)
     payload = json.loads(vad_corpus_report_json(report))
     assert payload["summary"]["labeled_cases"] == 1
     assert payload["environment"]["profile"] == "unit-test"

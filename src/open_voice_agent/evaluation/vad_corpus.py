@@ -151,6 +151,7 @@ def vad_corpus_report_html(report: VadCorpusReport) -> str:
         f"<td>{case.metrics.false_starts}</td>"
         f"<td>{case.metrics.missed_segments}</td>"
         f"<td>{case.metrics.false_positive_ms}</td>"
+        f"<td>{html.escape(str(list(case.metrics.onset_delays_ms)))}</td>"
         f"<td>{html.escape(str(list(case.metrics.endpoint_delays_ms)))}</td>"
         f"<td>{case.inference_ms:.3f}</td>"
         "</tr>"
@@ -164,6 +165,6 @@ def vad_corpus_report_html(report: VadCorpusReport) -> str:
 th,td{{border:1px solid #ccd4dc;padding:.55rem;text-align:left}}pre{{background:#f5f7f9;padding:1rem}}</style>
 </head><body><h1>{html.escape(report.corpus_name)} <small>{html.escape(report.corpus_version)}</small></h1>
 <table><thead><tr><th>Case</th><th>Tags</th><th>Coverage</th><th>False starts</th><th>Misses</th>
-<th>False positive ms</th><th>Endpoint delays ms</th><th>Inference ms</th></tr></thead>
+<th>False positive ms</th><th>Onset delays ms</th><th>Endpoint delays ms</th><th>Inference ms</th></tr></thead>
 <tbody>{rows}</tbody></table><h2>Aggregate</h2><pre>{summary}</pre></body></html>
 """

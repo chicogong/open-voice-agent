@@ -135,9 +135,10 @@ self-contained for local review. Reports include corpus identity, environment,
 per-case outcome, transcript, response, frame/audio counts, execution duration,
 errors, and expectation failures. Labeled cases additionally report speech
 coverage, false-positive milliseconds, false starts, missed reference segments,
-and signed endpoint delay. The suite summary reports coverage weighted by
-reference speech duration and nearest-rank endpoint-delay P50/P95/P99. A
-negative endpoint delay means the detector ended before the reference boundary.
+signed onset delay, and signed endpoint delay. The suite summary reports
+coverage weighted by reference speech duration and nearest-rank onset/endpoint
+P50/P95/P99. Negative onset means pre-roll before reference speech; negative
+endpoint delay means the detector ended before the reference boundary.
 Stage latency percentiles remain a separate roadmap item.
 
 The detector callback must return non-overlapping `VadSegment` values in source

@@ -301,6 +301,7 @@ def _format_vad_metrics(metrics: VadQualityMetrics | None) -> str:
     return html.escape(
         f"coverage={metrics.speech_coverage:.3f}; false_starts={metrics.false_starts}; "
         f"misses={metrics.missed_segments}; false_positive_ms={metrics.false_positive_ms}; "
+        f"onset_delays_ms={list(metrics.onset_delays_ms)}; "
         f"endpoint_delays_ms={list(metrics.endpoint_delays_ms)}"
     )
 

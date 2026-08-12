@@ -202,6 +202,7 @@ def test_manifest_runner_aggregates_labeled_vad_quality(tmp_path: Path) -> None:
     assert metrics.speech_coverage == 1.0
     assert metrics.false_starts == 1
     assert metrics.false_positive_ms == 34
+    assert metrics.onset_delays_ms == (-10,)
     assert metrics.endpoint_delays_ms == (20,)
     summary = report.as_dict()["summary"]
     assert summary["vad"]["endpoint_delay_ms"] == {  # type: ignore[index]
@@ -210,6 +211,7 @@ def test_manifest_runner_aggregates_labeled_vad_quality(tmp_path: Path) -> None:
         "p95": 20.0,
         "p99": 20.0,
     }
+    assert summary["vad"]["onset_delay_ms"]["p50"] == -10.0  # type: ignore[index]
     assert "coverage=1.000" in replay_report_html(report)
 
 

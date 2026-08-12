@@ -158,6 +158,7 @@ src/open_voice_agent/
 - [测试策略](docs/testing.md)
 - [确定性 Replay](docs/replay.md)
 - [VAD 验证](docs/vad-validation.md)
+- [本地 VAD 控制语料](docs/vad-corpus.md)
 - [ASR 验证](docs/asr-validation.md)
 - [LLM 验证](docs/llm-validation.md)
 - [TTS 与播放验证](docs/tts-validation.md)

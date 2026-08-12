@@ -21,6 +21,7 @@ class VadQualityMetrics:
     false_positive_ms: int
     false_starts: int
     missed_segments: int
+    onset_delays_ms: tuple[int, ...]
     endpoint_delays_ms: tuple[int, ...]
 
     def as_dict(self) -> dict[str, object]:
@@ -47,8 +48,8 @@ def evaluate_vad_segments(
         not any(_overlap(item.start_ms, item.end_ms, candidate.start_ms, candidate.end_ms) for candidate in detected)
         for item in reference
     )
-    endpoint_delays = tuple(
-        _endpoint_delay(item, detected)
+    matches = tuple(
+        (item, _best_match(item, detected))
         for item in reference
         if any(_overlap(item.start_ms, item.end_ms, candidate.start_ms, candidate.end_ms) for candidate in detected)
     )
@@ -62,7 +63,8 @@ def evaluate_vad_segments(
         false_positive_ms=max(0, detected_ms - overlap_ms),
         false_starts=false_starts,
         missed_segments=missed_segments,
-        endpoint_delays_ms=endpoint_delays,
+        onset_delays_ms=tuple(match.start_ms - item.start_ms for item, match in matches),
+        endpoint_delays_ms=tuple(match.end_ms - item.end_ms for item, match in matches),
     )
 
 
@@ -86,6 +88,7 @@ def summarize_vad_quality(
     endpoint_delays = tuple(
         delay for item in metrics for delay in item.endpoint_delays_ms
     )
+    onset_delays = tuple(delay for item in metrics for delay in item.onset_delays_ms)
     return {
         "labeled_cases": len(metrics),
         "reference_segments": sum(item.reference_segments for item in metrics),
@@ -94,26 +97,30 @@ def summarize_vad_quality(
         "missed_segments": sum(item.missed_segments for item in metrics),
         "speech_coverage": overlap_ms / reference_ms if reference_ms else 1.0,
         "false_positive_ms": sum(item.false_positive_ms for item in metrics),
-        "endpoint_delay_ms": {
-            "samples": len(endpoint_delays),
-            "p50": percentile(endpoint_delays, 0.50),
-            "p95": percentile(endpoint_delays, 0.95),
-            "p99": percentile(endpoint_delays, 0.99),
-        },
+        "onset_delay_ms": _percentile_summary(onset_delays),
+        "endpoint_delay_ms": _percentile_summary(endpoint_delays),
     }
 
 
-def _endpoint_delay(reference: SpeechInterval, detected: tuple[VadSegment, ...]) -> int:
+def _percentile_summary(values: tuple[int, ...]) -> dict[str, float | int | None]:
+    return {
+        "samples": len(values),
+        "p50": percentile(values, 0.50),
+        "p95": percentile(values, 0.95),
+        "p99": percentile(values, 0.99),
+    }
+
+
+def _best_match(reference: SpeechInterval, detected: tuple[VadSegment, ...]) -> VadSegment:
     matches = [
         candidate
         for candidate in detected
         if _overlap(reference.start_ms, reference.end_ms, candidate.start_ms, candidate.end_ms)
     ]
-    best = max(
+    return max(
         matches,
         key=lambda candidate: _overlap(reference.start_ms, reference.end_ms, candidate.start_ms, candidate.end_ms),
     )
-    return best.end_ms - reference.end_ms
 
 
 def _overlap(start_a: int, end_a: int, start_b: int, end_b: int) -> int:

@@ -57,6 +57,8 @@ Objective: make performance and behavior changes comparable rather than anecdota
 - [x] add a golden JSON fixture and runtime-to-wire compatibility tests;
 - [x] create a manifest-based replay corpus format with license/provenance fields;
 - [ ] label clean, quiet, far-field, noisy, short, barge-in, and backchannel audio;
+- [x] generate local-only synthetic clean, quiet, noisy, short, backchannel, simulated-far-field, and no-speech controls;
+- [ ] add consented human-reviewed microphone, room, echo, and device-route labels;
 - [x] report false start, miss, endpoint delay, coverage, and interruption outcomes;
 - [x] execute fully labeled VAD manifests directly from the CLI with portable reports;
 - [x] execute manifest WAV cases through the shared Replay core;
