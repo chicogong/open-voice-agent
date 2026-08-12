@@ -12,6 +12,21 @@ played.
 > Status: pre-alpha (`0.1.0.dev0`). The local cascaded pipeline is executable
 > and model-tested. The Python API and WebSocket protocol are not stable yet.
 
+## What works today
+
+| Available now | Current boundary |
+| --- | --- |
+| Local browser cascade: VAD -> streaming ASR -> LLM -> streaming TTS | Loopback diagnostics only; no authentication or TLS |
+| Turn-scoped barge-in and stale-output rejection | Semantic completion and false-interruption recovery are not implemented |
+| Generated/sent/played audio accounting and latency events | Headless playback is not physical speaker or echo validation |
+| Replaceable typed providers with warmup and close lifecycle | The public Python facade remains experimental |
+| Deterministic replay and labeled VAD reports | Current labeled controls are synthetic/local; a consented device corpus is still needed |
+| CI on Python 3.10–3.13 plus opt-in real-model/browser gates | CI does not download models or contact real providers |
+
+The active feature backlog and release gates live only in the
+[Roadmap](docs/roadmap.md). Evidence levels and exact reproduction commands are
+in [Testing](docs/testing.md).
+
 ## Why it is useful
 
 | Capability | What is different here |
@@ -170,6 +185,7 @@ explicit compatibility boundary.
 
 ## Documentation
 
+- [Documentation guide](docs/README.md)
 - [Architecture](docs/architecture.md)
 - [API and package design](docs/api-design.md)
 - [Provider contracts and capabilities](docs/providers.md)
@@ -190,11 +206,10 @@ explicit compatibility boundary.
 
 ## Roadmap direction
 
-1. Stabilize typed session configuration and centralize the event bus.
-2. Build the labeled replay corpus and add per-stage latency percentiles.
-3. Add semantic turn completion and false-interruption recovery.
-4. Add a second provider per stage and an experimental WebRTC transport.
-5. Add tools/MCP only after interruption and confirmation semantics are explicit.
+The current milestone is **M1: stable session surface**: typed configuration,
+one event/metrics boundary, smaller browser and CLI assembly modules, and a
+third-party adapter contract test. In parallel, M2 collects consented
+real-device VAD evidence and reproducible per-stage latency percentiles.
 
 Detailed acceptance criteria are in [Roadmap](docs/roadmap.md).
 

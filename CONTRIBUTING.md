@@ -7,16 +7,22 @@ for correct cancellation, playback accounting, or reproducible evidence.
 ## Development setup
 
 ```bash
-uv sync --extra dev --extra browser --extra asr --extra llm --extra tts --extra e2e
+uv sync --frozen --extra dev --extra test
 uv run ova info
 ```
 
-Default checks:
+This installs the deterministic test boundary used by CI. Add `browser`, `asr`,
+`llm`, `tts`, or `e2e` only for the corresponding opt-in validation layer.
+
+Run the same quality commands as CI before pushing:
 
 ```bash
-uv run ruff check .
-uv run mypy
-uv run pytest --cov=open_voice_agent --cov-report=term-missing
+uv lock --check
+uv run ruff check src tests scripts
+uv run python scripts/check_docs.py
+uv run mypy --no-incremental src
+uv run pytest --cov=open_voice_agent --cov-report=term-missing --cov-branch
+uv build
 ```
 
 Model and browser tests are opt-in because they require local artifacts and
@@ -112,3 +118,31 @@ Prefer one behavior or contract per change. A good description states:
 - failure and cancellation behavior;
 - tests actually executed;
 - anything not validated.
+
+### Commit messages
+
+Use an imperative, outcome-focused subject, normally under 72 characters:
+
+```text
+add typed session configuration
+reject stale playback acknowledgements
+document physical-device evidence gate
+```
+
+Keep independently reviewable behavior, evaluation data, and infrastructure in
+separate commits. Fold immediate fixups into their owning commit before review
+when doing so does not erase useful investigation history. Never combine
+unrelated formatting or generated local artifacts with a behavior change.
+
+### Definition of done
+
+A change is ready for review only when all applicable items are true:
+
+- ownership, cancellation, failure, and compatibility behavior are explicit;
+- deterministic tests cover the success path and the important failure path;
+- the CI-equivalent lint, type, coverage, and build commands pass;
+- optional model, browser, device, or network evidence is reported separately;
+- public API, protocol, CLI, setup, or capability changes update documentation;
+- user-facing README changes update English and Simplified Chinese together;
+- model and corpus changes include version, checksum, license, provenance, and privacy decisions;
+- the PR says what was not tested and does not overstate synthetic or headless evidence.

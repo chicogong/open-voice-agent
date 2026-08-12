@@ -8,6 +8,19 @@ Open Voice Agent 关注语音 Demo 和可信对话运行时之间最难的边界
 
 > 当前状态：Pre-alpha（`0.1.0.dev0`）。本地级联链路已经能够真实运行并通过模型测试，但 Python API 和 WebSocket 协议尚未稳定。
 
+## 当前能做什么
+
+| 已实现 | 当前边界 |
+| --- | --- |
+| 本地浏览器级联：VAD -> 流式 ASR -> LLM -> 流式 TTS | 只用于本机回环诊断，没有认证和 TLS |
+| Turn 级插话打断和迟到输出拒绝 | 尚未实现语义结束判断与误打断恢复 |
+| 已生成/已发送/已播放音频记账和延迟事件 | 无头浏览器播放不等于真实扬声器、回声验证 |
+| 可替换的类型化 Provider，以及 warmup/close 生命周期 | Python 公共接口仍是实验性 |
+| 确定性 Replay 和已标注 VAD 报告 | 当前标注控制样本为本地合成，仍需经授权的真实设备语料 |
+| Python 3.10–3.13 CI，以及可选真实模型/浏览器门禁 | CI 不下载模型，也不调用真实 Provider |
+
+功能 TODO 与发布门槛只在[路线图](docs/roadmap.md)维护；证据分层和精确复现命令见[测试说明](docs/testing.md)。
+
 ## 项目优势
 
 | 能力 | 这里的不同点 |
@@ -149,6 +162,7 @@ src/open_voice_agent/
 
 ## 文档
 
+- [文档导航](docs/README.md)
 - [架构](docs/architecture.md)
 - [API 与包结构设计](docs/api-design.md)
 - [Provider 契约与能力声明](docs/providers.md)
@@ -169,11 +183,7 @@ src/open_voice_agent/
 
 ## 下一阶段方向
 
-1. 稳定类型化 Session 配置，并统一事件总线。
-2. 建立标注 Replay Corpus，补齐分阶段延迟百分位报告。
-3. 增加语义轮次完成检测与误打断恢复。
-4. 每层至少增加第二个 Provider，并实验 WebRTC Transport。
-5. 在打断和确认语义明确后，再接 Tools/MCP。
+当前里程碑是 **M1：稳定 Session 接口**：类型化配置、统一事件/指标边界、拆分浏览器与 CLI 装配模块，并增加第三方 Adapter 契约测试。M2 会并行补充经授权的真实设备 VAD 证据和可复现的分阶段延迟百分位。
 
 详细验收标准见 [路线图](docs/roadmap.md)。
 
