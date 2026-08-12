@@ -12,7 +12,9 @@ from open_voice_agent.evaluation import (
     verify_replay_audio,
 )
 from open_voice_agent.runtime import (
+    AgentProviders,
     AgentSession,
+    AgentSessionConfig,
     AgentSessionReplay,
     AudioFrame,
     CancellationReport,
@@ -33,10 +35,13 @@ from open_voice_agent.runtime import (
     RoundState,
     SessionProviderError,
     SessionRuntime,
+    TurnPolicy,
 )
 
 __all__ = [
+    "AgentProviders",
     "AgentSession",
+    "AgentSessionConfig",
     "AgentSessionReplay",
     "AudioFrame",
     "CancellationReport",
@@ -64,6 +69,7 @@ __all__ = [
     "RoundState",
     "SessionProviderError",
     "SessionRuntime",
+    "TurnPolicy",
     "load_replay_manifest",
     "verify_replay_audio",
 ]

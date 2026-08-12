@@ -52,6 +52,7 @@ from open_voice_agent.runtime.agent_session import (
     SessionTranscript,
 )
 from open_voice_agent.runtime.audio import AudioFrame
+from open_voice_agent.runtime.config import AgentProviders, AgentSessionConfig
 from open_voice_agent.runtime.playback import PlaybackInvariantError
 from open_voice_agent.runtime.provider_lifecycle import ProviderBinding, ProviderLifecycleManager
 from open_voice_agent.runtime.providers import LLMProvider, ProviderStage, TTSProvider
@@ -366,12 +367,14 @@ def create_browser_app(
             await socket.close(code=1011, message=b"provider failure")
 
         agent_session = (
-            AgentSession(
-                f"browser-{next(session_ids)}",
-                asr=resolved_asr_provider,
-                llm=llm_provider,
+            AgentSession.from_config(
+                AgentSessionConfig(session_id=f"browser-{next(session_ids)}"),
+                AgentProviders(
+                    asr=resolved_asr_provider,
+                    llm=llm_provider,
+                    tts=tts_provider,
+                ),
                 emit=emit_session,
-                tts=tts_provider,
                 emit_audio=emit_audio if tts_provider is not None else None,
                 provider_lifecycle=provider_lifecycle,
                 round_id_factory=lambda turn_id: f"browser-turn-{turn_id}",

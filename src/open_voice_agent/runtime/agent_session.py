@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from open_voice_agent.asr.model import StreamingAsr, StreamingAsrProvider, TranscriptUpdate
 from open_voice_agent.runtime.audio import AudioFrame
+from open_voice_agent.runtime.config import AgentProviders, AgentSessionConfig, TurnPolicy
 from open_voice_agent.runtime.events import RoundState
 from open_voice_agent.runtime.latency import TurnLatencyTracker
 from open_voice_agent.runtime.playback import PlaybackLedger, PlaybackSnapshot
@@ -38,6 +39,7 @@ class UtteranceStartResult:
     turn_id: int | None
     interrupted_turn_id: int | None
     transcripts: tuple[SessionTranscript, ...]
+    blocked_by_policy: bool = False
 
 
 class SessionProviderError(RuntimeError):
@@ -73,6 +75,7 @@ class AgentSession:
         close_provider_lifecycle: bool | None = None,
         latency: TurnLatencyTracker | None = None,
         round_id_factory: RoundIdFactory | None = None,
+        turn_policy: TurnPolicy | None = None,
     ) -> None:
         if (tts is None) != (emit_audio is None):
             raise ValueError("tts and emit_audio must be configured together")
@@ -89,6 +92,7 @@ class AgentSession:
         self._tts = tts
         self._emit_audio = emit_audio
         self._latency = latency or TurnLatencyTracker()
+        self.turn_policy = turn_policy or TurnPolicy()
         self._round_id_factory = round_id_factory or (
             lambda turn_id: f"{session_id}:turn-{turn_id}"
         )
@@ -121,6 +125,35 @@ class AgentSession:
         self._active_turn_id: int | None = None
         self._task: asyncio.Task[None] | None = None
         self._closed = False
+
+    @classmethod
+    def from_config(
+        cls,
+        config: AgentSessionConfig,
+        providers: AgentProviders,
+        *,
+        emit: SessionEmitter,
+        emit_audio: AudioEmitter | None = None,
+        provider_lifecycle: ProviderLifecycleManager | None = None,
+        close_provider_lifecycle: bool | None = None,
+        latency: TurnLatencyTracker | None = None,
+        round_id_factory: RoundIdFactory | None = None,
+    ) -> AgentSession:
+        """Construct a session without transport-specific provider arguments."""
+        return cls(
+            config.session_id,
+            asr=providers.asr,
+            llm=providers.llm,
+            emit=emit,
+            tts=providers.tts,
+            emit_audio=emit_audio,
+            own_providers=config.own_providers,
+            provider_lifecycle=provider_lifecycle,
+            close_provider_lifecycle=close_provider_lifecycle,
+            latency=latency,
+            round_id_factory=round_id_factory,
+            turn_policy=config.turn_policy,
+        )
 
     @property
     def active_turn_id(self) -> int | None:
@@ -160,6 +193,8 @@ class AgentSession:
 
         pending_turn_id = self._pending_utterance_turn_id if round_id is None else None
         if pending_turn_id is None:
+            if self.active_turn_id is not None and not self.turn_policy.allow_turn_replacement:
+                raise RuntimeError("turn replacement is disabled by policy")
             await self.interrupt(reason="superseded")
             turn_id = self._next_turn_id
             self._next_turn_id += 1
@@ -234,6 +269,8 @@ class AgentSession:
         if self._closed:
             raise RuntimeError("session is closed")
         self.provider_lifecycle.require_ready()
+        if self.active_turn_id is not None and not self.turn_policy.allow_speech_interruptions:
+            return UtteranceStartResult(None, None, None, (), blocked_by_policy=True)
         interrupted = await self.interrupt(reason=reason)
         if self._asr is None:
             return UtteranceStartResult(None, None, interrupted, ())
@@ -357,7 +394,7 @@ class AgentSession:
 
     async def _run(self, turn_id: int, generation: int, round_id: str, transcript: str) -> None:
         text = ""
-        sentence_buffer = SentenceBuffer()
+        sentence_buffer = SentenceBuffer(max_chars=self.turn_policy.tts_sentence_max_chars)
         sentence_queue: asyncio.Queue[str | None] | None = None
         tts_task: asyncio.Task[None] | None = None
         if self._tts is not None:

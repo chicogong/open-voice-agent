@@ -105,12 +105,16 @@ uv run ova browser --asr --llm --tts
 
 ## Python 接入（实验性）
 
-目前 CLI 是推荐入口。Provider 和 Runtime API 已有类型约束，但在 1.0 前仍可能调整。下面示例把自定义流式 LLM 接入浏览器链路：
+目前 CLI 是推荐入口。Provider 和 Runtime API 已有类型约束，但在 1.0 前仍可能调整。核心使用不可变配置和类型化 Provider 组合；浏览器辅助入口仍可直接接入自定义 Provider：
 
 ```python
 from aiohttp import web
 
-from open_voice_agent.runtime import CancellationMode, ProviderCapabilities, ProviderStage
+from open_voice_agent.runtime import (
+    CancellationMode,
+    ProviderCapabilities,
+    ProviderStage,
+)
 from open_voice_agent.transport import create_browser_app
 
 
@@ -129,6 +133,8 @@ class EchoLlm:
 app = create_browser_app(enable_asr=True, llm_provider=EchoLlm())
 web.run_app(app, host="127.0.0.1", port=8765)
 ```
+
+自定义 Transport 可通过 `AgentSession.from_config(AgentSessionConfig(...), AgentProviders(...), ...)` 构造核心。`TurnPolicy` 只管理语音打断、程序化 Turn 替换和 TTS 分句上限，不混入声学 VAD 阈值。完整示例见[可执行的自定义 LLM Adapter](examples/custom_llm.py)。
 
 该示例需要安装 `browser` 和 `asr` extras。计划中的稳定 API 见 [API 与包结构设计](docs/api-design.md)。
 

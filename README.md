@@ -118,13 +118,17 @@ diagnostics transport has no authentication or TLS.
 ## Python integration (experimental)
 
 The CLI is the supported entrypoint today. Provider and runtime APIs are typed,
-but remain pre-1.0 and may change. A custom streaming LLM can already be wired
-into the browser pipeline:
+but remain pre-1.0 and may change. Core construction uses immutable config and
+a typed provider bundle; the browser helper can still accept a custom provider:
 
 ```python
 from aiohttp import web
 
-from open_voice_agent.runtime import CancellationMode, ProviderCapabilities, ProviderStage
+from open_voice_agent.runtime import (
+    CancellationMode,
+    ProviderCapabilities,
+    ProviderStage,
+)
 from open_voice_agent.transport import create_browser_app
 
 
@@ -143,6 +147,12 @@ class EchoLlm:
 app = create_browser_app(enable_asr=True, llm_provider=EchoLlm())
 web.run_app(app, host="127.0.0.1", port=8765)
 ```
+
+For a custom transport, construct the core with
+`AgentSession.from_config(AgentSessionConfig(...), AgentProviders(...), ...)`.
+`TurnPolicy` controls speech interruption, programmatic turn replacement, and
+TTS sentence sizing without mixing in acoustic VAD thresholds. See the
+[executable custom LLM adapter](examples/custom_llm.py).
 
 Install the `browser` and `asr` extras for this example. The planned stable API
 is described in [API and package design](docs/api-design.md).

@@ -18,9 +18,9 @@ Run the same quality commands as CI before pushing:
 
 ```bash
 uv lock --check
-uv run ruff check src tests scripts
+uv run ruff check src tests scripts examples
 uv run python scripts/check_docs.py
-uv run mypy --no-incremental src
+uv run mypy --no-incremental src examples
 uv run pytest --cov=open_voice_agent --cov-report=term-missing --cov-branch
 uv build
 ```

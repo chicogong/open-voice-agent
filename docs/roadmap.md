@@ -50,10 +50,12 @@ Status: current. Do these before expanding the provider catalog.
 
 ### P0: configuration and events
 
-- [ ] introduce immutable `AgentSessionConfig`, `TurnPolicy`, and provider-specific configs;
+- [x] introduce immutable `AgentSessionConfig` and `TurnPolicy`;
+- [x] add typed `AgentProviders` construction and use it in the browser session factory;
+- [ ] add typed configuration owned by each concrete provider adapter;
 - [ ] centralize typed session events and latency metrics on one event bus;
 - [ ] expose per-turn stream cleanup and lifecycle failures as typed events;
-- [ ] add a public third-party adapter example that passes contract tests without internal imports.
+- [x] add a public third-party adapter example that passes lint, typing, and execution tests without internal imports.
 
 ### P1: package ownership
 

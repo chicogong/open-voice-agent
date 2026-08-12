@@ -13,6 +13,7 @@ from `open_voice_agent` and covered by contract tests.
 | `ova ...` | recommended | local diagnostics, model acquisition, validation, and demos |
 | `create_browser_app(...)` | experimental | assemble the current browser pipeline with replacement providers |
 | `AgentSession` | experimental core | transport-neutral streaming ASR/LLM/TTS turns, cancellation, playback, latency, and lifecycle |
+| `AgentSessionConfig`, `TurnPolicy`, `AgentProviders` | experimental construction | immutable session identity/turn behavior and a typed bundle of replaceable stage adapters |
 | `AgentSessionReplay` | experimental | deterministic canonical-frame replay through `AgentSession` |
 | `ManifestReplayRunner` | experimental evaluation | verified WAV corpus execution and JSON/JUnit/HTML reports |
 | `evaluation.vad_corpus.VadCorpusRunner` | experimental evaluation | labeled, standalone VAD benchmark without Agent providers |
@@ -121,26 +122,41 @@ open_voice_agent/
 This migration should be incremental. Compatibility imports remain until one
 documented minor release removes them.
 
-### P2: configuration and construction
+### Partly resolved: configuration and construction
 
-The browser server currently has a long list of primitive arguments. Add typed,
-immutable configuration objects and one builder/factory:
+`AgentSessionConfig`, `TurnPolicy`, and `AgentProviders` are immutable public
+types. `AgentSession.from_config(...)` is now the preferred construction path,
+and browser connections use it internally. Session policy owns speech
+interruption, programmatic turn replacement, and LLM-to-TTS sentence sizing;
+acoustic VAD thresholds remain in the VAD package.
+When speech interruption is disabled, `start_utterance()` leaves the active
+assistant turn untouched and returns `blocked_by_policy=True`; the transport can
+decide how to represent that policy outcome to its client.
+
+[`examples/custom_llm.py`](../examples/custom_llm.py) implements a complete
+third-party LLM adapter using documented imports only. CI lints, strictly type
+checks, and executes the example.
 
 ```python
-session = AgentSession(
-    turn_policy=TurnPolicy(...),
-    stt=stt,
-    llm=llm,
-    tts=tts,
-    metrics=metrics,
+config = AgentSessionConfig(
+    session_id="support-call-42",
+    turn_policy=TurnPolicy(
+        allow_speech_interruptions=True,
+        allow_turn_replacement=True,
+        tts_sentence_max_chars=80,
+    ),
 )
-
-transport = WebSocketTransport(config=WebSocketConfig(...))
-await transport.serve(session_factory=lambda: session.clone())
+session = AgentSession.from_config(
+    config,
+    AgentProviders(asr=stt, llm=llm, tts=tts),
+    emit=emit_event,
+    emit_audio=emit_audio,
+)
 ```
 
-Construction must not make transport code responsible for a provider's model
-download or configuration semantics.
+Remaining: add typed configuration owned by each concrete adapter, replace the
+browser server's primitive assembly arguments with a browser config/factory,
+and keep model download semantics outside transport construction.
 
 ## Public API rules
 
@@ -156,11 +172,12 @@ download or configuration semantics.
 ## Migration sequence
 
 1. [done] Complete typed outbound wire messages and define protocol v1 compatibility rules.
-2. Define streaming STT, LLM, TTS, sink, and provider capability contracts.
+2. [done] Define streaming STT, LLM, TTS, sink, and provider capability contracts.
 3. [done] Move streaming ASR ownership into transport-independent `AgentSession`.
 4. [done] Adapt deterministic replay and batch response execution to the same session core.
-5. Split browser protocol/server/security assembly and remove the coordinator compatibility wrapper.
-6. Freeze a `0.x` compatibility policy and publish generated API reference.
+5. [in progress] Move construction to immutable config and typed provider bundles.
+6. Split browser protocol/server/security assembly and remove the coordinator compatibility wrapper.
+7. Freeze a `0.x` compatibility policy and publish generated API reference.
 
 ## Acceptance criteria for the stable facade
 
