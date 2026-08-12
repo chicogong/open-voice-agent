@@ -14,6 +14,10 @@ def test_base_package_import_does_not_load_optional_numeric_dependencies() -> No
                 "assert open_voice_agent.AgentSessionConfig('public').turn_policy "
                 "== open_voice_agent.TurnPolicy(); "
                 "assert open_voice_agent.AgentProviders().llm is None"
+                "; assert open_voice_agent.SessionLifecycleEvent.__name__ "
+                "== 'SessionLifecycleEvent'"
+                "; assert open_voice_agent.TurnLatencyEvent.__name__ "
+                "== 'TurnLatencyEvent'"
             ),
         ],
         check=False,

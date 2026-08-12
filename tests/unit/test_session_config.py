@@ -7,6 +7,8 @@ from open_voice_agent.runtime import (
     AgentProviders,
     AgentSession,
     AgentSessionConfig,
+    AssistantTextEvent,
+    SessionEvent,
     TurnPolicy,
 )
 from open_voice_agent.testing import FakeLLM, FakeTTS
@@ -32,10 +34,10 @@ def test_session_config_is_immutable_and_validates_public_invariants() -> None:
 
 def test_session_from_config_applies_typed_providers_and_tts_policy() -> None:
     async def scenario() -> None:
-        messages: list[dict[str, object]] = []
+        messages: list[SessionEvent] = []
         audio = []
 
-        async def emit(message: dict[str, object]) -> None:
+        async def emit(message: SessionEvent) -> None:
             messages.append(message)
 
         async def emit_audio(frame) -> None:
@@ -59,7 +61,10 @@ def test_session_from_config_applies_typed_providers_and_tts_policy() -> None:
         assert await session.wait_turn(turn_id) == "abcdefghij"
         assert [frame.text for frame in audio] == ["abcde", "fghij"]
         assert session.turn_policy.tts_sentence_max_chars == 5
-        assert any(message.get("is_final") is True for message in messages)
+        assert any(
+            isinstance(message, AssistantTextEvent) and message.is_final
+            for message in messages
+        )
 
     asyncio.run(scenario())
 

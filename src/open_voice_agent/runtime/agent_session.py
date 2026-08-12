@@ -9,7 +9,19 @@ from dataclasses import dataclass
 from open_voice_agent.asr.model import StreamingAsr, StreamingAsrProvider, TranscriptUpdate
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.config import AgentProviders, AgentSessionConfig, TurnPolicy
-from open_voice_agent.runtime.events import RoundState
+from open_voice_agent.runtime.events import (
+    AssistantTextEvent,
+    PlaybackStateEvent,
+    RoundState,
+    SessionErrorEvent,
+    SessionEvent,
+    SessionLifecycleEvent,
+    SessionLifecycleState,
+    TurnCancelledEvent,
+    TurnPolicyAction,
+    TurnPolicyRejectedEvent,
+    TurnStateEvent,
+)
 from open_voice_agent.runtime.latency import TurnLatencyTracker
 from open_voice_agent.runtime.playback import PlaybackLedger, PlaybackSnapshot
 from open_voice_agent.runtime.provider_lifecycle import (
@@ -21,7 +33,7 @@ from open_voice_agent.runtime.round_controller import RoundController
 from open_voice_agent.tts.sentences import SentenceBuffer
 from open_voice_agent.vad.frame import PcmFrame
 
-SessionEmitter = Callable[[dict[str, object]], Awaitable[None]]
+SessionEmitter = Callable[[SessionEvent], Awaitable[None]]
 AudioEmitter = Callable[[AudioFrame], Awaitable[None]]
 RoundIdFactory = Callable[[int], str]
 
@@ -84,6 +96,7 @@ class AgentSession:
         if provider_lifecycle is not None and own_providers:
             raise ValueError("own_providers cannot be combined with a shared provider_lifecycle")
 
+        self.session_id = session_id
         self.controller = RoundController(session_id)
         self.playback = PlaybackLedger()
         self._asr = asr
@@ -125,6 +138,7 @@ class AgentSession:
         self._active_turn_id: int | None = None
         self._task: asyncio.Task[None] | None = None
         self._closed = False
+        self._ready_emitted = False
 
     @classmethod
     def from_config(
@@ -174,6 +188,7 @@ class AgentSession:
         if self._closed:
             raise RuntimeError("session is closed")
         await self.provider_lifecycle.warmup()
+        await self._emit_ready()
 
     async def start_turn(
         self,
@@ -185,6 +200,7 @@ class AgentSession:
         if self._closed:
             raise RuntimeError("session is closed")
         self.provider_lifecycle.require_ready()
+        await self._emit_ready()
         if self._llm is None:
             raise RuntimeError("session has no llm provider")
         prompt = transcript.strip()
@@ -194,6 +210,20 @@ class AgentSession:
         pending_turn_id = self._pending_utterance_turn_id if round_id is None else None
         if pending_turn_id is None:
             if self.active_turn_id is not None and not self.turn_policy.allow_turn_replacement:
+                active_turn_id = self.active_turn_id
+                await self._emit(
+                    TurnPolicyRejectedEvent(
+                        session_id=self.session_id,
+                        action=TurnPolicyAction.TURN_REPLACEMENT,
+                        reason="turn replacement is disabled by policy",
+                        turn_id=active_turn_id,
+                        round_id=(
+                            self._round_id(active_turn_id)
+                            if active_turn_id is not None
+                            else None
+                        ),
+                    )
+                )
                 raise RuntimeError("turn replacement is disabled by policy")
             await self.interrupt(reason="superseded")
             turn_id = self._next_turn_id
@@ -213,15 +243,19 @@ class AgentSession:
             self.controller.start_round(resolved_round_id)
         elif active.round_id != resolved_round_id:
             raise RuntimeError(f"active round does not match: {active.round_id}")
-        self.controller.transition(
-            resolved_round_id,
-            RoundState.THINKING,
-            data={"transcript": prompt},
-        )
         self._active_turn_id = turn_id
-        snapshot = self._latency.start(turn_id, initial_milestones)
         try:
-            await self._emit(snapshot.as_message())
+            await self._emit_turn_state(turn_id, resolved_round_id, RoundState.CREATED)
+            self.controller.transition(
+                resolved_round_id,
+                RoundState.THINKING,
+                data={"transcript": prompt},
+            )
+            await self._emit_turn_state(turn_id, resolved_round_id, RoundState.THINKING)
+            snapshot = self._latency.start(turn_id, initial_milestones)
+            await self._emit(
+                snapshot.as_event(session_id=self.session_id, round_id=resolved_round_id)
+            )
         except Exception as error:
             self.controller.fail(resolved_round_id, stage="transport", error=str(error))
             self._active_turn_id = None
@@ -269,7 +303,20 @@ class AgentSession:
         if self._closed:
             raise RuntimeError("session is closed")
         self.provider_lifecycle.require_ready()
+        await self._emit_ready()
         if self.active_turn_id is not None and not self.turn_policy.allow_speech_interruptions:
+            active_turn_id = self.active_turn_id
+            await self._emit(
+                TurnPolicyRejectedEvent(
+                    session_id=self.session_id,
+                    action=TurnPolicyAction.SPEECH_INTERRUPTION,
+                    reason="speech interruptions are disabled by policy",
+                    turn_id=active_turn_id,
+                    round_id=(
+                        self._round_id(active_turn_id) if active_turn_id is not None else None
+                    ),
+                )
+            )
             return UtteranceStartResult(None, None, None, (), blocked_by_policy=True)
         interrupted = await self.interrupt(reason=reason)
         if self._asr is None:
@@ -282,7 +329,9 @@ class AgentSession:
         self._round_ids[turn_id] = round_id
         self._pending_utterance_turn_id = turn_id
         self.controller.start_round(round_id)
+        await self._emit_turn_state(turn_id, round_id, RoundState.CREATED)
         self.controller.transition(round_id, RoundState.TRANSCRIBING)
+        await self._emit_turn_state(turn_id, round_id, RoundState.TRANSCRIBING)
         try:
             self._active_asr = self._asr.create_stream()
             transcripts = tuple(
@@ -353,6 +402,10 @@ class AgentSession:
             if active is not None and active.round_id == round_id:
                 self.controller.interrupt(round_id, reason=reason)
             self.playback.interrupt(round_id)
+            await self._emit(
+                TurnCancelledEvent(self.session_id, turn_id, round_id, reason)
+            )
+            await self._emit_turn_state(turn_id, round_id, RoundState.INTERRUPTED)
             return turn_id
         self._generation += 1
         round_id = self._round_id(turn_id)
@@ -360,7 +413,6 @@ class AgentSession:
         if active is not None and active.round_id == round_id:
             self.controller.interrupt(round_id, reason=reason)
         self.playback.interrupt(round_id)
-        await self._mark_latency(turn_id, "turn_interrupted")
         task.cancel()
         try:
             await task
@@ -368,6 +420,9 @@ class AgentSession:
             pass
         self._task = None
         self._active_turn_id = None
+        await self._mark_latency(turn_id, "turn_interrupted")
+        await self._emit(TurnCancelledEvent(self.session_id, turn_id, round_id, reason))
+        await self._emit_turn_state(turn_id, round_id, RoundState.INTERRUPTED)
         return turn_id
 
     async def close(self) -> None:
@@ -380,11 +435,14 @@ class AgentSession:
             self._active_asr = None
         if self._close_provider_lifecycle:
             await self.provider_lifecycle.aclose()
+        await self._emit(
+            SessionLifecycleEvent(self.session_id, SessionLifecycleState.CLOSED)
+        )
 
     async def acknowledge_played(self, turn_id: int, frame_id: str) -> PlaybackSnapshot:
         snapshot = self.playback.acknowledge_played(self._round_id(turn_id), frame_id)
         await self._mark_latency(turn_id, "playback_first_ended")
-        await self._emit(self._playback_message(turn_id, snapshot))
+        await self._emit(self._playback_event(turn_id, snapshot))
         return snapshot
 
     async def acknowledge_playback_started(self, turn_id: int, frame_id: str) -> None:
@@ -413,7 +471,7 @@ class AgentSession:
         try:
             await self._mark_latency(turn_id, "llm_started")
             await self._emit(
-                {"type": "assistant", "turn_id": turn_id, "delta": "", "text": "", "is_final": False}
+                AssistantTextEvent(self.session_id, turn_id, round_id, "", "", False)
             )
             if self._llm is None:  # pragma: no cover - start_turn enforces this
                 raise RuntimeError("session has no llm provider")
@@ -425,13 +483,9 @@ class AgentSession:
                 if chunk:
                     await self._mark_latency(turn_id, "llm_first_text")
                 await self._emit(
-                    {
-                        "type": "assistant",
-                        "turn_id": turn_id,
-                        "delta": chunk,
-                        "text": text,
-                        "is_final": False,
-                    }
+                    AssistantTextEvent(
+                        self.session_id, turn_id, round_id, chunk, text, False
+                    )
                 )
                 if sentence_queue is not None:
                     for sentence in sentence_buffer.push(chunk):
@@ -447,13 +501,14 @@ class AgentSession:
                     await sentence_queue.put(tail)
                 await sentence_queue.put(None)
             await self._emit(
-                {"type": "assistant", "turn_id": turn_id, "delta": "", "text": text, "is_final": True}
+                AssistantTextEvent(self.session_id, turn_id, round_id, "", text, True)
             )
             await self._mark_latency(turn_id, "llm_final")
             if tts_task is not None:
                 await tts_task
             if self.controller.active_round is not None:
                 self.controller.transition(round_id, RoundState.COMPLETED)
+                await self._emit_turn_state(turn_id, round_id, RoundState.COMPLETED)
         except asyncio.CancelledError:
             failure = self._provider_failure(tts_task)
             if failure is not None:
@@ -498,13 +553,16 @@ class AgentSession:
                     active = self.controller.active_round
                     if active is not None and active.state is RoundState.THINKING:
                         self.controller.transition(round_id, RoundState.SPEAKING)
+                        await self._emit_turn_state(turn_id, round_id, RoundState.SPEAKING)
                     await self._mark_latency(turn_id, "tts_first_audio")
                     await self._emit_audio(frame)
                     if not self._accepts(generation, round_id, ProviderStage.TTS):
                         return
                     self.playback.record_sent(round_id, frame.frame_id)
                     await self._mark_latency(turn_id, "audio_first_sent")
-                    await self._emit(self._playback_message(turn_id, self.playback.snapshot(round_id)))
+                    await self._emit(
+                        self._playback_event(turn_id, self.playback.snapshot(round_id))
+                    )
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -521,7 +579,18 @@ class AgentSession:
         if active is None or active.round_id != round_id:
             return
         self.controller.fail(round_id, stage=stage.value, error=str(error))
-        await self._emit({"type": "error", "stage": stage.value, "message": str(error)})
+        turn_id = self._turn_id_for_round(round_id)
+        await self._emit(
+            SessionErrorEvent(
+                session_id=self.session_id,
+                stage=stage,
+                message=str(error),
+                turn_id=turn_id,
+                round_id=round_id,
+            )
+        )
+        if turn_id is not None:
+            await self._emit_turn_state(turn_id, round_id, RoundState.FAILED)
 
     @staticmethod
     def _provider_failure(
@@ -535,7 +604,12 @@ class AgentSession:
     async def _mark_latency(self, turn_id: int, milestone: str) -> None:
         snapshot = self._latency.mark(turn_id, milestone)
         if snapshot is not None:
-            await self._emit(snapshot.as_message())
+            await self._emit(
+                snapshot.as_event(
+                    session_id=self.session_id,
+                    round_id=self._round_id(turn_id),
+                )
+            )
 
     def _accept_asr(self, frame: PcmFrame) -> SessionTranscript | None:
         if self._active_asr is None:
@@ -561,17 +635,34 @@ class AgentSession:
     def _round_id(self, turn_id: int) -> str:
         return self._round_ids.get(turn_id, self._round_id_factory(turn_id))
 
-    @staticmethod
-    def _playback_message(turn_id: int, snapshot: PlaybackSnapshot) -> dict[str, object]:
-        return {
-            "type": "playback_state",
-            "turn_id": turn_id,
-            "generated_ms": snapshot.generated_ms,
-            "sent_ms": snapshot.sent_ms,
-            "played_ms": snapshot.played_ms,
-            "generated_frames": snapshot.generated_frames,
-            "sent_frames": snapshot.sent_frames,
-            "played_frames": snapshot.played_frames,
-            "played_text": snapshot.played_text,
-            "interrupted": snapshot.interrupted,
-        }
+    def _playback_event(self, turn_id: int, snapshot: PlaybackSnapshot) -> PlaybackStateEvent:
+        return PlaybackStateEvent(
+            session_id=self.session_id,
+            turn_id=turn_id,
+            round_id=self._round_id(turn_id),
+            generated_ms=snapshot.generated_ms,
+            sent_ms=snapshot.sent_ms,
+            played_ms=snapshot.played_ms,
+            generated_frames=snapshot.generated_frames,
+            sent_frames=snapshot.sent_frames,
+            played_frames=snapshot.played_frames,
+            played_text=snapshot.played_text,
+            interrupted=snapshot.interrupted,
+        )
+
+    async def _emit_turn_state(
+        self, turn_id: int, round_id: str, state: RoundState
+    ) -> None:
+        await self._emit(TurnStateEvent(self.session_id, turn_id, round_id, state))
+
+    async def _emit_ready(self) -> None:
+        if self._ready_emitted:
+            return
+        await self._emit(SessionLifecycleEvent(self.session_id, SessionLifecycleState.READY))
+        self._ready_emitted = True
+
+    def _turn_id_for_round(self, round_id: str) -> int | None:
+        return next(
+            (turn_id for turn_id, known_round_id in self._round_ids.items() if known_round_id == round_id),
+            None,
+        )

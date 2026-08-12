@@ -1,3 +1,6 @@
+import pytest
+
+from open_voice_agent.runtime import TurnLatencyEvent
 from open_voice_agent.runtime.latency import TurnLatencyTracker
 
 
@@ -17,15 +20,20 @@ def test_latency_tracker_calculates_stage_durations_and_keeps_first_observation(
     snapshot = tracker.mark(7, "playback_first_started", 2_200_000_000)
 
     assert snapshot is not None
-    message = snapshot.as_message()
-    assert message["milestones_ms"]["llm_first_text"] == 800.0
-    assert message["durations_ms"] == {
+    event = snapshot.as_event(session_id="latency", round_id="round-7")
+    assert isinstance(event, TurnLatencyEvent)
+    assert event.session_id == "latency"
+    assert event.round_id == "round-7"
+    assert event.milestones_ms["llm_first_text"] == 800.0
+    assert event.durations_ms == {
         "speech_ms": 500.0,
         "asr_finalize_ms": 120.0,
         "llm_ttft_ms": 180.0,
         "playback_start_ms": 700.0,
     }
-    assert message["interrupted"] is False
+    assert event.interrupted is False
+    with pytest.raises(TypeError):
+        event.milestones_ms["late"] = 1.0  # type: ignore[index]
 
 
 def test_latency_tracker_reports_interrupted_turn_and_ignores_unknown_turn() -> None:
@@ -35,5 +43,5 @@ def test_latency_tracker_reports_interrupted_turn_and_ignores_unknown_turn() -> 
     snapshot = tracker.mark(1, "turn_interrupted", 2_000_000)
 
     assert snapshot is not None
-    assert snapshot.as_message()["interrupted"] is True
+    assert snapshot.as_event(session_id="latency", round_id="round-1").interrupted is True
     assert tracker.mark(999, "llm_first_text") is None

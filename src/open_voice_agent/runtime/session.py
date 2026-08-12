@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from open_voice_agent.runtime.agent_session import AgentSession
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
-from open_voice_agent.runtime.events import RoundState
+from open_voice_agent.runtime.events import RoundState, SessionEvent
 from open_voice_agent.runtime.playback import PlaybackSnapshot
 from open_voice_agent.runtime.provider_lifecycle import ProviderBinding, ProviderLifecycleManager
 from open_voice_agent.runtime.providers import LLMProvider, ProviderStage, TTSProvider, UtteranceASRProvider
@@ -52,7 +52,7 @@ class SessionRuntime:
             )
         )
 
-        async def ignore_event(_: dict[str, object]) -> None:
+        async def ignore_event(_: SessionEvent) -> None:
             return None
 
         self._agent_session = AgentSession(

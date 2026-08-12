@@ -24,7 +24,6 @@ from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
 from open_voice_agent.llm import OllamaStreamingLlm
 from open_voice_agent.protocol import (
     PROTOCOL_VERSION,
-    AssistantCancelledMessage,
     AudioFrameMessage,
     BrowserProtocolError,
     BrowserServerMessage,
@@ -53,6 +52,7 @@ from open_voice_agent.runtime.agent_session import (
 )
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.config import AgentProviders, AgentSessionConfig
+from open_voice_agent.runtime.events import SessionEvent
 from open_voice_agent.runtime.playback import PlaybackInvariantError
 from open_voice_agent.runtime.provider_lifecycle import ProviderBinding, ProviderLifecycleManager
 from open_voice_agent.runtime.providers import LLMProvider, ProviderStage, TTSProvider
@@ -335,8 +335,10 @@ def create_browser_app(
                 if not socket.closed:
                     await socket.send_json(message.as_dict())
 
-        async def emit_session(payload: dict[str, object]) -> None:
-            await emit(session_event_to_browser_message(payload))
+        async def emit_session(event: SessionEvent) -> None:
+            message = session_event_to_browser_message(event)
+            if message is not None:
+                await emit(message)
 
         async def emit_audio(frame: AudioFrame) -> None:
             await emit(
@@ -424,13 +426,6 @@ def create_browser_app(
                     speech_end_ns = None
                     if agent_session is not None:
                         result = await agent_session.start_utterance(response.pre_roll)
-                        if result.interrupted_turn_id is not None:
-                            await emit(
-                                AssistantCancelledMessage(
-                                    turn_id=result.interrupted_turn_id,
-                                    reason="user_speech",
-                                )
-                            )
                         await emit(response.message)
                         for transcript_update in result.transcripts:
                             await emit_transcript(

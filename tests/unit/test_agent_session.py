@@ -5,7 +5,9 @@ import pytest
 from open_voice_agent.asr import StreamingAsrFactoryAdapter, TranscriptUpdate
 from open_voice_agent.runtime import (
     AgentSession,
+    AssistantTextEvent,
     CancellationMode,
+    PlaybackStateEvent,
     ProviderBinding,
     ProviderCapabilities,
     ProviderLifecycleManager,
@@ -13,6 +15,8 @@ from open_voice_agent.runtime import (
     ProviderStage,
     RoundEventType,
     RoundState,
+    SessionErrorEvent,
+    SessionEvent,
 )
 from open_voice_agent.testing import FakeLLM, FakeTTS
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
@@ -137,10 +141,10 @@ def test_agent_session_attributes_streaming_asr_failure_to_asr_stage() -> None:
 
 def test_agent_session_owns_round_state_streaming_and_playback() -> None:
     async def scenario() -> None:
-        messages: list[dict[str, object]] = []
+        messages: list[SessionEvent] = []
         audio = []
 
-        async def emit(message: dict[str, object]) -> None:
+        async def emit(message: SessionEvent) -> None:
             messages.append(message)
 
         async def emit_audio(frame) -> None:
@@ -172,7 +176,10 @@ def test_agent_session_owns_round_state_streaming_and_playback() -> None:
         await session.acknowledge_played(turn_id, audio[0].frame_id)
         played = await session.acknowledge_played(turn_id, audio[1].frame_id)
         assert played.played_text == "第一句。第二句。"
-        assert any(message.get("played_frames") == 2 for message in messages)
+        assert any(
+            isinstance(message, PlaybackStateEvent) and message.played_frames == 2
+            for message in messages
+        )
 
     asyncio.run(scenario())
 
@@ -258,9 +265,9 @@ def test_late_provider_chunk_after_interruption_is_rejected() -> None:
                 yield "stale"
 
     async def scenario() -> None:
-        messages: list[dict[str, object]] = []
+        messages: list[SessionEvent] = []
 
-        async def emit(message: dict[str, object]) -> None:
+        async def emit(message: SessionEvent) -> None:
             messages.append(message)
 
         session = AgentSession(
@@ -268,12 +275,18 @@ def test_late_provider_chunk_after_interruption_is_rejected() -> None:
         )
         await session.warmup()
         await session.start_turn("accepted")
-        while not any(message.get("delta") == "accepted" for message in messages):
+        while not any(
+            isinstance(message, AssistantTextEvent) and message.delta == "accepted"
+            for message in messages
+        ):
             await asyncio.sleep(0)
 
         await session.interrupt(reason="barge_in")
 
-        assert not any(message.get("delta") == "stale" for message in messages)
+        assert not any(
+            isinstance(message, AssistantTextEvent) and message.delta == "stale"
+            for message in messages
+        )
         assert session.controller.stale_event_count == 1
         assert session.controller.events[-1].type is RoundEventType.STALE_EVENT_REJECTED
         assert session.controller.events[-1].data == {"source": "llm"}
@@ -291,9 +304,9 @@ def test_agent_session_reports_tts_failure_on_the_tts_stage() -> None:
             yield None
 
     async def scenario() -> None:
-        messages: list[dict[str, object]] = []
+        messages: list[SessionEvent] = []
 
-        async def emit(message: dict[str, object]) -> None:
+        async def emit(message: SessionEvent) -> None:
             messages.append(message)
 
         async def emit_audio(_) -> None:
@@ -313,7 +326,14 @@ def test_agent_session_reports_tts_failure_on_the_tts_stage() -> None:
         snapshot = session.controller.get_round("session-3:turn-1")
         assert snapshot is not None
         assert snapshot.state is RoundState.FAILED
-        assert messages[-1] == {"type": "error", "stage": "tts", "message": "tts offline"}
+        assert any(
+            isinstance(message, SessionErrorEvent)
+            and message.stage is ProviderStage.TTS
+            and message.message == "tts offline"
+            and message.turn_id == 1
+            and message.round_id == "session-3:turn-1"
+            for message in messages
+        )
         assert session.controller.events[-1].data["stage"] == "tts"
 
     asyncio.run(scenario())
@@ -344,9 +364,9 @@ def test_tts_failure_cancels_a_still_streaming_llm_without_leaking_a_task() -> N
 
     async def scenario() -> None:
         provider = SlowLlm()
-        messages: list[dict[str, object]] = []
+        messages: list[SessionEvent] = []
 
-        async def emit(message: dict[str, object]) -> None:
+        async def emit(message: SessionEvent) -> None:
             messages.append(message)
 
         async def emit_audio(_) -> None:
@@ -368,7 +388,12 @@ def test_tts_failure_cancels_a_still_streaming_llm_without_leaking_a_task() -> N
         assert snapshot.state is RoundState.FAILED
         assert provider.cancelled is True
         assert session.active_turn_id is None
-        assert messages[-1]["stage"] == "tts"
+        assert any(
+            isinstance(message, SessionErrorEvent)
+            and message.stage is ProviderStage.TTS
+            and message.message == "early tts failure"
+            for message in messages
+        )
 
     async def _wait_for_failure(session: AgentSession) -> None:
         while session.controller.active_round is not None:

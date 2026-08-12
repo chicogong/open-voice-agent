@@ -1,13 +1,10 @@
 import json
 from pathlib import Path
 
-import pytest
-
 from open_voice_agent.protocol import (
     AssistantCancelledMessage,
     AssistantMessage,
     AudioFrameMessage,
-    BrowserServerMessageError,
     ErrorMessage,
     FeatureStatus,
     LatencyMessage,
@@ -20,6 +17,12 @@ from open_voice_agent.protocol import (
     VadEventMessage,
     VadFormat,
     session_event_to_browser_message,
+)
+from open_voice_agent.runtime import (
+    AssistantTextEvent,
+    SessionLifecycleEvent,
+    SessionLifecycleState,
+    TurnLatencyEvent,
 )
 
 
@@ -64,15 +67,16 @@ def test_protocol_error_golden_payload_remains_versioned() -> None:
     }
 
 
-def test_session_events_are_validated_before_browser_serialization() -> None:
+def test_typed_session_events_are_adapted_without_changing_protocol_v1() -> None:
     message = session_event_to_browser_message(
-        {
-            "type": "latency",
-            "turn_id": 2,
-            "milestones_ms": {"speech_start": 0},
-            "durations_ms": {"llm_ttft_ms": 12.5},
-            "interrupted": False,
-        }
+        TurnLatencyEvent(
+            session_id="session-1",
+            turn_id=2,
+            round_id="round-2",
+            milestones_ms={"speech_start": 0},
+            durations_ms={"llm_ttft_ms": 12.5},
+            interrupted=False,
+        )
     )
     assert message == LatencyMessage(
         2,
@@ -81,9 +85,12 @@ def test_session_events_are_validated_before_browser_serialization() -> None:
         False,
     )
 
-    with pytest.raises(BrowserServerMessageError, match="turn_id must be an integer"):
+    assert session_event_to_browser_message(
+        AssistantTextEvent("session-1", 2, "round-2", "你", "你", False)
+    ) == AssistantMessage(2, "你", "你", False)
+    assert (
         session_event_to_browser_message(
-            {"type": "assistant", "turn_id": True, "delta": "", "text": "", "is_final": False}
+            SessionLifecycleEvent("session-1", SessionLifecycleState.READY)
         )
-    with pytest.raises(BrowserServerMessageError, match="unsupported session event"):
-        session_event_to_browser_message({"type": "unknown"})
+        is None
+    )

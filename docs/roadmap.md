@@ -53,7 +53,7 @@ Status: current. Do these before expanding the provider catalog.
 - [x] introduce immutable `AgentSessionConfig` and `TurnPolicy`;
 - [x] add typed `AgentProviders` construction and use it in the browser session factory;
 - [ ] add typed configuration owned by each concrete provider adapter;
-- [ ] centralize typed session events and latency metrics on one event bus;
+- [x] centralize session lifecycle, turn state, assistant text, playback, cancellation, policy rejection, provider error, and latency on one typed event bus;
 - [ ] expose per-turn stream cleanup and lifecycle failures as typed events;
 - [x] add a public third-party adapter example that passes lint, typing, and execution tests without internal imports.
 

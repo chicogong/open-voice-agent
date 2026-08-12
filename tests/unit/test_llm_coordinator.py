@@ -3,6 +3,13 @@ import asyncio
 import pytest
 
 from open_voice_agent.llm.coordinator import StreamingTurnCoordinator
+from open_voice_agent.runtime import (
+    AssistantTextEvent,
+    PlaybackStateEvent,
+    ProviderStage,
+    SessionErrorEvent,
+    TurnLatencyEvent,
+)
 from open_voice_agent.runtime.latency import TurnLatencyTracker
 from open_voice_agent.testing.fakes import FakeLLM, FakeTTS
 
@@ -43,7 +50,11 @@ def test_new_turn_cancels_old_generation_without_stale_chunks() -> None:
         assert second > first
         assert interrupted == second
         assert provider.cancelled == 2
-        assert [item["text"] for item in emitted if item.get("type") == "assistant" and item["delta"]] == [
+        assert [
+            item.text
+            for item in emitted
+            if isinstance(item, AssistantTextEvent) and item.delta
+        ] == [
             "one:first",
             "two:first",
         ]
@@ -81,9 +92,10 @@ def test_coordinator_streams_sentences_to_tts_and_accounts_for_playback() -> Non
         await coordinator.acknowledge_played(turn_id, audio[0].frame_id)
         played = await coordinator.acknowledge_played(turn_id, audio[1].frame_id)
         assert played.played_text == "第一句。第二句"
-        assert emitted[-1]["played_frames"] == 2
-        latency = [item for item in emitted if item.get("type") == "latency"][-1]
-        assert "playback_first_ended" in latency["milestones_ms"]
+        playback = [item for item in emitted if isinstance(item, PlaybackStateEvent)][-1]
+        assert playback.played_frames == 2
+        latency = [item for item in emitted if isinstance(item, TurnLatencyEvent)][-1]
+        assert "playback_first_ended" in latency.milestones_ms
 
     asyncio.run(scenario())
 
@@ -125,8 +137,8 @@ def test_coordinator_reports_first_token_sentence_audio_and_browser_start_once()
         await coordinator.acknowledge_playback_started(turn_id, audio[0].frame_id)
         await coordinator.acknowledge_playback_started(turn_id, audio[0].frame_id)
 
-        latest = [item for item in emitted if item.get("type") == "latency"][-1]
-        assert set(latest["durations_ms"]) >= {
+        latest = [item for item in emitted if isinstance(item, TurnLatencyEvent)][-1]
+        assert set(latest.durations_ms) >= {
             "asr_finalize_ms",
             "llm_ttft_ms",
             "llm_first_sentence_ms",
@@ -137,7 +149,8 @@ def test_coordinator_reports_first_token_sentence_audio_and_browser_start_once()
         start_reports = [
             item
             for item in emitted
-            if item.get("type") == "latency" and "playback_first_started" in item["milestones_ms"]
+            if isinstance(item, TurnLatencyEvent)
+            and "playback_first_started" in item.milestones_ms
         ]
         assert len(start_reports) == 1
 
@@ -180,8 +193,16 @@ def test_tts_error_is_reported_without_relabeling_it_as_llm_error() -> None:
         while coordinator.active_turn_id is not None:
             await asyncio.sleep(0)
 
-        assert {"type": "error", "stage": "tts", "message": "synth failed"} in emitted
-        assert not any(item.get("stage") == "llm" for item in emitted)
+        assert any(
+            isinstance(item, SessionErrorEvent)
+            and item.stage is ProviderStage.TTS
+            and item.message == "synth failed"
+            for item in emitted
+        )
+        assert not any(
+            isinstance(item, SessionErrorEvent) and item.stage is ProviderStage.LLM
+            for item in emitted
+        )
 
     asyncio.run(scenario())
 
@@ -205,6 +226,11 @@ def test_provider_error_is_sent_as_llm_error() -> None:
         await coordinator.start("hello")
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        assert emitted[-1] == {"type": "error", "stage": "llm", "message": "offline"}
+        assert any(
+            isinstance(item, SessionErrorEvent)
+            and item.stage is ProviderStage.LLM
+            and item.message == "offline"
+            for item in emitted
+        )
 
     asyncio.run(scenario())

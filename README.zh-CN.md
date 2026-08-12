@@ -136,6 +136,8 @@ web.run_app(app, host="127.0.0.1", port=8765)
 
 自定义 Transport 可通过 `AgentSession.from_config(AgentSessionConfig(...), AgentProviders(...), ...)` 构造核心。`TurnPolicy` 只管理语音打断、程序化 Turn 替换和 TTS 分句上限，不混入声学 VAD 阈值。完整示例见[可执行的自定义 LLM Adapter](examples/custom_llm.py)。
 
+Emitter 接收不可变的 `SessionEvent`：覆盖 Session 生命周期、Turn 状态、回答文本、播放、取消、策略拒绝、延迟和 Provider 错误。Transport 只映射自身协议支持的事件；核心事件不包含 JSON 消息名或传输字段。
+
 该示例需要安装 `browser` 和 `asr` extras。计划中的稳定 API 见 [API 与包结构设计](docs/api-design.md)。
 
 ## 当前验证范围

@@ -12,6 +12,7 @@ from open_voice_agent.runtime import (
     CancellationMode,
     ProviderCapabilities,
     ProviderStage,
+    SessionEvent,
     TurnPolicy,
 )
 
@@ -29,10 +30,10 @@ class EchoLlm:
         yield transcript
 
 
-async def run_example() -> tuple[str, list[dict[str, object]]]:
-    events: list[dict[str, object]] = []
+async def run_example() -> tuple[str, list[SessionEvent]]:
+    events: list[SessionEvent] = []
 
-    async def emit(event: dict[str, object]) -> None:
+    async def emit(event: SessionEvent) -> None:
         events.append(event)
 
     session = AgentSession.from_config(

@@ -6,6 +6,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from time import monotonic_ns
 
+from open_voice_agent.runtime.events import TurnLatencyEvent
+
 Clock = Callable[[], int]
 
 MILESTONE_PAIRS = {
@@ -28,7 +30,7 @@ class TurnLatencySnapshot:
     origin_ns: int
     milestones_ns: Mapping[str, int]
 
-    def as_message(self) -> dict[str, object]:
+    def as_event(self, *, session_id: str, round_id: str) -> TurnLatencyEvent:
         milestones_ms = {
             name: round((timestamp - self.origin_ns) / 1_000_000, 3)
             for name, timestamp in self.milestones_ns.items()
@@ -38,13 +40,14 @@ class TurnLatencySnapshot:
             for label, (start, end) in MILESTONE_PAIRS.items()
             if start in self.milestones_ns and end in self.milestones_ns
         }
-        return {
-            "type": "latency",
-            "turn_id": self.turn_id,
-            "milestones_ms": milestones_ms,
-            "durations_ms": durations_ms,
-            "interrupted": "turn_interrupted" in self.milestones_ns,
-        }
+        return TurnLatencyEvent(
+            session_id=session_id,
+            turn_id=self.turn_id,
+            round_id=round_id,
+            milestones_ms=milestones_ms,
+            durations_ms=durations_ms,
+            interrupted="turn_interrupted" in self.milestones_ns,
+        )
 
 
 class TurnLatencyTracker:

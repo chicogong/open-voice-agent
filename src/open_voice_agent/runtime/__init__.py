@@ -9,7 +9,22 @@ from open_voice_agent.runtime.agent_session import (
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
 from open_voice_agent.runtime.config import AgentProviders, AgentSessionConfig, TurnPolicy
-from open_voice_agent.runtime.events import RoundEvent, RoundEventType, RoundState
+from open_voice_agent.runtime.events import (
+    AssistantTextEvent,
+    PlaybackStateEvent,
+    RoundEvent,
+    RoundEventType,
+    RoundState,
+    SessionErrorEvent,
+    SessionEvent,
+    SessionLifecycleEvent,
+    SessionLifecycleState,
+    TurnCancelledEvent,
+    TurnLatencyEvent,
+    TurnPolicyAction,
+    TurnPolicyRejectedEvent,
+    TurnStateEvent,
+)
 from open_voice_agent.runtime.playback import PlaybackInvariantError, PlaybackLedger, PlaybackSnapshot
 from open_voice_agent.runtime.provider_lifecycle import (
     ProviderBinding,
@@ -46,6 +61,7 @@ __all__ = [
     "AgentSessionConfig",
     "SessionProviderError",
     "AgentSessionReplay",
+    "AssistantTextEvent",
     "AudioFrame",
     "ASRProvider",
     "AsyncCloseableProvider",
@@ -58,6 +74,7 @@ __all__ = [
     "PlaybackInvariantError",
     "PlaybackLedger",
     "PlaybackSnapshot",
+    "PlaybackStateEvent",
     "ProviderCapabilities",
     "ProviderBinding",
     "ProviderCloseError",
@@ -76,10 +93,19 @@ __all__ = [
     "RoundResult",
     "RoundSnapshot",
     "RoundState",
+    "SessionErrorEvent",
+    "SessionEvent",
+    "SessionLifecycleEvent",
+    "SessionLifecycleState",
     "SessionRuntime",
     "SessionTranscript",
     "TTSProvider",
     "TurnPolicy",
+    "TurnCancelledEvent",
+    "TurnLatencyEvent",
+    "TurnPolicyAction",
+    "TurnPolicyRejectedEvent",
+    "TurnStateEvent",
     "UtteranceASRProvider",
     "UtteranceStartResult",
     "WarmableProvider",

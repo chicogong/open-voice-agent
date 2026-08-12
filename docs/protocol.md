@@ -5,7 +5,9 @@
 The local diagnostics endpoint is `GET /ws/vad`. Browser protocol v1 implements
 explicit handshake version negotiation, typed inbound controls, and immutable
 typed models for every server message. The WebSocket edge serializes only these
-models; AgentSession events are validated before conversion. Protocol v1 is
+models; it maps public typed `SessionEvent` values into protocol messages.
+Session lifecycle, internal turn-state, and policy-rejection events do not leak
+onto the wire. Protocol v1 is
 still experimental while the compatibility policy is exercised in releases.
 
 The transport is loopback-only by default and has no authentication or TLS.
@@ -101,6 +103,8 @@ have both occurred.
 4. Playback frame identity is validated before accepting browser callbacks.
 5. Latency milestones are first-write-wins.
 6. Generated, sent, and played audio remain separate counters.
+7. `assistant_cancelled` is derived from `TurnCancelledEvent`; the transport
+   does not independently infer cancellation from a method return value.
 
 ## Protocol v1 compatibility rules
 

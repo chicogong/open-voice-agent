@@ -14,6 +14,7 @@ from `open_voice_agent` and covered by contract tests.
 | `create_browser_app(...)` | experimental | assemble the current browser pipeline with replacement providers |
 | `AgentSession` | experimental core | transport-neutral streaming ASR/LLM/TTS turns, cancellation, playback, latency, and lifecycle |
 | `AgentSessionConfig`, `TurnPolicy`, `AgentProviders` | experimental construction | immutable session identity/turn behavior and a typed bundle of replaceable stage adapters |
+| `SessionEvent` and concrete event dataclasses | experimental event API | immutable session lifecycle, turn state, assistant text, playback, cancellation, policy, latency, and provider-error facts |
 | `AgentSessionReplay` | experimental | deterministic canonical-frame replay through `AgentSession` |
 | `ManifestReplayRunner` | experimental evaluation | verified WAV corpus execution and JSON/JUnit/HTML reports |
 | `evaluation.vad_corpus.VadCorpusRunner` | experimental evaluation | labeled, standalone VAD benchmark without Agent providers |
@@ -65,6 +66,33 @@ messages into typed dataclasses, and serializes all 11 server message types from
 immutable models. Transport-neutral session events are validated at the browser
 edge. A checked-in golden JSON fixture and explicit additive/incompatible rules
 lock the current v1 shape. See [Protocol](protocol.md).
+
+### Resolved: typed session event boundary
+
+`SessionEmitter` accepts the public `SessionEvent` union instead of
+`dict[str, object]`. Its concrete immutable types are:
+
+| Event | Core meaning |
+| --- | --- |
+| `SessionLifecycleEvent` | the logical session became ready or closed |
+| `TurnStateEvent` | one identified turn entered created, transcribing, thinking, speaking, completed, interrupted, or failed |
+| `AssistantTextEvent` | cumulative and delta assistant text for one turn |
+| `PlaybackStateEvent` | generated, sent, and acknowledged-played audio facts |
+| `TurnCancelledEvent` | one turn was invalidated with an explicit reason |
+| `TurnPolicyRejectedEvent` | session policy rejected speech interruption or programmatic replacement |
+| `TurnLatencyEvent` | immutable relative milestones and derived durations |
+| `SessionErrorEvent` | an asynchronous provider stage failed for an identified turn |
+
+Every event carries a monotonic `timestamp_ns`; turn events carry session,
+integer turn, and internal round identity. Provider stages use `ProviderStage`,
+not transport strings. JSON `type`, protocol version, base64 audio, close codes,
+and other wire concerns remain outside the runtime event types.
+
+Browser protocol v1 maps assistant text, playback, cancellation, latency, and
+provider errors to its existing messages. Lifecycle, turn-state, and policy
+events have no v1 wire representation and are intentionally ignored at that
+adapter boundary. The checked-in golden fixture proves the wire shape did not
+change.
 
 ### P1: provider lifecycle orchestration
 
@@ -165,7 +193,7 @@ and keep model download semantics outside transport construction.
 3. Async resources expose explicit warmup and close behavior.
 4. Cancellation behavior is part of the contract and has a timeout test.
 5. Provider-specific configuration never enters the core session model.
-6. Events have stable names, monotonic timestamps, session/turn identity, and
+6. Events use public immutable types, monotonic timestamps, session/turn identity, and
    a documented ordering rule.
 7. API changes update English and Chinese usage docs in the same commit.
 
@@ -175,9 +203,10 @@ and keep model download semantics outside transport construction.
 2. [done] Define streaming STT, LLM, TTS, sink, and provider capability contracts.
 3. [done] Move streaming ASR ownership into transport-independent `AgentSession`.
 4. [done] Adapt deterministic replay and batch response execution to the same session core.
-5. [in progress] Move construction to immutable config and typed provider bundles.
-6. Split browser protocol/server/security assembly and remove the coordinator compatibility wrapper.
-7. Freeze a `0.x` compatibility policy and publish generated API reference.
+5. [done] Move session construction to immutable config and typed provider bundles.
+6. [done] Replace loose session/latency payloads with a typed event union and browser adapter.
+7. Split browser protocol/server/security assembly and remove the coordinator compatibility wrapper.
+8. Freeze a `0.x` compatibility policy and publish generated API reference.
 
 ## Acceptance criteria for the stable facade
 

@@ -6,7 +6,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from time import monotonic_ns
+from types import MappingProxyType
 from typing import Any
+
+from open_voice_agent.runtime.providers import ProviderStage
 
 
 class RoundState(str, Enum):
@@ -43,3 +46,116 @@ class RoundEvent:
     state: RoundState
     timestamp_ns: int = field(default_factory=monotonic_ns)
     data: Mapping[str, Any] = field(default_factory=dict)
+
+
+class SessionLifecycleState(str, Enum):
+    READY = "ready"
+    CLOSED = "closed"
+
+
+class TurnPolicyAction(str, Enum):
+    SPEECH_INTERRUPTION = "speech_interruption"
+    TURN_REPLACEMENT = "turn_replacement"
+
+
+@dataclass(frozen=True, slots=True)
+class SessionLifecycleEvent:
+    """A transport-neutral logical-session lifecycle transition."""
+
+    session_id: str
+    state: SessionLifecycleState
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+
+
+@dataclass(frozen=True, slots=True)
+class TurnStateEvent:
+    """A turn transition identified independently from a wire protocol."""
+
+    session_id: str
+    turn_id: int
+    round_id: str
+    state: RoundState
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+
+
+@dataclass(frozen=True, slots=True)
+class AssistantTextEvent:
+    session_id: str
+    turn_id: int
+    round_id: str
+    delta: str
+    text: str
+    is_final: bool
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+
+
+@dataclass(frozen=True, slots=True)
+class PlaybackStateEvent:
+    session_id: str
+    turn_id: int
+    round_id: str
+    generated_ms: int
+    sent_ms: int
+    played_ms: int
+    generated_frames: int
+    sent_frames: int
+    played_frames: int
+    played_text: str
+    interrupted: bool
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionErrorEvent:
+    session_id: str
+    stage: ProviderStage
+    message: str
+    turn_id: int | None = None
+    round_id: str | None = None
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+
+
+@dataclass(frozen=True, slots=True)
+class TurnCancelledEvent:
+    session_id: str
+    turn_id: int
+    round_id: str
+    reason: str
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+
+
+@dataclass(frozen=True, slots=True)
+class TurnPolicyRejectedEvent:
+    session_id: str
+    action: TurnPolicyAction
+    reason: str
+    turn_id: int | None = None
+    round_id: str | None = None
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+
+
+@dataclass(frozen=True, slots=True)
+class TurnLatencyEvent:
+    session_id: str
+    turn_id: int
+    round_id: str
+    milestones_ms: Mapping[str, float]
+    durations_ms: Mapping[str, float]
+    interrupted: bool
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "milestones_ms", MappingProxyType(dict(self.milestones_ms)))
+        object.__setattr__(self, "durations_ms", MappingProxyType(dict(self.durations_ms)))
+
+
+SessionEvent = (
+    SessionLifecycleEvent
+    | TurnStateEvent
+    | AssistantTextEvent
+    | PlaybackStateEvent
+    | SessionErrorEvent
+    | TurnCancelledEvent
+    | TurnPolicyRejectedEvent
+    | TurnLatencyEvent
+)

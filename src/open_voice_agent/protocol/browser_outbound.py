@@ -4,9 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from typing import Protocol, TypeAlias, cast
+from typing import Protocol, TypeAlias
 
 from open_voice_agent.protocol.browser import PROTOCOL_VERSION
+from open_voice_agent.runtime.events import (
+    AssistantTextEvent,
+    PlaybackStateEvent,
+    SessionErrorEvent,
+    SessionEvent,
+    SessionLifecycleEvent,
+    TurnCancelledEvent,
+    TurnLatencyEvent,
+    TurnPolicyRejectedEvent,
+    TurnStateEvent,
+)
 
 
 class BrowserServerMessage(Protocol):
@@ -209,76 +220,36 @@ ServerMessage: TypeAlias = (
 )
 
 
-def session_event_to_browser_message(payload: Mapping[str, object]) -> ServerMessage:
-    """Validate and adapt a transport-neutral AgentSession event to protocol v1."""
-    message_type = payload.get("type")
-    try:
-        if message_type == "assistant":
-            return AssistantMessage(
-                turn_id=_int(payload, "turn_id"),
-                delta=_text(payload, "delta", allow_empty=True),
-                text=_text(payload, "text", allow_empty=True),
-                is_final=_bool(payload, "is_final"),
-            )
-        if message_type == "playback_state":
-            return PlaybackStateMessage(
-                turn_id=_int(payload, "turn_id"),
-                generated_ms=_int(payload, "generated_ms"),
-                sent_ms=_int(payload, "sent_ms"),
-                played_ms=_int(payload, "played_ms"),
-                generated_frames=_int(payload, "generated_frames"),
-                sent_frames=_int(payload, "sent_frames"),
-                played_frames=_int(payload, "played_frames"),
-                played_text=_text(payload, "played_text", allow_empty=True),
-                interrupted=_bool(payload, "interrupted"),
-            )
-        if message_type == "latency":
-            return LatencyMessage(
-                turn_id=_int(payload, "turn_id"),
-                milestones_ms=_float_mapping(payload, "milestones_ms"),
-                durations_ms=_float_mapping(payload, "durations_ms"),
-                interrupted=_bool(payload, "interrupted"),
-            )
-        if message_type == "error":
-            return ErrorMessage(
-                stage=_text(payload, "stage"),
-                message=_text(payload, "message"),
-            )
-    except (KeyError, TypeError, ValueError) as error:
-        raise BrowserServerMessageError(
-            f"invalid {message_type!r} session event: {error}"
-        ) from error
-    raise BrowserServerMessageError(f"unsupported session event type: {message_type!r}")
-
-
-def _int(payload: Mapping[str, object], key: str) -> int:
-    value = payload[key]
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{key} must be an integer")
-    return value
-
-
-def _bool(payload: Mapping[str, object], key: str) -> bool:
-    value = payload[key]
-    if not isinstance(value, bool):
-        raise TypeError(f"{key} must be a boolean")
-    return value
-
-
-def _text(payload: Mapping[str, object], key: str, *, allow_empty: bool = False) -> str:
-    value = payload[key]
-    if not isinstance(value, str) or (not value and not allow_empty):
-        raise TypeError(f"{key} must be text")
-    return value
-
-
-def _float_mapping(payload: Mapping[str, object], key: str) -> Mapping[str, float]:
-    value = payload[key]
-    if not isinstance(value, Mapping):
-        raise TypeError(f"{key} must be an object")
-    result: dict[str, float] = {}
-    for name, item in cast(Mapping[object, object], value).items():
-        if not isinstance(name, str) or isinstance(item, bool) or not isinstance(item, (int, float)):
-            raise TypeError(f"{key} must map text keys to numbers")
-        result[name] = float(item)
-    return result
+def session_event_to_browser_message(event: SessionEvent) -> ServerMessage | None:
+    """Adapt one typed core event to protocol v1 without leaking wire fields upstream."""
+    if isinstance(event, AssistantTextEvent):
+        return AssistantMessage(event.turn_id, event.delta, event.text, event.is_final)
+    if isinstance(event, PlaybackStateEvent):
+        return PlaybackStateMessage(
+            event.turn_id,
+            event.generated_ms,
+            event.sent_ms,
+            event.played_ms,
+            event.generated_frames,
+            event.sent_frames,
+            event.played_frames,
+            event.played_text,
+            event.interrupted,
+        )
+    if isinstance(event, TurnLatencyEvent):
+        return LatencyMessage(
+            event.turn_id,
+            event.milestones_ms,
+            event.durations_ms,
+            event.interrupted,
+        )
+    if isinstance(event, SessionErrorEvent):
+        return ErrorMessage(message=event.message, stage=event.stage.value)
+    if isinstance(event, TurnCancelledEvent):
+        return AssistantCancelledMessage(event.turn_id, event.reason)
+    if isinstance(
+        event,
+        (SessionLifecycleEvent, TurnStateEvent, TurnPolicyRejectedEvent),
+    ):
+        return None
+    raise BrowserServerMessageError(f"unsupported session event: {type(event).__name__}")
