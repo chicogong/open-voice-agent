@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from open_voice_agent.asr.model import StreamingAsr, StreamingAsrProvider, TranscriptUpdate
 from open_voice_agent.runtime.audio import AudioFrame
-from open_voice_agent.runtime.config import AgentProviders, AgentSessionConfig, TurnPolicy
+from open_voice_agent.runtime.config import (
+    AgentProviders,
+    AgentSessionConfig,
+    SessionEventPrivacy,
+    TurnPolicy,
+)
 from open_voice_agent.runtime.events import (
     AssistantTextEvent,
     PlaybackStateEvent,
@@ -33,7 +38,9 @@ from open_voice_agent.runtime.round_controller import RoundController
 from open_voice_agent.tts.sentences import SentenceBuffer
 from open_voice_agent.vad.frame import PcmFrame
 
-SessionEmitter = Callable[[SessionEvent], Awaitable[None]]
+SessionEventSink = Callable[[SessionEvent], Awaitable[None]]
+# Compatibility alias for the pre-alpha name. This is one sink, not a bus.
+SessionEmitter = SessionEventSink
 AudioEmitter = Callable[[AudioFrame], Awaitable[None]]
 RoundIdFactory = Callable[[int], str]
 
@@ -70,6 +77,84 @@ class _ProviderExecutionError(RuntimeError):
         super().__init__(str(error))
 
 
+@dataclass(frozen=True, slots=True)
+class SessionEventSinkFailure:
+    """A sink callback failure isolated from provider execution."""
+
+    sequence: int
+    event_type: str
+    error_type: str
+
+
+class _SessionEventDelivery:
+    """FIFO delivery to exactly one sink without blocking event producers."""
+
+    def __init__(self, sink: SessionEventSink, privacy: SessionEventPrivacy) -> None:
+        self._sink = sink
+        self._privacy = privacy
+        self._queue: asyncio.Queue[SessionEvent | None] = asyncio.Queue()
+        self._worker: asyncio.Task[None] | None = None
+        self._next_sequence = 1
+        self._failures: list[SessionEventSinkFailure] = []
+        self._closing = False
+
+    @property
+    def failures(self) -> tuple[SessionEventSinkFailure, ...]:
+        return tuple(self._failures)
+
+    async def publish(self, event: SessionEvent) -> None:
+        if self._closing:
+            return
+        delivered = replace(self._redact(event), sequence=self._next_sequence)
+        self._next_sequence += 1
+        self._queue.put_nowait(delivered)
+        if self._worker is None:
+            self._worker = asyncio.create_task(
+                self._consume(), name=f"session-event-sink:{event.session_id}"
+            )
+
+    async def wait_idle(self) -> None:
+        await self._queue.join()
+
+    async def close(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        if self._worker is None:
+            return
+        self._queue.put_nowait(None)
+        await self._worker
+
+    async def _consume(self) -> None:
+        while True:
+            event = await self._queue.get()
+            try:
+                if event is None:
+                    return
+                try:
+                    await self._sink(event)
+                except Exception as error:
+                    self._failures.append(
+                        SessionEventSinkFailure(
+                            sequence=event.sequence,
+                            event_type=type(event).__name__,
+                            error_type=type(error).__name__,
+                        )
+                    )
+            finally:
+                self._queue.task_done()
+
+    def _redact(self, event: SessionEvent) -> SessionEvent:
+        if isinstance(event, PlaybackStateEvent) and not self._privacy.include_played_text:
+            return replace(event, played_text="")
+        if (
+            isinstance(event, SessionErrorEvent)
+            and not self._privacy.include_provider_error_message
+        ):
+            return replace(event, message="provider operation failed")
+        return event
+
+
 class AgentSession:
     """Own streaming LLM/TTS turns independently from any transport."""
 
@@ -78,7 +163,7 @@ class AgentSession:
         session_id: str,
         *,
         llm: LLMProvider | None,
-        emit: SessionEmitter,
+        emit: SessionEventSink,
         asr: StreamingAsrProvider | None = None,
         tts: TTSProvider | None = None,
         emit_audio: AudioEmitter | None = None,
@@ -88,6 +173,7 @@ class AgentSession:
         latency: TurnLatencyTracker | None = None,
         round_id_factory: RoundIdFactory | None = None,
         turn_policy: TurnPolicy | None = None,
+        event_privacy: SessionEventPrivacy | None = None,
     ) -> None:
         if (tts is None) != (emit_audio is None):
             raise ValueError("tts and emit_audio must be configured together")
@@ -101,7 +187,10 @@ class AgentSession:
         self.playback = PlaybackLedger()
         self._asr = asr
         self._llm = llm
-        self._emit = emit
+        self._event_delivery = _SessionEventDelivery(
+            emit, event_privacy or SessionEventPrivacy()
+        )
+        self._emit = self._event_delivery.publish
         self._tts = tts
         self._emit_audio = emit_audio
         self._latency = latency or TurnLatencyTracker()
@@ -146,7 +235,7 @@ class AgentSession:
         config: AgentSessionConfig,
         providers: AgentProviders,
         *,
-        emit: SessionEmitter,
+        emit: SessionEventSink,
         emit_audio: AudioEmitter | None = None,
         provider_lifecycle: ProviderLifecycleManager | None = None,
         close_provider_lifecycle: bool | None = None,
@@ -167,6 +256,7 @@ class AgentSession:
             latency=latency,
             round_id_factory=round_id_factory,
             turn_policy=config.turn_policy,
+            event_privacy=config.event_privacy,
         )
 
     @property
@@ -178,6 +268,15 @@ class AgentSession:
     @property
     def is_closed(self) -> bool:
         return self._closed
+
+    @property
+    def event_sink_failures(self) -> tuple[SessionEventSinkFailure, ...]:
+        """Failures from the single event sink; never provider failures."""
+        return self._event_delivery.failures
+
+    async def wait_event_sink_idle(self) -> None:
+        """Wait until the single sink has processed all events already queued."""
+        await self._event_delivery.wait_idle()
 
     def round_id_for_turn(self, turn_id: int) -> str:
         if turn_id not in self._round_ids:
@@ -438,6 +537,7 @@ class AgentSession:
         await self._emit(
             SessionLifecycleEvent(self.session_id, SessionLifecycleState.CLOSED)
         )
+        await self._event_delivery.close()
 
     async def acknowledge_played(self, turn_id: int, frame_id: str) -> PlaybackSnapshot:
         snapshot = self.playback.acknowledge_played(self._round_id(turn_id), frame_id)

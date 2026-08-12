@@ -18,6 +18,9 @@ def test_base_package_import_does_not_load_optional_numeric_dependencies() -> No
                 "== 'SessionLifecycleEvent'"
                 "; assert open_voice_agent.TurnLatencyEvent.__name__ "
                 "== 'TurnLatencyEvent'"
+                "; assert open_voice_agent.SessionEventSinkFailure.__name__ "
+                "== 'SessionEventSinkFailure'"
+                "; assert not open_voice_agent.SessionEventPrivacy().include_played_text"
             ),
         ],
         check=False,

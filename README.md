@@ -154,10 +154,14 @@ For a custom transport, construct the core with
 TTS sentence sizing without mixing in acoustic VAD thresholds. See the
 [executable custom LLM adapter](examples/custom_llm.py).
 
-The emitter receives immutable `SessionEvent` values for lifecycle, turn state,
-assistant text, playback, cancellation, policy rejection, latency, and provider
-errors. Transports map only the events their wire protocol supports; core events
-contain no JSON message names or transport fields.
+The single-consumer `SessionEventSink` receives immutable, session-sequenced
+`SessionEvent` values for lifecycle, turn state, assistant text, playback,
+cancellation, policy rejection, latency, and provider errors. Delivery is FIFO
+and isolated: a slow or failed sink does not delay or become a Provider failure.
+User transcripts are not event payloads; played text and raw Provider error
+messages require explicit privacy opt-in. Transports map only the events their
+wire protocol supports; core events contain no JSON message names or transport
+fields.
 
 Install the `browser` and `asr` extras for this example. The planned stable API
 is described in [API and package design](docs/api-design.md).

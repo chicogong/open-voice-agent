@@ -67,10 +67,12 @@ immutable models. Transport-neutral session events are validated at the browser
 edge. A checked-in golden JSON fixture and explicit additive/incompatible rules
 lock the current v1 shape. See [Protocol](protocol.md).
 
-### Resolved: typed session event boundary
+### Resolved: typed single-consumer session event sink
 
-`SessionEmitter` accepts the public `SessionEvent` union instead of
-`dict[str, object]`. Its concrete immutable types are:
+`SessionEventSink` is one callback owned by one `AgentSession`; it is not a
+publish/subscribe bus. The compatibility name `SessionEmitter` remains an
+internal pre-alpha alias. The sink accepts the public `SessionEvent` union
+instead of `dict[str, object]`. Its concrete immutable types are:
 
 | Event | Core meaning |
 | --- | --- |
@@ -83,10 +85,35 @@ lock the current v1 shape. See [Protocol](protocol.md).
 | `TurnLatencyEvent` | immutable relative milestones and derived durations |
 | `SessionErrorEvent` | an asynchronous provider stage failed for an identified turn |
 
-Every event carries a monotonic `timestamp_ns`; turn events carry session,
-integer turn, and internal round identity. Provider stages use `ProviderStage`,
-not transport strings. JSON `type`, protocol version, base64 audio, close codes,
-and other wire concerns remain outside the runtime event types.
+Every event carries a monotonic `timestamp_ns` and a Session-wide `sequence`.
+The first queued event is 1 and every later event increments by one, including
+across turns. One worker invokes the sink in FIFO sequence order. Event
+producers only enqueue: sink latency and callback exceptions cannot delay or be
+classified as ASR, LLM, or TTS failure. `wait_event_sink_idle()` is the explicit
+observation/testing barrier. Callback exceptions are available as
+`SessionEventSinkFailure` records and are never sent recursively to the sink.
+
+The queue is intentionally Session-local and single-consumer. Fan-out,
+subscription, replay, persistence, delivery retries, and cross-session ordering
+are out of scope; callers that need them must implement them behind their one
+sink callback. Producers use an in-memory non-blocking queue, so a permanently
+slow sink can accumulate a Session-local backlog; `wait_event_sink_idle()` and
+`close()` may wait for that sink even though Provider execution does not.
+
+Privacy defaults are enforced before delivery:
+
+- user transcripts are not `SessionEvent` payloads;
+- `PlaybackStateEvent.played_text` is empty unless
+  `SessionEventPrivacy.include_played_text` is true;
+- `SessionErrorEvent.message` is `provider operation failed` unless
+  `include_provider_error_message` is true.
+
+Assistant response text remains part of `AssistantTextEvent` by contract and
+must be treated as sensitive by sink implementations. The Browser v1 adapter
+explicitly opts in to played text and raw Provider messages because those
+values were already part of its direct user-facing protocol. Provider stages
+use `ProviderStage`, not transport strings. JSON `type`, protocol version,
+base64 audio, close codes, and other wire concerns remain outside runtime types.
 
 Browser protocol v1 maps assistant text, playback, cancellation, latency, and
 provider errors to its existing messages. Lifecycle, turn-state, and policy
@@ -214,5 +241,5 @@ and keep model download semantics outside transport construction.
 - a provider matrix proves swap, warmup, cancellation, close, and failure;
 - no provider class is imported by core session modules;
 - browser reconnect creates a clean session with no leaked model stream state;
-- latency and playback events use the same typed event bus;
+- latency and playback events use the same typed single-consumer sink;
 - mypy verifies a third-party example adapter without importing internals.

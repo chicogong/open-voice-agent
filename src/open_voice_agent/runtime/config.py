@@ -22,12 +22,25 @@ class TurnPolicy:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionEventPrivacy:
+    """Explicit opt-ins for sensitive values delivered to the event sink.
+
+    User transcripts are never SessionEvent payloads. Played text and raw
+    provider error messages are redacted unless their individual opt-in is set.
+    """
+
+    include_played_text: bool = False
+    include_provider_error_message: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class AgentSessionConfig:
     """Stable, immutable settings for one logical conversation session."""
 
     session_id: str
     turn_policy: TurnPolicy = field(default_factory=TurnPolicy)
     own_providers: bool = False
+    event_privacy: SessionEventPrivacy = field(default_factory=SessionEventPrivacy)
 
     def __post_init__(self) -> None:
         if not self.session_id.strip():

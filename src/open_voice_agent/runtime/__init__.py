@@ -2,13 +2,20 @@
 
 from open_voice_agent.runtime.agent_session import (
     AgentSession,
+    SessionEventSink,
+    SessionEventSinkFailure,
     SessionProviderError,
     SessionTranscript,
     UtteranceStartResult,
 )
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
-from open_voice_agent.runtime.config import AgentProviders, AgentSessionConfig, TurnPolicy
+from open_voice_agent.runtime.config import (
+    AgentProviders,
+    AgentSessionConfig,
+    SessionEventPrivacy,
+    TurnPolicy,
+)
 from open_voice_agent.runtime.events import (
     AssistantTextEvent,
     PlaybackStateEvent,
@@ -95,6 +102,9 @@ __all__ = [
     "RoundState",
     "SessionErrorEvent",
     "SessionEvent",
+    "SessionEventPrivacy",
+    "SessionEventSink",
+    "SessionEventSinkFailure",
     "SessionLifecycleEvent",
     "SessionLifecycleState",
     "SessionRuntime",

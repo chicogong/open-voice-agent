@@ -129,6 +129,10 @@ uv run python /path/to/with_server.py \
 See [Browser input validation](browser-validation.md) for the current verdict
 and the remaining physical-device boundary.
 
+The default runtime suite also verifies Session-wide event sequence ordering,
+single-consumer FIFO delivery, slow and failed sink isolation, privacy defaults,
+Provider-versus-sink failure classification, and Browser v1 compatibility.
+
 ## Streaming ASR model gate
 
 The default suite tests transcript revision/final contracts, VAD pre-roll,

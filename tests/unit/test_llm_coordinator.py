@@ -91,6 +91,7 @@ def test_coordinator_streams_sentences_to_tts_and_accounts_for_playback() -> Non
         assert (sent.generated_frames, sent.sent_frames, sent.played_frames) == (2, 2, 0)
         await coordinator.acknowledge_played(turn_id, audio[0].frame_id)
         played = await coordinator.acknowledge_played(turn_id, audio[1].frame_id)
+        await coordinator.wait_event_sink_idle()
         assert played.played_text == "第一句。第二句"
         playback = [item for item in emitted if isinstance(item, PlaybackStateEvent)][-1]
         assert playback.played_frames == 2
@@ -136,6 +137,7 @@ def test_coordinator_reports_first_token_sentence_audio_and_browser_start_once()
             await asyncio.sleep(0)
         await coordinator.acknowledge_playback_started(turn_id, audio[0].frame_id)
         await coordinator.acknowledge_playback_started(turn_id, audio[0].frame_id)
+        await coordinator.wait_event_sink_idle()
 
         latest = [item for item in emitted if isinstance(item, TurnLatencyEvent)][-1]
         assert set(latest.durations_ms) >= {
@@ -192,6 +194,7 @@ def test_tts_error_is_reported_without_relabeling_it_as_llm_error() -> None:
         await coordinator.start("问题")
         while coordinator.active_turn_id is not None:
             await asyncio.sleep(0)
+        await coordinator.wait_event_sink_idle()
 
         assert any(
             isinstance(item, SessionErrorEvent)
@@ -224,8 +227,9 @@ def test_provider_error_is_sent_as_llm_error() -> None:
 
         coordinator = StreamingTurnCoordinator(BrokenLlm(), emit)
         await coordinator.start("hello")
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
+        while coordinator.active_turn_id is not None:
+            await asyncio.sleep(0)
+        await coordinator.wait_event_sink_idle()
         assert any(
             isinstance(item, SessionErrorEvent)
             and item.stage is ProviderStage.LLM

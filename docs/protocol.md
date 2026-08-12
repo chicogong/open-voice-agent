@@ -5,7 +5,10 @@
 The local diagnostics endpoint is `GET /ws/vad`. Browser protocol v1 implements
 explicit handshake version negotiation, typed inbound controls, and immutable
 typed models for every server message. The WebSocket edge serializes only these
-models; it maps public typed `SessionEvent` values into protocol messages.
+models; its one `SessionEventSink` maps public typed events into protocol
+messages. The adapter explicitly opts in to played text and raw Provider error
+messages to preserve the existing direct user-facing v1 shape; this is not the
+core privacy default.
 Session lifecycle, internal turn-state, and policy-rejection events do not leak
 onto the wire. Protocol v1 is
 still experimental while the compatibility policy is exercised in releases.

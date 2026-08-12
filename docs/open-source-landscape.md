@@ -61,7 +61,7 @@ input, not a dependency list or a claim that every project has been run locally.
   provider bundle independently replaceable.
 - OpenAI Agents Voice separates `VoicePipelineConfig` from streamed audio,
   lifecycle, and error events. Open Voice Agent adopts the config separation now;
-  its typed event-bus migration remains a distinct M1 task.
+  its typed single-consumer event sink remains deliberately narrower.
 
 This review led to three deliberately small public types:
 `AgentSessionConfig` for logical-session construction, `TurnPolicy` for

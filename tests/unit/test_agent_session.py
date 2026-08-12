@@ -25,6 +25,7 @@ from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PcmFrame
 async def wait_until_idle(session: AgentSession) -> None:
     for _ in range(100):
         if session.active_turn_id is None:
+            await session.wait_event_sink_idle()
             return
         await asyncio.sleep(0)
     raise AssertionError("session did not become idle")
@@ -175,6 +176,7 @@ def test_agent_session_owns_round_state_streaming_and_playback() -> None:
         assert len(audio) == 2
         await session.acknowledge_played(turn_id, audio[0].frame_id)
         played = await session.acknowledge_played(turn_id, audio[1].frame_id)
+        await session.wait_event_sink_idle()
         assert played.played_text == "第一句。第二句。"
         assert any(
             isinstance(message, PlaybackStateEvent) and message.played_frames == 2
@@ -329,7 +331,7 @@ def test_agent_session_reports_tts_failure_on_the_tts_stage() -> None:
         assert any(
             isinstance(message, SessionErrorEvent)
             and message.stage is ProviderStage.TTS
-            and message.message == "tts offline"
+                and message.message == "provider operation failed"
             and message.turn_id == 1
             and message.round_id == "session-3:turn-1"
             for message in messages
@@ -382,6 +384,7 @@ def test_tts_failure_cancels_a_still_streaming_llm_without_leaking_a_task() -> N
         await session.warmup()
         await session.start_turn("回答")
         await asyncio.wait_for(_wait_for_failure(session), timeout=1)
+        await session.wait_event_sink_idle()
 
         snapshot = session.controller.get_round("session-supervision:turn-1")
         assert snapshot is not None
@@ -391,7 +394,7 @@ def test_tts_failure_cancels_a_still_streaming_llm_without_leaking_a_task() -> N
         assert any(
             isinstance(message, SessionErrorEvent)
             and message.stage is ProviderStage.TTS
-            and message.message == "early tts failure"
+            and message.message == "provider operation failed"
             for message in messages
         )
 

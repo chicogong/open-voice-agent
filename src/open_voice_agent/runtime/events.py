@@ -65,6 +65,7 @@ class SessionLifecycleEvent:
     session_id: str
     state: SessionLifecycleState
     timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +77,7 @@ class TurnStateEvent:
     round_id: str
     state: RoundState
     timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +89,7 @@ class AssistantTextEvent:
     text: str
     is_final: bool
     timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +106,7 @@ class PlaybackStateEvent:
     played_text: str
     interrupted: bool
     timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +117,7 @@ class SessionErrorEvent:
     turn_id: int | None = None
     round_id: str | None = None
     timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +127,7 @@ class TurnCancelledEvent:
     round_id: str
     reason: str
     timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +138,7 @@ class TurnPolicyRejectedEvent:
     turn_id: int | None = None
     round_id: str | None = None
     timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +150,7 @@ class TurnLatencyEvent:
     durations_ms: Mapping[str, float]
     interrupted: bool
     timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "milestones_ms", MappingProxyType(dict(self.milestones_ms)))

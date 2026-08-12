@@ -578,7 +578,10 @@ def test_browser_speech_start_cancels_active_llm_turn() -> None:
 
                 await websocket.send_bytes(speech)
                 messages = []
-                while not any(item.get("type") == "assistant_cancelled" for item in messages):
+                while not {
+                    "assistant_cancelled",
+                    "vad_event",
+                }.issubset({item.get("type") for item in messages}):
                     messages.append(await websocket.receive_json())
                 cancelled = next(item for item in messages if item.get("type") == "assistant_cancelled")
                 assert cancelled == {
@@ -586,6 +589,15 @@ def test_browser_speech_start_cancels_active_llm_turn() -> None:
                     "turn_id": first_turn_id,
                     "reason": "user_speech",
                 }
+                assert next(
+                    index
+                    for index, item in enumerate(messages)
+                    if item.get("type") == "assistant_cancelled"
+                ) < next(
+                    index
+                    for index, item in enumerate(messages)
+                    if item.get("type") == "vad_event"
+                )
                 assert llm.cancelled == 1
                 await websocket.close()
         finally:

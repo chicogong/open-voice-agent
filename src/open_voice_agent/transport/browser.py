@@ -51,7 +51,11 @@ from open_voice_agent.runtime.agent_session import (
     SessionTranscript,
 )
 from open_voice_agent.runtime.audio import AudioFrame
-from open_voice_agent.runtime.config import AgentProviders, AgentSessionConfig
+from open_voice_agent.runtime.config import (
+    AgentProviders,
+    AgentSessionConfig,
+    SessionEventPrivacy,
+)
 from open_voice_agent.runtime.events import SessionEvent
 from open_voice_agent.runtime.playback import PlaybackInvariantError
 from open_voice_agent.runtime.provider_lifecycle import ProviderBinding, ProviderLifecycleManager
@@ -370,7 +374,15 @@ def create_browser_app(
 
         agent_session = (
             AgentSession.from_config(
-                AgentSessionConfig(session_id=f"browser-{next(session_ids)}"),
+                AgentSessionConfig(
+                    session_id=f"browser-{next(session_ids)}",
+                    # This direct user-facing transport already exposes these
+                    # values in WebSocket v1 and opts in explicitly.
+                    event_privacy=SessionEventPrivacy(
+                        include_played_text=True,
+                        include_provider_error_message=True,
+                    ),
+                ),
                 AgentProviders(
                     asr=resolved_asr_provider,
                     llm=llm_provider,
@@ -426,6 +438,10 @@ def create_browser_app(
                     speech_end_ns = None
                     if agent_session is not None:
                         result = await agent_session.start_utterance(response.pre_roll)
+                        # Preserve v1 cancellation-before-speech-start wire order.
+                        # Provider cancellation has already completed; this is
+                        # only a transport delivery barrier.
+                        await agent_session.wait_event_sink_idle()
                         await emit(response.message)
                         for transcript_update in result.transcripts:
                             await emit_transcript(
