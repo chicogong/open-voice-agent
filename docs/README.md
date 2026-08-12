@@ -49,5 +49,7 @@ in order.
 ### Planning and research
 
 - [Roadmap](roadmap.md) — current priorities, milestones, TODOs, and release gates.
+- [30-day decision memo](30-day-decision-memo.md) — mutually exclusive options
+  for the next investment; decision input, not an approved backlog.
 - [Open-source landscape](open-source-landscape.md) — architectural comparisons.
 - [Provider resources](resources.md) — candidate implementations and provenance notes.
