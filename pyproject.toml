@@ -39,6 +39,11 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.11",
 ]
+test = [
+    "aiohttp>=3.12",
+    "numpy>=1.26",
+    "soxr>=0.5.0",
+]
 vad = [
     "numpy>=1.26",
     "onnxruntime>=1.20",

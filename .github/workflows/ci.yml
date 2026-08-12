@@ -35,7 +35,7 @@ jobs:
       - name: Verify lock and install development dependencies
         run: |
           uv lock --check
-          uv sync --frozen --extra dev
+          uv sync --frozen --extra dev --extra test
 
       - name: Lint
         run: uv run ruff check src tests scripts
@@ -81,7 +81,7 @@ jobs:
           cache-dependency-glob: uv.lock
 
       - name: Install development dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --extra test
 
       - name: Run compatibility tests
         run: uv run pytest -q

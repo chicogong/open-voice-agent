@@ -1324,6 +1324,13 @@ e2e = [
 llm = [
     { name = "aiohttp" },
 ]
+test = [
+    { name = "aiohttp" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "soxr" },
+]
 tts = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
@@ -1344,9 +1351,11 @@ vad = [
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'browser'", specifier = ">=3.12" },
     { name = "aiohttp", marker = "extra == 'llm'", specifier = ">=3.12" },
+    { name = "aiohttp", marker = "extra == 'test'", specifier = ">=3.12" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.15" },
     { name = "numpy", marker = "extra == 'asr'", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'browser'", specifier = ">=1.26" },
+    { name = "numpy", marker = "extra == 'test'", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'tts'", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'vad'", specifier = ">=1.26" },
     { name = "onnxruntime", marker = "extra == 'browser'", specifier = ">=1.20" },
@@ -1360,9 +1369,10 @@ requires-dist = [
     { name = "sherpa-onnx-core", marker = "sys_platform == 'darwin' and extra == 'asr'", specifier = ">=1.13.4,<1.14" },
     { name = "sherpa-onnx-core", marker = "sys_platform == 'darwin' and extra == 'tts'", specifier = ">=1.13.4,<1.14" },
     { name = "soxr", marker = "extra == 'browser'", specifier = ">=0.5.0" },
+    { name = "soxr", marker = "extra == 'test'", specifier = ">=0.5.0" },
     { name = "soxr", marker = "extra == 'vad'", specifier = ">=0.5.0" },
 ]
-provides-extras = ["dev", "vad", "browser", "llm", "tts", "e2e", "asr"]
+provides-extras = ["dev", "test", "vad", "browser", "llm", "tts", "e2e", "asr"]
 
 [[package]]
 name = "packaging"

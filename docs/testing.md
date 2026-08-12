@@ -18,6 +18,17 @@ runs for the same ref are cancelled. CI intentionally does not download speech
 models, contact Ollama, start a real browser cascade, access microphones, or use
 repository secrets. Those remain explicit local evidence gates below.
 
+Reproduce the dependency boundary from a clean environment with:
+
+```bash
+uv sync --frozen --extra dev --extra test
+```
+
+The `test` extra contains only dependencies needed to collect and execute the
+default deterministic suite (`numpy`, `soxr`, and `aiohttp`). It does not install
+ONNX or Sherpa runtimes, download models, or make skipped real-provider tests
+appear to have passed.
+
 ## Test layers
 
 1. Unit: lifecycle, cancellation, VAD policy, sentence streaming and playback accounting.
