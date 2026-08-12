@@ -1,5 +1,23 @@
 # Testing Strategy
 
+## GitHub CI gate
+
+`.github/workflows/ci.yml` runs for every pull request and every push to
+`main`. The read-only workflow has four checks:
+
+- `quality` on Python 3.11: frozen lock verification, Ruff, strict mypy,
+  branch-aware coverage with the 90% floor, wheel/sdist build, and an isolated
+  zero-dependency wheel import;
+- `python-3.10`, `python-3.12`, and `python-3.13`: the default deterministic
+  suite on every declared Python compatibility version not already covered by
+  `quality`.
+
+Third-party Actions are pinned to immutable commits, checkout credentials are
+not persisted, permissions are `contents: read`, jobs have timeouts, and stale
+runs for the same ref are cancelled. CI intentionally does not download speech
+models, contact Ollama, start a real browser cascade, access microphones, or use
+repository secrets. Those remain explicit local evidence gates below.
+
 ## Test layers
 
 1. Unit: lifecycle, cancellation, VAD policy, sentence streaming and playback accounting.

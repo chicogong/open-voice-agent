@@ -137,6 +137,7 @@ is described in [API and package design](docs/api-design.md).
 The current repository gate includes:
 
 - deterministic lifecycle, cancellation, playback, VAD, typed protocol, replay-manifest, and adapter tests;
+- read-only GitHub CI across Python 3.10–3.13 with lint, strict typing, coverage, build, and isolated import gates;
 - strict Ruff and mypy checks;
 - at least 90% source coverage;
 - optional real-model gates for Silero, X-ASR, Ollama/Qwen3, and Kokoro;

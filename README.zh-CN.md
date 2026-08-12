@@ -122,6 +122,7 @@ web.run_app(app, host="127.0.0.1", port=8765)
 ## 当前验证范围
 
 - 生命周期、打断、播放、VAD、类型化协议、Replay Manifest 和 Adapter 的确定性测试；
+- 只读 GitHub CI，覆盖 Python 3.10–3.13、Lint、严格类型、覆盖率、构建与隔离导入；
 - 严格 Ruff 和 mypy 检查；
 - 源码覆盖率不低于 90%；
 - Silero、X-ASR、Ollama/Qwen3、Kokoro 可选真实模型门禁；

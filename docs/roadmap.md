@@ -21,6 +21,7 @@ Checked items are implemented in the repository; unchecked items are plans.
 - [x] browser streaming ASR ownership and lifecycle moved into `AgentSession`;
 - [x] deterministic replay and batch response execution reuse the session core;
 - [x] deterministic, real-model, and Chromium test layers;
+- [x] read-only GitHub CI for lint, typing, coverage, build, isolated import, and Python compatibility;
 - [x] English and Simplified Chinese README entrypoints.
 
 Known boundary: `SessionRuntime` retains a batch-ASR compatibility adapter,
