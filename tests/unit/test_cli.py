@@ -7,12 +7,15 @@ import pytest
 import open_voice_agent.cli as cli
 import open_voice_agent.tts as tts_module
 from open_voice_agent.cli import build_parser, main, parse_vad_model_spec, run_demo
+from open_voice_agent.diagnostics import DoctorCheck, DoctorReport
 from open_voice_agent.runtime.audio import AudioFrame
 
 
 def test_build_parser_accepts_info() -> None:
     assert build_parser().parse_args(["info"]).command == "info"
     assert build_parser().parse_args(["demo"]).command == "demo"
+    assert build_parser().parse_args(["doctor", "--json"]).json is True
+    assert build_parser().parse_args(["start"]).command == "start"
     browser_args = build_parser().parse_args(
         [
             "browser",
@@ -96,6 +99,68 @@ def test_demo_command_prints_result(monkeypatch, capsys) -> None:
     main()
 
     assert '"completed_round": "round-4"' in capsys.readouterr().out
+
+
+def _doctor_report(*, ready: bool) -> DoctorReport:
+    status = "pass" if ready else "fail"
+    return DoctorReport(
+        ready=ready,
+        profile={"host": "127.0.0.1", "port": 8765},
+        checks=(DoctorCheck("fixture", status, "test"),),
+    )
+
+
+def test_doctor_command_prints_machine_readable_report(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cli, "run_local_doctor", lambda: _doctor_report(ready=True))
+    monkeypatch.setattr(sys, "argv", ["ova", "doctor", "--json"])
+
+    main()
+
+    assert '"ready": true' in capsys.readouterr().out
+
+
+def test_doctor_command_fails_when_required_check_is_missing(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cli, "run_local_doctor", lambda: _doctor_report(ready=False))
+    monkeypatch.setattr(sys, "argv", ["ova", "doctor"])
+
+    with pytest.raises(SystemExit, match="1"):
+        main()
+    assert "NOT READY" in capsys.readouterr().out
+
+
+def test_start_command_uses_one_fixed_full_pipeline(monkeypatch, capsys) -> None:
+    calls = []
+    monkeypatch.setattr(cli, "run_local_doctor", lambda: _doctor_report(ready=True))
+    monkeypatch.setattr(cli, "run_browser", lambda *args: calls.append(args))
+    monkeypatch.setattr(sys, "argv", ["ova", "start"])
+
+    main()
+
+    assert calls == [
+        (
+            "127.0.0.1",
+            8765,
+            None,
+            None,
+            True,
+            True,
+            "http://127.0.0.1:11434",
+            "qwen3:4b-instruct",
+            True,
+            None,
+            30,
+            1.0,
+        )
+    ]
+    assert "Open http://127.0.0.1:8765" in capsys.readouterr().out
+
+
+def test_start_command_refuses_an_incomplete_profile(monkeypatch) -> None:
+    monkeypatch.setattr(cli, "run_local_doctor", lambda: _doctor_report(ready=False))
+    monkeypatch.setattr(sys, "argv", ["ova", "start"])
+
+    with pytest.raises(SystemExit, match="1"):
+        main()
 
 
 def test_browser_command_starts_local_server(monkeypatch) -> None:

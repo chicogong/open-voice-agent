@@ -38,6 +38,8 @@ Status: complete for the pre-alpha baseline.
 - [x] deterministic, real-model, and Chromium evidence layers;
 - [x] read-only GitHub CI for lint, typing, coverage, build, isolated import, and Python 3.10–3.13;
 - [x] English and Simplified Chinese README entrypoints.
+- [x] fixed read-only `ova doctor` preflight and `ova start` local profile;
+- [x] one 15-minute physical-conversation and barge-in evidence contract;
 
 Boundary: `SessionRuntime` still exposes a batch-ASR compatibility input while
 live and replay paths use streaming ASR. The Python API and browser protocol are

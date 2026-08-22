@@ -6,7 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from open_voice_agent.tts.model_store import KokoroModelFiles, ensure_kokoro_model
+from open_voice_agent.tts.model_store import (
+    KokoroModelFiles,
+    ensure_kokoro_model,
+    verify_kokoro_model,
+)
 
 FILENAMES = (
     "model.int8.onnx",
@@ -50,6 +54,7 @@ def test_tts_model_download_extracts_and_verifies_model_root(tmp_path: Path) -> 
     assert KokoroModelFiles.from_directory(target).model == target / "model.int8.onnx"
     assert (target / "espeak-ng-data/phontab").read_bytes() == b"phoneme data"
     assert ensure_kokoro_model(target, url="unused", file_sha256=checksums) == target
+    assert verify_kokoro_model(target, file_sha256=checksums) == target
 
 
 def test_tts_model_rejects_bad_archive_and_missing_files(tmp_path: Path) -> None:

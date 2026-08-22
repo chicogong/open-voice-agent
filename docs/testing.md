@@ -129,6 +129,16 @@ uv run python /path/to/with_server.py \
 See [Browser input validation](browser-validation.md) for the current verdict
 and the remaining physical-device boundary.
 
+## Physical first-conversation gate
+
+The single recommended physical acceptance path is
+[First physical conversation in 15 minutes](first-conversation.md). It fixes the
+model/configuration, defines the cold-versus-hot timer, requires named physical
+input and output routes, and requires saying **停一下** while old audio is
+audibly playing. The old text and audio must not resume. CI, fake media, and Web
+Audio acknowledgements remain lower-layer evidence and cannot satisfy this
+gate.
+
 The default runtime suite also verifies Session-wide event sequence ordering,
 single-consumer FIFO delivery, slow and failed sink isolation, privacy defaults,
 Provider-versus-sink failure classification, and Browser v1 compatibility.

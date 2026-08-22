@@ -77,7 +77,7 @@ contracts are intended to support alternatives.
 git clone https://github.com/chicogong/open-voice-agent.git
 cd open-voice-agent
 
-uv sync --extra dev --extra browser --extra asr --extra llm --extra tts
+uv sync --frozen --extra dev --extra browser --extra asr --extra llm --extra tts
 uv run ova vad download
 uv run ova asr download
 uv run ova tts download
@@ -86,15 +86,19 @@ ollama pull qwen3:4b-instruct
 ollama serve
 ```
 
-In another terminal:
+In another terminal, use the fixed preflight and start path:
 
 ```bash
-uv run ova browser --asr --llm --tts
+uv run ova doctor
+uv run ova start
 ```
 
 Open <http://127.0.0.1:8765>, select **Start listening**, grant microphone
 permission, speak, and pause. The page shows VAD events, partial/final
 transcripts, streamed response text, playback accounting, and per-turn latency.
+Follow [First physical conversation in 15 minutes](docs/first-conversation.md)
+to record cache warmth, physical routes, audible completion, and a real spoken
+barge-in without confusing browser or CI evidence for a device result.
 
 The server binds to loopback by default. Do not expose it publicly: the current
 diagnostics transport has no authentication or TLS.
@@ -103,6 +107,8 @@ diagnostics transport has no authentication or TLS.
 
 | Goal | Command |
 | --- | --- |
+| Check the fixed full local profile | `uv run ova doctor` |
+| Start the fixed full local profile | `uv run ova start` |
 | VAD diagnostics | `uv run ova browser` |
 | VAD + streaming ASR | `uv run ova browser --asr` |
 | VAD + ASR + LLM | `uv run ova browser --asr --llm` |

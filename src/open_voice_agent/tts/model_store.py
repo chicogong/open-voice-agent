@@ -81,8 +81,7 @@ def ensure_kokoro_model(
     target.parent.mkdir(parents=True, exist_ok=True)
     with _model_lock(target):
         if target.exists():
-            _verify_model_directory(target, file_sha256)
-            return target
+            return verify_kokoro_model(target, file_sha256=file_sha256)
         archive_path = target.parent / f".{target.name}.tar.bz2.part"
         staging = target.parent / f".{target.name}.extracting"
         try:
@@ -100,6 +99,17 @@ def ensure_kokoro_model(
             archive_path.unlink(missing_ok=True)
             if staging.exists():
                 shutil.rmtree(staging)
+    return target
+
+
+def verify_kokoro_model(
+    destination: Path | None = None,
+    *,
+    file_sha256: dict[str, str] = KOKORO_FILE_SHA256,
+) -> Path:
+    """Verify an existing model directory without locks, downloads, or writes."""
+    target = destination or default_kokoro_model_dir()
+    _verify_model_directory(target, file_sha256)
     return target
 
 

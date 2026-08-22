@@ -68,7 +68,7 @@ flowchart LR
 git clone https://github.com/chicogong/open-voice-agent.git
 cd open-voice-agent
 
-uv sync --extra dev --extra browser --extra asr --extra llm --extra tts
+uv sync --frozen --extra dev --extra browser --extra asr --extra llm --extra tts
 uv run ova vad download
 uv run ova asr download
 uv run ova tts download
@@ -77,13 +77,15 @@ ollama pull qwen3:4b-instruct
 ollama serve
 ```
 
-另开一个终端：
+另开一个终端，使用固定的预检和启动入口：
 
 ```bash
-uv run ova browser --asr --llm --tts
+uv run ova doctor
+uv run ova start
 ```
 
 打开 <http://127.0.0.1:8765>，点击“开始监听”，允许麦克风权限，然后说话并停顿。页面会展示 VAD 事件、实时/最终转写、流式回答、播放记账和单轮延迟。
+[15 分钟首次物理语音对话](docs/first-conversation.md)规定了缓存冷热、物理输入输出路由、人耳完整回答和真人打断的记录方式；浏览器或 CI 证据不能替代物理设备结果。
 
 服务默认只监听本机回环地址。当前诊断 Transport 没有认证和 TLS，不要直接暴露到公网。
 
@@ -91,6 +93,8 @@ uv run ova browser --asr --llm --tts
 
 | 目标 | 命令 |
 | --- | --- |
+| 检查固定完整本地配置 | `uv run ova doctor` |
+| 启动固定完整本地配置 | `uv run ova start` |
 | 仅 VAD 诊断 | `uv run ova browser` |
 | VAD + 流式 ASR | `uv run ova browser --asr` |
 | VAD + ASR + LLM | `uv run ova browser --asr --llm` |

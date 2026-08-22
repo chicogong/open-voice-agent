@@ -8,7 +8,8 @@ in order.
 
 | I want to... | Start here | Then read |
 | --- | --- | --- |
-| run the local voice cascade | [Project README](../README.md) | [Testing](testing.md), [Security](../SECURITY.md) |
+| complete a first physical conversation | [15-minute path](first-conversation.md) | [Testing](testing.md), [Security](../SECURITY.md) |
+| run or customize the local voice cascade | [Project README](../README.md) | [Testing](testing.md), [Security](../SECURITY.md) |
 | understand turn ownership and interruption | [Architecture](architecture.md) | [Protocol](protocol.md), [Latency](latency-validation.md) |
 | build or replace a provider | [Provider contracts](providers.md) | [API design](api-design.md), [Contributing](../CONTRIBUTING.md) |
 | change VAD or endpoint behavior | [VAD validation](vad-validation.md) | [Control corpus](vad-corpus.md), [Replay](replay.md) |
@@ -40,6 +41,8 @@ in order.
 
 ### Evaluation and evidence
 
+- [15-minute physical conversation](first-conversation.md) — fixed profile,
+  timing, device routes, barge-in, redaction, and recovery contract.
 - [Testing](testing.md) — CI, unit, model, browser, device, endurance, and quality gates.
 - [Replay](replay.md) — corpus manifest and deterministic execution.
 - [VAD validation](vad-validation.md) and [VAD corpus](vad-corpus.md).

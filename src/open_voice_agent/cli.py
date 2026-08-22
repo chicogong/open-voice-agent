@@ -11,6 +11,17 @@ from pathlib import Path
 from typing import Any
 
 from open_voice_agent import __version__
+from open_voice_agent.diagnostics import (
+    RECOMMENDED_HOST,
+    RECOMMENDED_LLM_MODEL,
+    RECOMMENDED_OLLAMA_URL,
+    RECOMMENDED_PORT,
+    RECOMMENDED_TTS_SPEAKER,
+    RECOMMENDED_TTS_SPEED,
+    doctor_json,
+    format_doctor_report,
+    run_local_doctor,
+)
 from open_voice_agent.evaluation import load_replay_manifest, verify_replay_audio
 from open_voice_agent.runtime.events import RoundState
 from open_voice_agent.runtime.session import SessionRuntime
@@ -32,6 +43,9 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("info", help="show the local runtime status")
     subparsers.add_parser("demo", help="run the deterministic interruption demo")
+    doctor_parser = subparsers.add_parser("doctor", help="check the recommended local voice setup")
+    doctor_parser.add_argument("--json", action="store_true", help="emit a machine-readable report")
+    subparsers.add_parser("start", help="start the recommended local ASR + LLM + TTS conversation")
     browser_parser = subparsers.add_parser("browser", help="run the local microphone and VAD diagnostics UI")
     browser_parser.add_argument("--host", default="127.0.0.1")
     browser_parser.add_argument("--port", type=int, default=8765)
@@ -128,6 +142,9 @@ async def run_demo() -> dict[str, Any]:
             if runtime.controller.active_round.state is RoundState.THINKING:
                 break
             await asyncio.sleep(0)
+        # THINKING is published before the inner provider task is assigned.
+        # Yield once so the demo always interrupts that task, not the wrapper.
+        await asyncio.sleep(0)
         await runtime.interrupt_active(reason="demo_barge_in")
         try:
             await task
@@ -344,6 +361,31 @@ def main() -> None:
         print(f"Open Voice Agent {__version__} — v0.1 Correct Turns")
     elif args.command == "demo":
         print(json.dumps(asyncio.run(run_demo()), indent=2))
+    elif args.command == "doctor":
+        report = run_local_doctor()
+        print(doctor_json(report) if args.json else format_doctor_report(report))
+        if not report.ready:
+            raise SystemExit(1)
+    elif args.command == "start":
+        report = run_local_doctor()
+        print(format_doctor_report(report))
+        if not report.ready:
+            raise SystemExit(1)
+        print(f"Open http://{RECOMMENDED_HOST}:{RECOMMENDED_PORT} and select Start listening.")
+        run_browser(
+            RECOMMENDED_HOST,
+            RECOMMENDED_PORT,
+            None,
+            None,
+            True,
+            True,
+            RECOMMENDED_OLLAMA_URL,
+            RECOMMENDED_LLM_MODEL,
+            True,
+            None,
+            RECOMMENDED_TTS_SPEAKER,
+            RECOMMENDED_TTS_SPEED,
+        )
     elif args.command == "browser":
         run_browser(
             args.host,
