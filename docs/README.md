@@ -43,6 +43,8 @@ in order.
 
 - [15-minute physical conversation](first-conversation.md) — fixed profile,
   timing, device routes, barge-in, redaction, and recovery contract.
+- [Physical acceptance HOLD](evidence/physical-acceptance-hold.md) — verified
+  local evidence, environment blockers, and the remaining manual rerun gate.
 - [Testing](testing.md) — CI, unit, model, browser, device, endurance, and quality gates.
 - [Replay](replay.md) — corpus manifest and deterministic execution.
 - [VAD validation](vad-validation.md) and [VAD corpus](vad-corpus.md).

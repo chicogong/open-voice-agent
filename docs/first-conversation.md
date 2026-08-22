@@ -101,6 +101,9 @@ The report is `PASS` only when every physical field is observed on the same
 candidate identity. Otherwise keep the candidate `HOLD` and name the missing
 observation.
 
+The current evidence state and remaining human gate are recorded in
+[Physical acceptance HOLD](evidence/physical-acceptance-hold.md).
+
 ## Reversible recovery
 
 - Select **Stop listening**, then press `Ctrl+C` in the server terminal.
