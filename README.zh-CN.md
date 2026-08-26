@@ -12,7 +12,7 @@ Open Voice Agent 关注语音 Demo 和可信对话运行时之间最难的边界
 
 | 已实现 | 当前边界 |
 | --- | --- |
-| 本地浏览器级联：VAD -> 流式 ASR -> LLM -> 流式 TTS | 只用于本机回环诊断，没有认证和 TLS |
+| 本地对话界面：VAD -> 流式 ASR -> LLM -> 流式 TTS，并支持音频文件测试输入 | 只监听本机回环，没有认证和 TLS；文件测试不能证明物理麦克风 |
 | Turn 级插话打断和迟到输出拒绝 | 尚未实现语义结束判断与误打断恢复 |
 | 已生成/已发送/已播放音频记账和延迟事件 | 无头浏览器播放不等于真实扬声器、回声验证 |
 | 可替换的类型化 Provider，以及 warmup/close 生命周期 | Python 公共接口仍是实验性 |
@@ -84,7 +84,7 @@ uv run ova doctor
 uv run ova start
 ```
 
-打开 <http://127.0.0.1:8765>，点击“开始监听”，允许麦克风权限，然后说话并停顿。页面会展示 VAD 事件、实时/最终转写、流式回答、播放记账和单轮延迟。
+打开 <http://127.0.0.1:8765>，点击“开始对话”，允许麦克风权限，然后说话并停顿。同一连接会保留最近 6 个完整问答，可直接连续追问；失败或被打断的半轮不写入上下文。也可以反复使用内置示例或自选音频做同连接软件回归；VAD、播放和延迟指标收在 Developer Lab 中。
 [15 分钟首次物理语音对话](docs/first-conversation.md)规定了缓存冷热、物理输入输出路由、人耳完整回答和真人打断的记录方式；浏览器或 CI 证据不能替代物理设备结果。
 
 服务默认只监听本机回环地址。当前诊断 Transport 没有认证和 TLS，不要直接暴露到公网。
@@ -103,6 +103,7 @@ uv run ova start
 | 用一个 WAV 验证 VAD | `uv run ova vad validate sample.wav` |
 | 评测已标注 VAD Corpus | `uv run ova vad benchmark manifest.json --output-dir reports` |
 | 用一个 WAV 验证 ASR | `uv run ova asr validate sample.wav` |
+| 实时测量可选 ffvoice ASR | `uv run ova asr validate sample.wav --provider ffvoice-live --model-path model.bin --realtime` |
 | 测量一次 LLM 请求 | `uv run ova llm validate "只回答两个字：你好"` |
 | 测量 TTS 并输出 WAV | `uv run ova tts validate "你好"` |
 | 校验 Replay Corpus | `uv run ova replay check manifest.json` |
@@ -167,7 +168,7 @@ src/open_voice_agent/
 ├── llm/          # 流式 LLM Adapter 和 Coordinator 兼容导入
 ├── tts/          # 流式分句、本地 TTS Adapter、模型验证
 ├── transport/    # 浏览器 WebSocket Adapter
-└── browser/      # 本地诊断 UI
+└── browser/      # 本地对话 UI 与按需展开的 Developer Lab
 ```
 
 `AgentSession` 现在统一管理流式 ASR utterance 和完整浏览器 turn：Round 身份、LLM/TTS 任务、打断、播放、延迟以及共享 Provider 生命周期。`BrowserVadSession` 只产生类型化语音动作，不再持有识别器；确定性 Replay 也使用同一个公开 Session Core。`SessionRuntime` 的旧批量 ASR 输入契约仍作为明确的兼容边界保留。
@@ -177,6 +178,7 @@ src/open_voice_agent/
 - [文档导航](docs/README.md)
 - [架构](docs/architecture.md)
 - [API 与包结构设计](docs/api-design.md)
+- [API 兼容策略](docs/api-compatibility.md)
 - [Provider 契约与能力声明](docs/providers.md)
 - [WebSocket 协议](docs/protocol.md)
 - [路线图](docs/roadmap.md)

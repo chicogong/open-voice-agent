@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from open_voice_agent.runtime.providers import CancellationMode, ProviderCapabilities, ProviderStage
+from open_voice_agent.runtime.providers import CancellationMode, ConversationTurn, ProviderCapabilities, ProviderStage
 
 DEFAULT_SYSTEM_PROMPT = (
     "你是一个低延迟语音助手。直接给出最终答案，口语化，不使用 Markdown；除非用户要求详细解释，否则最多回答三句话。"
@@ -95,6 +95,15 @@ class OllamaStreamingLlm:
 
     async def stream(self, transcript: str) -> AsyncIterator[str]:
         """Yield content chunks; closing the iterator closes the HTTP response."""
+        async for chunk in self.stream_conversation((), transcript):
+            yield chunk
+
+    async def stream_conversation(
+        self,
+        history: tuple[ConversationTurn, ...],
+        transcript: str,
+    ) -> AsyncIterator[str]:
+        """Yield content using native Ollama chat roles for prior completed turns."""
         try:
             import aiohttp
         except ImportError as error:
@@ -104,13 +113,19 @@ class OllamaStreamingLlm:
         if not prompt:
             raise ValueError("transcript must not be empty")
         self.last_metrics = None
+        messages = [{"role": "system", "content": self.system_prompt}]
+        for turn in history:
+            messages.extend(
+                (
+                    {"role": "user", "content": turn.user},
+                    {"role": "assistant", "content": turn.assistant},
+                )
+            )
+        messages.append({"role": "user", "content": prompt})
         body = {
             "model": self.model,
             "stream": True,
-            "messages": [
-                {"role": "system", "content": self.system_prompt},
-                {"role": "user", "content": prompt},
-            ],
+            "messages": messages,
             "options": {"temperature": 0.2, "num_predict": self.max_tokens},
         }
         timeout = aiohttp.ClientTimeout(total=self.timeout_s)

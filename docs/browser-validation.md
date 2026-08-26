@@ -16,7 +16,7 @@ Chromium getUserMedia
   → X-ASR streaming partial/final transcript
   → cancellable Ollama/Qwen3 streaming response
   → Kokoro callback PCM frames → Web Audio playback ACK
-  → visible browser metrics, transcript, response, playback, and event tape
+  → visible conversation captions and optional Developer Lab metrics, playback, and event tape
 ```
 
 ## Automated evidence
@@ -101,7 +101,7 @@ uv run ova tts download
 uv run ova browser --asr --llm --tts
 ```
 
-Open `http://127.0.0.1:8765`, select **开始监听**, grant microphone
+Open `http://127.0.0.1:8765`, select **开始对话**, grant microphone
 permission, speak, pause, and confirm that the event tape contains both a start
 and an end event. Audio stays on the machine because the default server binds
 only to loopback.

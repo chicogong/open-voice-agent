@@ -36,6 +36,7 @@ in order.
 
 - [Architecture](architecture.md) — ownership, state, rounds, VAD, and browser input.
 - [API design](api-design.md) — current callable surfaces and the target stable facade.
+- [API compatibility](api-compatibility.md) — supported imports, `0.x` change rules, and current aliases.
 - [Protocol](protocol.md) — browser WebSocket v1 messages and ordering rules.
 - [Provider contracts](providers.md) — capabilities, lifecycle, and adapter rules.
 

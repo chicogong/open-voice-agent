@@ -16,6 +16,10 @@ def test_build_parser_accepts_info() -> None:
     assert build_parser().parse_args(["demo"]).command == "demo"
     assert build_parser().parse_args(["doctor", "--json"]).json is True
     assert build_parser().parse_args(["start"]).command == "start"
+    quickstart_args = build_parser().parse_args(["quickstart", "--golden-run", "--json"])
+    assert quickstart_args.command == "quickstart"
+    assert quickstart_args.golden_run is True
+    assert quickstart_args.json is True
     browser_args = build_parser().parse_args(
         [
             "browser",
@@ -44,9 +48,13 @@ def test_build_parser_accepts_info() -> None:
     assert browser_args.llm_model == "local-model"
     assert browser_args.tts is True
     assert browser_args.tts_model_dir == Path("tts-model")
-    asr_args = build_parser().parse_args(["asr", "validate", "sample.wav", "--model-dir", "asr-model"])
+    asr_args = build_parser().parse_args(
+        ["asr", "validate", "sample.wav", "--model-dir", "asr-model", "--realtime"]
+    )
     assert asr_args.asr_command == "validate"
     assert asr_args.model_dir == Path("asr-model")
+    assert asr_args.provider == "x-asr"
+    assert asr_args.realtime is True
     vad_args = build_parser().parse_args(["vad", "validate", "sample.wav", "--model", "model.onnx"])
     assert vad_args.command == "vad"
     assert vad_args.vad_command == "validate"
@@ -189,12 +197,17 @@ def test_browser_command_starts_local_server(monkeypatch) -> None:
 
 
 def test_asr_validate_command_prints_unicode_result(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(cli, "run_asr_validation", lambda wav, model: {"final_text": "你好"})
+    monkeypatch.setattr(cli, "run_asr_validation", lambda wav, model, **kwargs: {"final_text": "你好"})
     monkeypatch.setattr(sys, "argv", ["ova", "asr", "validate", "sample.wav"])
 
     main()
 
     assert '"final_text": "你好"' in capsys.readouterr().out
+
+
+def test_ffvoice_asr_validate_requires_model_path() -> None:
+    with pytest.raises(ValueError, match="--model-path"):
+        cli.run_asr_validation(Path("sample.wav"), None, provider_name="ffvoice-live")
 
 
 def test_llm_validate_command_prints_stream_metrics(monkeypatch, capsys) -> None:

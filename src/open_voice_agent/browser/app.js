@@ -1,9 +1,13 @@
 const elements = {
   start: document.querySelector("#startButton"),
+  sample: document.querySelector("#sampleButton"),
+  audioInput: document.querySelector("#audioInput"),
   stop: document.querySelector("#stopButton"),
   clear: document.querySelector("#clearButton"),
   connection: document.querySelector(".connection"),
   connectionStatus: document.querySelector("#connectionStatus"),
+  stateKicker: document.querySelector("#stateKicker"),
+  inputMode: document.querySelector("#inputMode"),
   probability: document.querySelector("#probability"),
   sampleRate: document.querySelector("#sampleRate"),
   duration: document.querySelector("#duration"),
@@ -36,6 +40,9 @@ let capture;
 let mute;
 let socket;
 let stopping = false;
+let inputGeneration = 0;
+let fileSessionActive = false;
+let audioPumping = false;
 let waveform = new Float32Array(512);
 const playbackSources = new Map();
 const playbackNextTime = new Map();
@@ -44,6 +51,11 @@ const playbackStartTimers = new Map();
 function setConnection(label, live = false) {
   elements.connectionStatus.textContent = label;
   elements.connection.classList.toggle("live", live);
+}
+
+function setVoiceState(state, label) {
+  document.body.dataset.voiceState = state;
+  elements.stateKicker.textContent = label;
 }
 
 function setError(message = "") {
@@ -57,6 +69,15 @@ function resetMetrics() {
   elements.energy.textContent = "— dBFS";
 }
 
+function refreshInputControls() {
+  const connected = socket?.readyState === WebSocket.OPEN;
+  const canInject = fileSessionActive && connected && !audioPumping && !stopping;
+  elements.start.disabled = Boolean(stream || fileSessionActive || connected);
+  elements.sample.disabled = connected ? !canInject : false;
+  elements.audioInput.disabled = connected ? !canInject : false;
+  elements.stop.disabled = !connected || stopping;
+}
+
 function drawWaveform() {
   const canvas = elements.canvas;
   const ratio = window.devicePixelRatio || 1;
@@ -68,7 +89,7 @@ function drawWaveform() {
   }
   const drawing = canvas.getContext("2d");
   drawing.clearRect(0, 0, width, height);
-  drawing.strokeStyle = "#e84836";
+  drawing.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--aqua").trim() || "#64e3d0";
   drawing.lineWidth = 1.5 * ratio;
   drawing.beginPath();
   for (let index = 0; index < waveform.length; index += 1) {
@@ -105,6 +126,7 @@ function addEvent(message) {
   const label = message.event === "speech_start" ? "检测到说话" : "检测到停顿";
   item.innerHTML = `<time>${seconds}s</time><strong>${label}</strong><span>p=${message.probability.toFixed(3)} · ${message.energy_dbfs.toFixed(1)} dBFS</span>`;
   elements.events.prepend(item);
+  setVoiceState(message.event === "speech_start" ? "listening" : "thinking", message.event === "speech_start" ? "正在听你说" : "正在理解");
 }
 
 function cancelPlayback(turnId) {
@@ -156,6 +178,7 @@ function scheduleAudio(message) {
   timers.set(message.frame_id, timer);
   playbackStartTimers.set(message.turn_id, timers);
   elements.ttsStatus.textContent = "正在播放";
+  setVoiceState("speaking", "Nova 正在说");
   source.addEventListener("ended", () => {
     const active = playbackSources.get(message.turn_id);
     if (!active?.has(source)) return;
@@ -170,6 +193,7 @@ function scheduleAudio(message) {
       playbackNextTime.delete(message.turn_id);
       playbackStartTimers.delete(message.turn_id);
       elements.ttsStatus.textContent = "播放完成";
+      setVoiceState("listening", "继续听你说");
     }
     if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: "playback_ack", turn_id: message.turn_id, frame_id: message.frame_id }));
@@ -187,8 +211,7 @@ function handleServerMessage(message) {
     }
     setConnection("正在监听", true);
     elements.sampleRate.textContent = `${message.input.sample_rate.toLocaleString()} Hz`;
-    elements.start.disabled = true;
-    elements.stop.disabled = false;
+    refreshInputControls();
     elements.asrStatus.textContent = message.asr.enabled ? "ASR 在线" : "ASR 未启用";
     elements.asrStatus.classList.toggle("enabled", message.asr.enabled);
     elements.liveTranscript.textContent = message.asr.enabled
@@ -201,7 +224,7 @@ function handleServerMessage(message) {
     elements.liveAssistant.textContent = message.llm.enabled
       ? "等待一句完整的转写…"
       : "使用 --llm 启动服务后，回答会逐字出现在这里。";
-    capture.connect(mute).connect(context.destination);
+    if (capture && mute) capture.connect(mute).connect(context.destination);
   } else if (message.type === "level") {
     elements.probability.textContent = message.probability.toFixed(3);
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
@@ -216,26 +239,29 @@ function handleServerMessage(message) {
       timestamp.textContent = `${(message.at_ms / 1000).toFixed(2)}s`;
       paragraph.append(timestamp, document.createTextNode(message.text || "（未识别到文字）"));
       elements.transcriptList.prepend(paragraph);
-      elements.liveTranscript.textContent = "请继续说话…";
+      elements.liveTranscript.textContent = message.text || "（未识别到文字）";
+      setVoiceState("thinking", "正在理解");
     } else {
       elements.liveTranscript.textContent = message.text;
     }
   } else if (message.type === "assistant") {
     elements.llmStatus.textContent = message.is_final ? "回答完成" : message.text ? "正在回答" : "正在思考";
     elements.liveAssistant.textContent = message.text || "正在生成第一段文字…";
+    setVoiceState(message.text ? "speaking" : "thinking", message.text ? "Nova 正在回答" : "正在思考");
     if (message.is_final) {
       const paragraph = document.createElement("p");
       const timestamp = document.createElement("small");
       timestamp.textContent = `TURN ${message.turn_id}`;
       paragraph.append(timestamp, document.createTextNode(message.text || "（模型未返回文字）"));
       elements.assistantList.prepend(paragraph);
-      elements.liveAssistant.textContent = "等待下一句话…";
+      elements.liveAssistant.textContent = message.text || "（模型未返回文字）";
     }
   } else if (message.type === "assistant_cancelled") {
     cancelPlayback(message.turn_id);
     elements.llmStatus.textContent = "已被新语音打断";
     if (elements.ttsStatus.classList.contains("enabled")) elements.ttsStatus.textContent = "播放已打断";
     elements.liveAssistant.textContent = "已停止上一轮回答，正在听你说…";
+    setVoiceState("listening", "已打断，继续听你说");
   } else if (message.type === "audio_frame") {
     scheduleAudio(message);
   } else if (message.type === "playback_state") {
@@ -263,10 +289,41 @@ function handleServerMessage(message) {
   }
 }
 
+function connectSession(sampleRate) {
+  return new Promise((resolve, reject) => {
+    const protocol = location.protocol === "https:" ? "wss" : "ws";
+    socket = new WebSocket(`${protocol}://${location.host}/ws/vad`);
+    socket.addEventListener("open", () => {
+      socket.send(JSON.stringify({
+        type: "hello",
+        protocol_version: BROWSER_PROTOCOL_VERSION,
+        sample_rate: sampleRate,
+        channels: 1,
+        sample_width: 2,
+      }));
+    });
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(event.data);
+      handleServerMessage(message);
+      if (message.type === "ready") resolve();
+    });
+    socket.addEventListener("close", () => {
+      if (!stopping && (stream || context)) cleanup("连接已断开");
+    });
+    socket.addEventListener("error", () => {
+      const error = new Error("无法连接本地语音服务。请确认服务仍在运行。");
+      setError(error.message);
+      reject(error);
+    });
+  });
+}
+
 async function startListening() {
   setError();
   resetMetrics();
   setConnection("请求麦克风权限");
+  setVoiceState("listening", "等待麦克风");
+  elements.inputMode.textContent = "麦克风模式 · 不保存原始音频";
   elements.start.disabled = true;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -281,43 +338,102 @@ async function startListening() {
     mute.gain.value = 0;
     capture.port.onmessage = (event) => {
       if (event.data instanceof ArrayBuffer) consumePcm(event.data);
-      else if (event.data?.type === "stopped" && socket?.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: "stop" }));
-      }
+      else if (event.data?.type === "stopped" && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "stop" }));
     };
     source.connect(capture);
-
-    const protocol = location.protocol === "https:" ? "wss" : "ws";
-    socket = new WebSocket(`${protocol}://${location.host}/ws/vad`);
-    socket.addEventListener("open", () => {
-      socket.send(JSON.stringify({
-        type: "hello",
-        protocol_version: BROWSER_PROTOCOL_VERSION,
-        sample_rate: context.sampleRate,
-        channels: 1,
-        sample_width: 2,
-      }));
-    });
-    socket.addEventListener("message", (event) => handleServerMessage(JSON.parse(event.data)));
-    socket.addEventListener("close", () => {
-      if (!stopping && stream) cleanup("连接已断开");
-    });
-    socket.addEventListener("error", () => setError("无法连接本地语音服务。请确认服务仍在运行。"));
+    await connectSession(context.sampleRate);
   } catch (error) {
     cleanup("未连接");
     setError(error instanceof Error ? error.message : "无法启动麦克风");
   }
 }
 
+function monoSamples(audioBuffer) {
+  const output = new Float32Array(audioBuffer.length);
+  for (let channel = 0; channel < audioBuffer.numberOfChannels; channel += 1) {
+    const source = audioBuffer.getChannelData(channel);
+    for (let index = 0; index < source.length; index += 1) output[index] += source[index] / audioBuffer.numberOfChannels;
+  }
+  return output;
+}
+
+async function pumpAudio(samples, sampleRate, generation) {
+  const frameLength = Math.max(1, Math.round(sampleRate * 0.032));
+  const silenceFrames = Math.ceil(0.8 / 0.032);
+  for (let offset = 0; offset < samples.length + frameLength * silenceFrames; offset += frameLength) {
+    if (generation !== inputGeneration || socket?.readyState !== WebSocket.OPEN) {
+      audioPumping = false;
+      refreshInputControls();
+      return;
+    }
+    const pcm = new Int16Array(frameLength);
+    for (let index = 0; index < frameLength; index += 1) {
+      const sample = samples[offset + index] || 0;
+      pcm[index] = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
+    }
+    consumePcm(pcm.buffer);
+    await new Promise((resolve) => window.setTimeout(resolve, 32));
+  }
+  elements.inputMode.textContent = "测试音频已送入 · 等待本地回答";
+  setVoiceState("thinking", "正在理解测试音频");
+  audioPumping = false;
+  refreshInputControls();
+}
+
+async function startAudioTest(file, label) {
+  if (audioPumping) {
+    setError("上一段测试音频仍在输入，请稍后再试。");
+    return;
+  }
+  setError();
+  if (!fileSessionActive) resetMetrics();
+  setConnection(fileSessionActive ? "继续输入音频" : "正在读取音频", fileSessionActive);
+  setVoiceState("thinking", "准备测试音频");
+  elements.inputMode.textContent = `${label} · 仅用于软件回归，不计物理麦克风验收`;
+  audioPumping = true;
+  refreshInputControls();
+  try {
+    if (file.size > 20 * 1024 * 1024) throw new Error("请选择 20 MB 以内的音频文件。");
+    if (!context || context.state === "closed") context = new AudioContext();
+    if (context.state !== "running") await context.resume();
+    const decoded = await context.decodeAudioData(await file.arrayBuffer());
+    if (decoded.duration > 60) throw new Error("请选择 60 秒以内的音频文件。");
+    const generation = ++inputGeneration;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      fileSessionActive = true;
+      await connectSession(decoded.sampleRate);
+    }
+    void pumpAudio(monoSamples(decoded), decoded.sampleRate, generation);
+  } catch (error) {
+    audioPumping = false;
+    if (!socket || socket.readyState !== WebSocket.OPEN) await cleanup("准备就绪");
+    else refreshInputControls();
+    setError(error instanceof Error ? error.message : "无法读取这段音频");
+  }
+}
+
+async function playSample() {
+  try {
+    const response = await fetch("/assets/sample-question.wav");
+    if (!response.ok) throw new Error("示例音频暂不可用。");
+    const blob = await response.blob();
+    await startAudioTest(new File([blob], "sample-question.wav", { type: "audio/wav" }), "内置示例问题");
+  } catch (error) {
+    setError(error instanceof Error ? error.message : "示例音频暂不可用。");
+  }
+}
+
 function stopListening() {
-  if (!capture || stopping) return;
+  if (!socket || stopping) return;
   stopping = true;
   elements.stop.disabled = true;
   setConnection("正在收尾");
-  capture.port.postMessage({ type: "stop" });
+  if (capture) capture.port.postMessage({ type: "stop" });
+  else if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "stop" }));
 }
 
 async function cleanup(label) {
+  inputGeneration += 1;
   cancelAllPlayback();
   stream?.getTracks().forEach((track) => track.stop());
   capture?.disconnect();
@@ -328,15 +444,23 @@ async function cleanup(label) {
   mute = undefined;
   socket = undefined;
   stopping = false;
+  fileSessionActive = false;
+  audioPumping = false;
   setConnection(label);
-  elements.start.disabled = false;
-  elements.stop.disabled = true;
+  setVoiceState("idle", "安静等待");
+  refreshInputControls();
 }
 
 elements.start.addEventListener("click", startListening);
+elements.sample.addEventListener("click", playSample);
+elements.audioInput.addEventListener("change", () => {
+  const file = elements.audioInput.files?.[0];
+  if (file) void startAudioTest(file, `音频测试 · ${file.name}`);
+  elements.audioInput.value = "";
+});
 elements.stop.addEventListener("click", stopListening);
 elements.clear.addEventListener("click", () => {
-  elements.events.innerHTML = '<li class="empty-event">监听开始后，VAD 事件会出现在这里。</li>';
+  elements.events.innerHTML = '<li class="empty-event">开始对话后，事件会出现在这里。</li>';
 });
 window.addEventListener("beforeunload", () => {
   cancelAllPlayback();

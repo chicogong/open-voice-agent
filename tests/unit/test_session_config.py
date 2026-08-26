@@ -26,6 +26,8 @@ def test_session_config_is_immutable_and_validates_public_invariants() -> None:
         config.session_id = "other"  # type: ignore[misc]
     with pytest.raises(ValueError, match="session_id"):
         AgentSessionConfig(session_id="  ")
+    with pytest.raises(ValueError, match="must not be negative"):
+        AgentSessionConfig(session_id="valid", conversation_history_turns=-1)
     with pytest.raises(ValueError, match="tts_sentence_max_chars"):
         TurnPolicy(tts_sentence_max_chars=0)
     with pytest.raises(ValueError, match="tts requires"):
@@ -61,10 +63,7 @@ def test_session_from_config_applies_typed_providers_and_tts_policy() -> None:
         assert await session.wait_turn(turn_id) == "abcdefghij"
         assert [frame.text for frame in audio] == ["abcde", "fghij"]
         assert session.turn_policy.tts_sentence_max_chars == 5
-        assert any(
-            isinstance(message, AssistantTextEvent) and message.is_final
-            for message in messages
-        )
+        assert any(isinstance(message, AssistantTextEvent) and message.is_final for message in messages)
 
     asyncio.run(scenario())
 

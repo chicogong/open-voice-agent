@@ -19,9 +19,14 @@ from open_voice_agent.asr.model_store import (
 from open_voice_agent.asr.sherpa import SherpaOnnxRecognizer, SherpaOnnxStreamingAsr
 
 if TYPE_CHECKING:
-    from open_voice_agent.asr.evaluation import AsrValidationReport
+    from open_voice_agent.asr.evaluation import AsrValidationReport, RealtimeAsrValidationReport
 
-_EVALUATION_EXPORTS = {"AsrValidationReport", "validate_asr_wave"}
+_EVALUATION_EXPORTS = {
+    "AsrValidationReport",
+    "RealtimeAsrValidationReport",
+    "validate_asr_wave",
+    "validate_realtime_asr_wave",
+}
 
 
 def __getattr__(name: str) -> object:
@@ -36,6 +41,7 @@ __all__ = [
     "X_ASR_ARCHIVE_SHA256",
     "X_ASR_VERSION",
     "AsrValidationReport",
+    "RealtimeAsrValidationReport",
     "SherpaOnnxRecognizer",
     "SherpaOnnxStreamingAsr",
     "StreamingAsr",
@@ -45,4 +51,5 @@ __all__ = [
     "XAsrModelFiles",
     "ensure_x_asr_model",
     "validate_asr_wave",
+    "validate_realtime_asr_wave",
 ]

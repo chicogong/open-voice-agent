@@ -41,10 +41,13 @@ class AgentSessionConfig:
     turn_policy: TurnPolicy = field(default_factory=TurnPolicy)
     own_providers: bool = False
     event_privacy: SessionEventPrivacy = field(default_factory=SessionEventPrivacy)
+    conversation_history_turns: int = 6
 
     def __post_init__(self) -> None:
         if not self.session_id.strip():
             raise ValueError("session_id must not be empty")
+        if self.conversation_history_turns < 0:
+            raise ValueError("conversation_history_turns must not be negative")
 
 
 @dataclass(frozen=True, slots=True)

@@ -3,8 +3,23 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 _BOUNDARY = re.compile(r"[。！？!?；;\n]")
+
+
+def normalize_speakable_text(text: str) -> str:
+    """Remove emoji presentation code points that local phoneme tables cannot speak."""
+
+    kept = []
+    for character in text:
+        category = unicodedata.category(character)
+        if category in {"So", "Sk"} or character in {"\u200d", "\ufe0e", "\ufe0f"}:
+            continue
+        kept.append(character)
+    normalized = re.sub(r"[ \t]{2,}", " ", "".join(kept))
+    normalized = re.sub(r"[ \t]+([，。！？!?；;,.])", r"\1", normalized)
+    return normalized.strip()
 
 
 class SentenceBuffer:

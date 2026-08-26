@@ -21,31 +21,39 @@ all five commands and the working tree is clean.
 
 ## Verified evidence
 
-- The non-listening unit run passed 216 tests. It excluded the two suites whose
-  tests create loopback listeners: `test_browser_transport.py` and
-  `test_llm_ollama.py`.
-- The cached real-model run for Silero VAD and Kokoro TTS passed 3 tests. Three
-  speech-sample-dependent tests were skipped because no sample path was
-  supplied. This proves model execution only, not microphone or speaker use.
-- Ruff, strict mypy over `src` and `examples`, and the documentation link check
-  passed during candidate preparation.
+- On 2026-08-26 the deterministic suite passed 264 tests with 9 optional tests
+  skipped and 90.60% branch-aware source coverage.
+- The fast single-session endurance harness completed 100/100 ordered turns
+  with no surviving named session task. The 30-minute wall-clock form uses the
+  same harness but has not yet been run against a clean candidate.
+- A real local Golden Run completed public-fixture audio -> X-ASR ->
+  Ollama/Qwen3 -> Kokoro -> decodable PCM WAV. It generated, sent, and
+  software-acknowledged all 3 audio frames.
+- Chromium fake-media E2E passed against a freshly started full local server:
+  microphone API, VAD, ASR, LLM, TTS, Web Audio scheduling, playback
+  acknowledgement, stop, clear, responsive width, and browser error checks.
+- The wheel and source distribution built successfully; the wheel imported as
+  `0.1.0.dev0` in a fresh Python 3.12 virtual environment.
+- The optional ffvoice layer passed 146 Python tests and 226 native C++ tests.
+- Ruff, strict mypy over `src` and `examples`, JavaScript syntax, documentation
+  links, and whitespace checks passed during candidate preparation.
 
-## Environment blockers
+## Candidate blockers
 
-- The execution environment rejected loopback listener creation with
-  `PermissionError: operation not permitted`. Thirteen browser-transport and
-  Ollama tests reached this same environment boundary, so no local browser
-  cascade or Ollama listener was started.
-- The isolated build could not resolve the locally absent Hatchling build
-  backend while external dependency access was disabled. A clean consumer
-  install of this candidate was therefore not completed. A pre-existing wheel
-  was not accepted as evidence because it predates the candidate.
+- The working tree is not clean, so the successful runs above are development
+  snapshot evidence rather than evidence for an immutable release candidate.
+- The 30-minute wall-clock endurance command has not been run for an exact,
+  clean candidate identity.
+- Physical input and output devices are visible to the operating system, but
+  opening them and recording ambient audio still requires explicit human
+  participation and consent.
 
 ## Not verified
 
 - No 15-minute measurement from the first command to a complete answer heard
   through a physical speaker was performed.
-- No physical microphone or speaker name and route was observed.
+- No browser-selected physical microphone and speaker route was recorded in an
+  accepted candidate report.
 - No physical microphone -> ASR -> LLM -> TTS -> physical speaker conversation
   was performed.
 - No person said **停一下** during audible playback, so physical cessation and
@@ -56,13 +64,14 @@ of these items to PASS.
 
 ## Manual rerun gate
 
-An authorized person must use an environment that permits loopback listeners
-and follow [First physical conversation in 15 minutes](../first-conversation.md):
+An authorized person must follow
+[First physical conversation in 15 minutes](../first-conversation.md):
 
 1. Record the five candidate identity commands above and confirm a clean tree.
 2. Declare cold or hot cache before starting the timer.
 3. Complete a fresh installation or equivalent clean consumer path.
-4. Run `uv run ova doctor`, start Ollama, then run `uv run ova start`.
+4. Run the 30-minute endurance gate, `uv run ova doctor`, start Ollama, then run
+   `uv run ova start`.
 5. Record the selected physical microphone and speaker names and routes.
 6. Hear one complete answer within 15 minutes.
 7. During another audible answer, say **停一下** and confirm that the old audio

@@ -75,9 +75,7 @@ def test_agent_session_owns_streaming_asr_utterance_state_and_preroll() -> None:
         )
 
         started = await session.start_utterance(pre_roll)
-        middle = session.accept_audio(
-            PcmFrame(sequence=2, data=bytes(PCM_FRAME_BYTES))
-        )
+        middle = session.accept_audio(PcmFrame(sequence=2, data=bytes(PCM_FRAME_BYTES)))
         final = session.finish_utterance()
 
         assert started.utterance_id == 1
@@ -178,15 +176,12 @@ def test_agent_session_owns_round_state_streaming_and_playback() -> None:
         played = await session.acknowledge_played(turn_id, audio[1].frame_id)
         await session.wait_event_sink_idle()
         assert played.played_text == "第一句。第二句。"
-        assert any(
-            isinstance(message, PlaybackStateEvent) and message.played_frames == 2
-            for message in messages
-        )
+        assert any(isinstance(message, PlaybackStateEvent) and message.played_frames == 2 for message in messages)
 
     asyncio.run(scenario())
 
 
-def test_agent_session_repeated_turns_leave_no_session_tasks() -> None:
+def test_agent_session_one_hundred_turns_leave_no_session_tasks() -> None:
     async def scenario() -> None:
         async def emit(_: dict[str, object]) -> None:
             pass
@@ -198,19 +193,53 @@ def test_agent_session_repeated_turns_leave_no_session_tasks() -> None:
         )
         await session.warmup()
 
-        for index in range(50):
+        completed_turns: list[int] = []
+        for index in range(100):
             turn_id = await session.start_turn(f"question {index}")
             assert await session.wait_turn(turn_id) == "done"
+            completed_turns.append(turn_id)
+
+        assert completed_turns == list(range(1, 101))
+        assert session.active_turn_id is None
 
         await session.close()
         leaked = [
             task.get_name()
             for task in asyncio.all_tasks()
-            if task is not asyncio.current_task()
-            and not task.done()
-            and task.get_name().startswith("agent-session")
+            if task is not asyncio.current_task() and not task.done() and task.get_name().startswith("agent-session")
         ]
         assert leaked == []
+
+    asyncio.run(scenario())
+
+
+def test_agent_session_passes_bounded_completed_turns_as_conversation_context() -> None:
+    async def scenario() -> None:
+        async def emit(_: dict[str, object]) -> None:
+            pass
+
+        llm = FakeLLM(["海豚"])
+        session = AgentSession(
+            "conversation",
+            llm=llm,
+            emit=emit,
+            conversation_history_turns=1,
+        )
+        await session.warmup()
+
+        first = await session.start_turn("记住暗号是海豚")
+        await session.wait_turn(first)
+        second = await session.start_turn("暗号是什么？")
+        await session.wait_turn(second)
+        third = await session.start_turn("再说一次")
+        await session.wait_turn(third)
+
+        assert llm.calls[0] == "记住暗号是海豚"
+        assert "用户：记住暗号是海豚" in llm.calls[1]
+        assert "助手：海豚" in llm.calls[1]
+        assert "当前用户：暗号是什么？" in llm.calls[1]
+        assert "记住暗号是海豚" not in llm.calls[2]
+        assert "当前用户：再说一次" in llm.calls[2]
 
     asyncio.run(scenario())
 
@@ -272,23 +301,15 @@ def test_late_provider_chunk_after_interruption_is_rejected() -> None:
         async def emit(message: SessionEvent) -> None:
             messages.append(message)
 
-        session = AgentSession(
-            "session-stale", llm=CancellationIgnoringLlm(), emit=emit
-        )
+        session = AgentSession("session-stale", llm=CancellationIgnoringLlm(), emit=emit)
         await session.warmup()
         await session.start_turn("accepted")
-        while not any(
-            isinstance(message, AssistantTextEvent) and message.delta == "accepted"
-            for message in messages
-        ):
+        while not any(isinstance(message, AssistantTextEvent) and message.delta == "accepted" for message in messages):
             await asyncio.sleep(0)
 
         await session.interrupt(reason="barge_in")
 
-        assert not any(
-            isinstance(message, AssistantTextEvent) and message.delta == "stale"
-            for message in messages
-        )
+        assert not any(isinstance(message, AssistantTextEvent) and message.delta == "stale" for message in messages)
         assert session.controller.stale_event_count == 1
         assert session.controller.events[-1].type is RoundEventType.STALE_EVENT_REJECTED
         assert session.controller.events[-1].data == {"source": "llm"}
@@ -331,7 +352,7 @@ def test_agent_session_reports_tts_failure_on_the_tts_stage() -> None:
         assert any(
             isinstance(message, SessionErrorEvent)
             and message.stage is ProviderStage.TTS
-                and message.message == "provider operation failed"
+            and message.message == "provider operation failed"
             and message.turn_id == 1
             and message.round_id == "session-3:turn-1"
             for message in messages
@@ -426,19 +447,13 @@ def test_shared_lifecycle_warms_once_and_is_not_closed_by_connections() -> None:
 
     async def scenario() -> None:
         provider = WarmLlm()
-        lifecycle = ProviderLifecycleManager(
-            (ProviderBinding(ProviderStage.LLM, provider),)
-        )
+        lifecycle = ProviderLifecycleManager((ProviderBinding(ProviderStage.LLM, provider),))
 
         async def emit(_: dict[str, object]) -> None:
             pass
 
-        first = AgentSession(
-            "first", llm=provider, emit=emit, provider_lifecycle=lifecycle
-        )
-        second = AgentSession(
-            "second", llm=provider, emit=emit, provider_lifecycle=lifecycle
-        )
+        first = AgentSession("first", llm=provider, emit=emit, provider_lifecycle=lifecycle)
+        second = AgentSession("second", llm=provider, emit=emit, provider_lifecycle=lifecycle)
         await asyncio.gather(first.warmup(), second.warmup())
         await asyncio.gather(first.close(), second.close())
 
@@ -479,9 +494,7 @@ def test_owned_provider_is_warmed_and_closed_with_session() -> None:
         async def emit(_: dict[str, object]) -> None:
             pass
 
-        session = AgentSession(
-            "owned", llm=provider, emit=emit, own_providers=True
-        )
+        session = AgentSession("owned", llm=provider, emit=emit, own_providers=True)
         with pytest.raises(RuntimeError, match="requires warmup"):
             await session.start_turn("too early")
 

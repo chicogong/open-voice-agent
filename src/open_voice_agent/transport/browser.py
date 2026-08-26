@@ -246,6 +246,10 @@ def _browser_asset(name: str) -> str:
     return files("open_voice_agent.browser").joinpath(name).read_text(encoding="utf-8")
 
 
+def _browser_asset_bytes(name: str) -> bytes:
+    return files("open_voice_agent.browser").joinpath(name).read_bytes()
+
+
 def create_browser_app(
     model_path: Path | None = None,
     asr_model_dir: Path | None = None,
@@ -308,9 +312,16 @@ def create_browser_app(
             "app.js": "application/javascript",
             "audio-worklet.js": "application/javascript",
             "styles.css": "text/css",
+            "sample-question.wav": "audio/wav",
         }
         if name not in allowed:
             raise web.HTTPNotFound()
+        if name == "sample-question.wav":
+            return web.Response(
+                body=_browser_asset_bytes(name),
+                content_type=allowed[name],
+                headers=_security_headers(),
+            )
         return web.Response(text=_browser_asset(name), content_type=allowed[name], headers=_security_headers())
 
     async def health(_: Any) -> Any:

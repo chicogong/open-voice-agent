@@ -16,7 +16,7 @@ played.
 
 | Available now | Current boundary |
 | --- | --- |
-| Local browser cascade: VAD -> streaming ASR -> LLM -> streaming TTS | Loopback diagnostics only; no authentication or TLS |
+| Local conversation UI: VAD -> streaming ASR -> LLM -> streaming TTS, plus audio-file test input | Loopback only; no authentication or TLS; file tests do not prove a physical microphone |
 | Turn-scoped barge-in and stale-output rejection | Semantic completion and false-interruption recovery are not implemented |
 | Generated/sent/played audio accounting and latency events | Headless playback is not physical speaker or echo validation |
 | Replaceable typed providers with warmup and close lifecycle | The public Python facade remains experimental |
@@ -100,6 +100,11 @@ Follow [First physical conversation in 15 minutes](docs/first-conversation.md)
 to record cache warmth, physical routes, audible completion, and a real spoken
 barge-in without confusing browser or CI evidence for a device result.
 
+The browser connection retains the six most recent completed exchanges for
+follow-up questions. Failed or interrupted partial turns are excluded. Built-in
+and uploaded audio can also be injected repeatedly over one connection for
+multi-turn software regression; that still does not prove a physical device.
+
 The server binds to loopback by default. Do not expose it publicly: the current
 diagnostics transport has no authentication or TLS.
 
@@ -117,6 +122,7 @@ diagnostics transport has no authentication or TLS.
 | Validate one WAV with VAD | `uv run ova vad validate sample.wav` |
 | Benchmark a labeled VAD corpus | `uv run ova vad benchmark manifest.json --output-dir reports` |
 | Validate one WAV with ASR | `uv run ova asr validate sample.wav` |
+| Measure optional ffvoice live ASR | `uv run ova asr validate sample.wav --provider ffvoice-live --model-path model.bin --realtime` |
 | Measure one LLM prompt | `uv run ova llm validate "Answer briefly: hello"` |
 | Measure TTS and write a WAV | `uv run ova tts validate "Hello"` |
 | Verify a replay corpus | `uv run ova replay check manifest.json` |
@@ -198,7 +204,7 @@ src/open_voice_agent/
 ├── llm/          # streaming LLM adapter and coordinator compatibility import
 ├── tts/          # sentence streaming, local TTS adapter, model validation
 ├── transport/    # browser/WebSocket adapter
-└── browser/      # local diagnostics UI
+└── browser/      # local conversation UI and opt-in Developer Lab
 ```
 
 `AgentSession` now owns streaming ASR utterances and the complete browser turn:
@@ -213,6 +219,7 @@ explicit compatibility boundary.
 - [Documentation guide](docs/README.md)
 - [Architecture](docs/architecture.md)
 - [API and package design](docs/api-design.md)
+- [API compatibility policy](docs/api-compatibility.md)
 - [Provider contracts and capabilities](docs/providers.md)
 - [WebSocket protocol](docs/protocol.md)
 - [Roadmap](docs/roadmap.md)

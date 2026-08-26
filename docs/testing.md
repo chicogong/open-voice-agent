@@ -74,7 +74,20 @@ protection, reverse close order, and aggregated close failures.
 turn cancellation, shared-provider warmup, connection-safe shutdown, playback
 accounting, ASR-stage failure attribution, one turn identity from ASR through
 LLM/TTS, immediate cross-task cancellation when TTS fails during a
-still-streaming LLM response, and no named task leak after 50 sequential turns.
+still-streaming LLM response, and no named task leak after 100 sequential turns.
+This is the fast deterministic 100-round gate; it does not replace the separate
+30-minute wall-clock endurance run required for a release candidate.
+
+Run both forms through the same bounded single-session harness:
+
+```bash
+uv run python scripts/run_endurance.py --rounds 100
+uv run python scripts/run_endurance.py --rounds 100 --min-duration-seconds 1800
+```
+
+The JSON result records completed rounds, elapsed wall time, environment, and
+any surviving named session tasks. The fast run belongs in ordinary regression;
+the 1800-second run belongs to the exact release candidate.
 `AgentSessionReplay` tests feed pre-roll and live canonical frames through the
 same ASR/response/playback core and reject missing final transcripts before LLM.
 Browser protocol tests compare all 11 typed server messages against a checked-in
@@ -160,6 +173,20 @@ uv run pytest -m asr_model
 
 uv run ova asr validate /path/to/pcm.wav --model-dir /path/to/x-asr-model
 ```
+
+To pace canonical frames in real time and expose first-partial plus finalization
+latency, add `--realtime`. The same command accepts the optional ffvoice
+development adapter:
+
+```bash
+uv run ova asr validate /path/to/pcm.wav \
+  --provider ffvoice-live \
+  --model-path /path/to/ggml-tiny.bin \
+  --realtime
+```
+
+Keep hardware, model checksum, warmth, and sample count beside any retained
+result. One replay is a smoke result and must not be labeled a percentile.
 
 The Chromium gate enables full transcription by adding `--asr` to the browser
 server and setting `OVA_EXPECT_ASR=1` for the E2E process.

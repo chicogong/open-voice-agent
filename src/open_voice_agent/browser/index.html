@@ -3,107 +3,84 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light">
-    <title>Open Voice Agent · 声音诊断台</title>
+    <meta name="color-scheme" content="dark">
+    <title>Open Voice Agent · 本地语音对话</title>
     <link rel="stylesheet" href="/assets/styles.css">
   </head>
-  <body>
-    <main class="console-shell">
-      <header class="masthead">
-        <div>
-          <p class="eyebrow">OPEN VOICE AGENT / LIVE INPUT</p>
-          <h1>听见每一次<br><span>开始与停顿</span></h1>
-        </div>
-        <div class="connection" aria-live="polite">
-          <span class="connection-dot" aria-hidden="true"></span>
-          <span id="connectionStatus">尚未连接</span>
-        </div>
+  <body data-voice-state="idle">
+    <main class="app-shell">
+      <header class="app-bar">
+        <a class="brand" href="/" aria-label="Open Voice Agent 首页">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span><strong>Open Voice Agent</strong><small>Local conversation</small></span>
+        </a>
+        <div class="local-badge"><span aria-hidden="true"></span>只在这台设备运行</div>
       </header>
 
-      <section class="signal-stage" aria-labelledby="signalTitle">
-        <div class="stage-heading">
-          <div>
-            <p class="section-label">实时信号</p>
-            <h2 id="signalTitle">浏览器麦克风 → Silero VAD</h2>
-          </div>
-          <div class="probability-readout">
-            <span id="probability">0.000</span>
-            <small>speech probability</small>
+      <section class="conversation" aria-labelledby="conversationTitle">
+        <div class="agent-row">
+          <div class="agent-avatar" aria-hidden="true">N</div>
+          <div><p>Nova</p><span>你的本地语音助理</span></div>
+          <div class="connection" aria-live="polite">
+            <span class="connection-dot" aria-hidden="true"></span>
+            <span id="connectionStatus">准备就绪</span>
           </div>
         </div>
-        <canvas id="waveform" width="1200" height="260" aria-label="实时麦克风波形"></canvas>
-        <div class="threshold-line" aria-hidden="true"><span>0.50 threshold</span></div>
-      </section>
 
-      <section class="control-grid">
-        <div class="controls">
-          <p class="section-label">输入控制</p>
-          <p id="instruction">点击开始，浏览器会请求麦克风权限。音频只发送到这台机器上的本地服务。</p>
-          <div class="button-row">
-            <button id="startButton" type="button">开始监听</button>
-            <button id="stopButton" type="button" class="secondary" disabled>停止</button>
+        <div class="voice-stage">
+          <div class="voice-orb" aria-hidden="true">
+            <div class="orbit orbit-one"></div>
+            <div class="orbit orbit-two"></div>
+            <canvas id="waveform" width="720" height="220"></canvas>
+            <span class="orb-core"></span>
           </div>
-          <p id="errorMessage" class="error" role="alert"></p>
+          <p id="stateKicker" class="state-kicker">安静等待</p>
+          <h1 id="conversationTitle">和 Nova 说句话</h1>
+          <p id="instruction" class="conversation-hint">点“开始对话”直接说话；连接保持期间可以连续追问。也可以反复输入音频做多轮测试。</p>
         </div>
 
-        <dl class="metrics" aria-label="流式音频指标">
-          <div><dt>输入采样率</dt><dd id="sampleRate">—</dd></div>
-          <div><dt>已处理音频</dt><dd id="duration">0.00 s</dd></div>
-          <div><dt>声学状态</dt><dd id="vadState">idle</dd></div>
-          <div><dt>输入电平</dt><dd id="energy">— dBFS</dd></div>
-        </dl>
+        <div class="live-captions" aria-label="实时对话字幕">
+          <div class="caption-line user-caption"><span>你</span><p id="liveTranscript" aria-live="polite">还没有听到你的声音</p></div>
+          <div class="caption-line agent-caption"><span>Nova</span><p id="liveAssistant" aria-live="polite">我在这里，随时可以开始。</p></div>
+        </div>
+
+        <div class="primary-controls" aria-label="对话控制">
+          <button id="startButton" class="primary-action" type="button"><svg class="mic-icon" viewBox="0 0 16 20" aria-hidden="true"><rect x="4" y="1" width="8" height="12" rx="4"></rect><path d="M2 9v1a6 6 0 0 0 12 0V9M8 16v3M5 19h6"></path></svg>开始对话</button>
+          <button id="sampleButton" class="quiet-action" type="button">用示例音频测试</button>
+          <label class="quiet-action file-action" for="audioInput" tabindex="0">选择音频</label>
+          <input id="audioInput" type="file" accept="audio/*" hidden>
+          <button id="stopButton" class="stop-action" type="button" disabled>结束</button>
+        </div>
+        <p id="inputMode" class="input-mode">麦克风模式 · 不保存原始音频</p>
+        <p id="errorMessage" class="error" role="alert"></p>
+
+        <details class="conversation-history">
+          <summary>查看本次对话</summary>
+          <div class="history-grid">
+            <section aria-labelledby="transcriptTitle"><h2 id="transcriptTitle">你说过</h2><div id="transcriptList" class="transcript-list" aria-label="最终转写记录"></div></section>
+            <section aria-labelledby="assistantTitle"><h2 id="assistantTitle">Nova 回答</h2><div id="assistantList" class="transcript-list" aria-label="最终回答记录"></div></section>
+          </div>
+        </details>
       </section>
 
-      <section class="transcript-stage" aria-labelledby="transcriptTitle">
-        <div class="transcript-heading">
-          <div>
-            <p class="section-label">流式转写</p>
-            <h2 id="transcriptTitle">正在形成的句子</h2>
+      <details class="developer-lab" id="developerLab">
+        <summary><span><strong>Developer Lab</strong><small>模型、音频与延迟诊断</small></span><span class="lab-summary-state">按需展开</span></summary>
+        <div class="lab-body">
+          <div class="status-cluster" aria-label="本地能力状态">
+            <span id="asrStatus" class="asr-status">ASR 未连接</span><span id="llmStatus" class="asr-status">LLM 未连接</span><span id="ttsStatus" class="asr-status">TTS 未连接</span>
           </div>
-          <span id="asrStatus" class="asr-status">ASR 未启用</span>
+          <dl class="metrics" aria-label="流式音频指标">
+            <div><dt>输入采样率</dt><dd id="sampleRate">—</dd></div><div><dt>已处理音频</dt><dd id="duration">0.00 s</dd></div><div><dt>声学状态</dt><dd id="vadState">idle</dd></div><div><dt>输入电平</dt><dd id="energy">— dBFS</dd></div><div><dt>语音概率</dt><dd id="probability">0.000</dd></div>
+          </dl>
+          <dl class="metrics playback-metrics" aria-label="播放与延迟指标">
+            <div><dt>已发送音频</dt><dd id="sentAudio">0.00 s</dd></div><div><dt>确认播放</dt><dd id="playedAudio">0.00 s</dd></div><div><dt>确认听到文本</dt><dd id="playedText">—</dd></div><div><dt>ASR 收尾</dt><dd id="asrLatency">—</dd></div><div><dt>LLM 首字</dt><dd id="llmLatency">—</dd></div><div><dt>TTS 首帧</dt><dd id="ttsLatency">—</dd></div><div><dt>浏览器开播</dt><dd id="playbackLatency">—</dd></div>
+          </dl>
+          <section class="event-tape" aria-labelledby="eventTitle">
+            <div class="event-heading"><div><p>事件记录</p><h2 id="eventTitle">开始、停顿与打断</h2></div><button id="clearButton" type="button" class="text-button">清空</button></div>
+            <ol id="eventList" aria-live="polite"><li class="empty-event">开始对话后，事件会出现在这里。</li></ol>
+          </section>
         </div>
-        <p id="liveTranscript" class="live-transcript" aria-live="polite">启动 ASR 后，partial transcript 会出现在这里。</p>
-        <div id="transcriptList" class="transcript-list" aria-label="最终转写记录"></div>
-      </section>
-
-      <section class="assistant-stage" aria-labelledby="assistantTitle">
-        <div class="transcript-heading">
-          <div>
-            <p class="section-label">流式回答</p>
-            <h2 id="assistantTitle">本地模型正在说什么</h2>
-          </div>
-          <div class="status-cluster">
-            <span id="llmStatus" class="asr-status">LLM 未启用</span>
-            <span id="ttsStatus" class="asr-status">TTS 未启用</span>
-          </div>
-        </div>
-        <p id="liveAssistant" class="live-assistant" aria-live="polite">使用 --llm 启动服务后，回答会逐字出现在这里。</p>
-        <div id="assistantList" class="transcript-list" aria-label="最终回答记录"></div>
-        <dl class="playback-metrics" aria-label="音频播放确认">
-          <div><dt>已发送音频</dt><dd id="sentAudio">0.00 s</dd></div>
-          <div><dt>确认播放</dt><dd id="playedAudio">0.00 s</dd></div>
-          <div><dt>确认听到文本</dt><dd id="playedText">—</dd></div>
-        </dl>
-        <dl class="playback-metrics" aria-label="单轮延迟指标">
-          <div><dt>ASR 收尾</dt><dd id="asrLatency">—</dd></div>
-          <div><dt>LLM 首字</dt><dd id="llmLatency">—</dd></div>
-          <div><dt>TTS 首帧</dt><dd id="ttsLatency">—</dd></div>
-          <div><dt>浏览器开播</dt><dd id="playbackLatency">—</dd></div>
-        </dl>
-      </section>
-
-      <section class="event-tape" aria-labelledby="eventTitle">
-        <div class="event-heading">
-          <div>
-            <p class="section-label">事件带</p>
-            <h2 id="eventTitle">开始、结束与时间点</h2>
-          </div>
-          <button id="clearButton" type="button" class="text-button">清空记录</button>
-        </div>
-        <ol id="eventList" aria-live="polite">
-          <li class="empty-event">监听开始后，VAD 事件会出现在这里。</li>
-        </ol>
-      </section>
+      </details>
     </main>
     <script type="module" src="/assets/app.js"></script>
   </body>

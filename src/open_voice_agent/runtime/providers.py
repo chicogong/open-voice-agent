@@ -83,6 +83,24 @@ class LLMProvider(ProviderMetadata, Protocol):
         """Yield response text chunks in display and synthesis order."""
 
 
+@dataclass(frozen=True, slots=True)
+class ConversationTurn:
+    """One completed user/assistant exchange retained by a session."""
+
+    user: str
+    assistant: str
+
+
+@runtime_checkable
+class ConversationalLLMProvider(LLMProvider, Protocol):
+    def stream_conversation(
+        self,
+        history: tuple[ConversationTurn, ...],
+        transcript: str,
+    ) -> AsyncIterator[str]:
+        """Yield a response using bounded, session-owned conversation history."""
+
+
 @runtime_checkable
 class TTSProvider(ProviderMetadata, Protocol):
     def synthesize(self, text: str, *, round_id: str) -> AsyncIterator[AudioFrame]:

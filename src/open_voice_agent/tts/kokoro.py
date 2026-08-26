@@ -12,6 +12,7 @@ from typing import Any
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.providers import CancellationMode, ProviderCapabilities, ProviderStage
 from open_voice_agent.tts.model_store import KokoroModelFiles
+from open_voice_agent.tts.sentences import normalize_speakable_text
 
 
 class KokoroStreamingTts:
@@ -91,7 +92,7 @@ class KokoroStreamingTts:
         )
 
     async def synthesize(self, text: str, *, round_id: str) -> AsyncIterator[AudioFrame]:
-        speakable = text.strip()
+        speakable = normalize_speakable_text(text)
         if not speakable:
             return
         loop = asyncio.get_running_loop()

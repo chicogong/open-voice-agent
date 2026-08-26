@@ -4,6 +4,7 @@ import json
 import pytest
 
 from open_voice_agent.llm.ollama import OllamaStreamingLlm
+from open_voice_agent.runtime.providers import ConversationTurn
 
 
 def test_ollama_streams_content_and_records_metrics() -> None:
@@ -51,6 +52,50 @@ def test_ollama_streams_content_and_records_metrics() -> None:
             assert received["options"]["num_predict"] == 9
             assert provider.last_metrics is not None
             assert provider.last_metrics.tokens_per_second == 20
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())
+
+
+def test_ollama_sends_conversation_history_as_chat_roles() -> None:
+    pytest.importorskip("aiohttp")
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        received = {}
+
+        async def chat(request):
+            received.update(await request.json())
+            return web.Response(
+                body=b'{"message":{"content":"sea"},"done":true}\n',
+                content_type="application/x-ndjson",
+            )
+
+        app = web.Application()
+        app.router.add_post("/api/chat", chat)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            provider = OllamaStreamingLlm(base_url=f"http://127.0.0.1:{port}")
+            chunks = [
+                chunk
+                async for chunk in provider.stream_conversation(
+                    (ConversationTurn("暗号是海豚", "记住了"),),
+                    "暗号是什么？",
+                )
+            ]
+            assert chunks == ["sea"]
+            assert received["messages"][1:] == [
+                {"role": "user", "content": "暗号是海豚"},
+                {"role": "assistant", "content": "记住了"},
+                {"role": "user", "content": "暗号是什么？"},
+            ]
         finally:
             await runner.cleanup()
 

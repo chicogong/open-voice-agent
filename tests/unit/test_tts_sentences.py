@@ -1,6 +1,6 @@
 import pytest
 
-from open_voice_agent.tts.sentences import SentenceBuffer
+from open_voice_agent.tts.sentences import SentenceBuffer, normalize_speakable_text
 
 
 def test_sentence_buffer_emits_boundaries_and_flushes_tail() -> None:
@@ -26,3 +26,8 @@ def test_sentence_buffer_splits_long_text_at_natural_boundary() -> None:
 def test_sentence_buffer_rejects_invalid_limit() -> None:
     with pytest.raises(ValueError, match="positive"):
         SentenceBuffer(max_chars=0)
+
+
+def test_speakable_text_removes_emoji_but_keeps_language_and_math() -> None:
+    assert normalize_speakable_text("你好呀 👋，随时 ready！2 + 2 = 4") == "你好呀，随时 ready！2 + 2 = 4"
+    assert normalize_speakable_text("只有 emoji 🚀✨") == "只有 emoji"

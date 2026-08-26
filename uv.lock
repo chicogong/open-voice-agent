@@ -404,11 +404,48 @@ wheels = [
 ]
 
 [[package]]
+name = "ffvoice"
+version = "0.8.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b6/d9/61d649dd312681526443f3d69589d9e3ee12d2341dc54a7554dd2ab4e47a/ffvoice-0.8.3.tar.gz", hash = "sha256:d993d07264264400c9f0fa9a1ec5eb2d430f0ec128e7a41b67e98a218a5aba50", size = 144626 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d6/9d/440e35b645cb7c937666be4f311f91b23691e5a97586d1bbce0ece36b1a4/ffvoice-0.8.3-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:66747eac20c98f094a2c2d9efa67f9457615aa72c0414d3ed35bd57752ad0213", size = 677101 },
+    { url = "https://files.pythonhosted.org/packages/87/33/9d65508842090ca3e00a8c456c6f1b078e10f074637c379237559fa80405/ffvoice-0.8.3-cp310-cp310-manylinux_2_39_x86_64.whl", hash = "sha256:4dd53e4b844d69828322806932c6c16cf32d2db0ef7772fd8973428f7ed1778c", size = 2520438 },
+    { url = "https://files.pythonhosted.org/packages/44/00/bcf5bcb026f55e9111c951e1bb4cc0b3131b99362f7d25f0adfd06f7bc09/ffvoice-0.8.3-cp310-cp310-win_amd64.whl", hash = "sha256:f0f25d9a95124fee61212a211ea1a3296e5159964332667650a4953f4feaf9b0", size = 697163 },
+    { url = "https://files.pythonhosted.org/packages/c0/98/8c93164dbdb85a338d59ac09b4afffadf7d907c14abccf5e0d206768d10e/ffvoice-0.8.3-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:8751424fcdf1d80bbfa9fa05f214aa8cc59276cd053cd18ab7af6e6a6c0b6fe4", size = 678220 },
+    { url = "https://files.pythonhosted.org/packages/f5/36/7ebee41da86bcfd712c27c03b7f39e5d980e104c614e139bd268fc961330/ffvoice-0.8.3-cp311-cp311-manylinux_2_39_x86_64.whl", hash = "sha256:0bfee5a8a7fd868288abe76bc43cef6d3a47d662d318aa9f1572c43080c89558", size = 2521041 },
+    { url = "https://files.pythonhosted.org/packages/3c/cf/960b84496a9d53e812996cf33b2a8252c44e8ee85715301bec62593999a7/ffvoice-0.8.3-cp311-cp311-win_amd64.whl", hash = "sha256:17adcb98b91f115072c006eb32008d815417ec93460f139c856735bff5fd971d", size = 697886 },
+    { url = "https://files.pythonhosted.org/packages/4a/6a/bf54205b3df34794fc0627574251d42ddb0549b56e11c89b5ab0f0e40997/ffvoice-0.8.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:428626a6a71103f2fa5c303d282d8a29ed272bf8ca74adc0a34cfef1d05c89e9", size = 679233 },
+    { url = "https://files.pythonhosted.org/packages/90/68/2854f5bd7ad1d0d0ad3a62a886a689185b1ad85dfaab2a5a31592aa17663/ffvoice-0.8.3-cp312-cp312-manylinux_2_39_x86_64.whl", hash = "sha256:eccd223088fd17391888be5049430ec275f61951d6a183baf54ae0759d4fc29b", size = 2522061 },
+    { url = "https://files.pythonhosted.org/packages/3e/5a/b4ac826e068e647275ae0263155913f79bde33927d103931a8ce4c6935ee/ffvoice-0.8.3-cp312-cp312-win_amd64.whl", hash = "sha256:003ab29cf2d2930f4fe998122d1747162096c125be1e28a74f8d21a876df639d", size = 699608 },
+    { url = "https://files.pythonhosted.org/packages/64/21/2f3c9271243a3aed376a3456589b8d041799d5f746b798c319ae6ab5e0aa/ffvoice-0.8.3-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:01a84d16d903d5eb7cb2ad39eec7d74a517e2b8b6c8b72e70c29bc41b6938022", size = 679224 },
+    { url = "https://files.pythonhosted.org/packages/fa/be/10f24ba3a8dd9b6c900b65cda7dfe6d627d912268e56d9cf3d14a0f12c28/ffvoice-0.8.3-cp313-cp313-manylinux_2_39_x86_64.whl", hash = "sha256:39e347a0aac52165db83b896c12ab4edb22f3e76df5b7fdd06a42720a385968c", size = 2521932 },
+    { url = "https://files.pythonhosted.org/packages/9c/d5/4c091fccad0fcd3f1d0dfa2b6f68dd8001e98823a93cddeb20eeb131b1ee/ffvoice-0.8.3-cp313-cp313-win_amd64.whl", hash = "sha256:32a2ad657c32eb7a685e05f51d48663d2c99582ef9e4759da0c25baec2a06015", size = 699696 },
+    { url = "https://files.pythonhosted.org/packages/60/e3/1fe5c9828a62259d27ad8015aac646256920d001ccb918f755bbfcd6e30e/ffvoice-0.8.3-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:c59b198f6d1d65fc5cb5ff897872fb846b2e409b5c7b81b94172b88287773c4b", size = 679809 },
+    { url = "https://files.pythonhosted.org/packages/03/ae/eadb47828ee0a150147f044f4078ac7b46b13c127569eccdfcde221b2c53/ffvoice-0.8.3-cp314-cp314-manylinux_2_39_x86_64.whl", hash = "sha256:b3ee80841b80b1006ea9e7d972a793c058286366f363c44374ca17fdd363bc63", size = 2522109 },
+    { url = "https://files.pythonhosted.org/packages/55/94/a0e49b0e037f4829525e286f5295a598a0a530000b50a7533fd68412ec4f/ffvoice-0.8.3-cp314-cp314-win_amd64.whl", hash = "sha256:423bce2992000a3d81f86e9938559f37d10c7f26331ecd66b37ecbb151bc12db", size = 720374 },
+]
+
+[[package]]
 name = "flatbuffers"
 version = "25.12.19"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e8/2d/d2a548598be01649e2d46231d151a6c56d10b964d94043a335ae56ea2d92/flatbuffers-25.12.19-py2.py3-none-any.whl", hash = "sha256:7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4", size = 26661 },
+]
+
+[[package]]
+name = "flow-tts"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/87/07/50a7a11b43df0472bc0b574bef9ca8d0f7e578ece26cceba764ed1d41d0e/flow_tts-0.1.0.tar.gz", hash = "sha256:9d2c12a95dece337c9a351349217f3353ad7fc0e520bbd1660cdb3cd1a3bcc6c", size = 26712 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0f/9c/6633d417966aaf46f3a824bc2bef61573a7ac8e9f700430bdc546b547a09/flow_tts-0.1.0-py3-none-any.whl", hash = "sha256:72f8cb976754be5e80ff6308ab5984e0fc6ba9f05b2eea454b34351b052e33c9", size = 26657 },
 ]
 
 [[package]]
@@ -1321,6 +1358,15 @@ dev = [
 e2e = [
     { name = "playwright" },
 ]
+ffvoice = [
+    { name = "ffvoice" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+flow-tts = [
+    { name = "flow-tts" },
+]
 llm = [
     { name = "aiohttp" },
 ]
@@ -1352,9 +1398,12 @@ requires-dist = [
     { name = "aiohttp", marker = "extra == 'browser'", specifier = ">=3.12" },
     { name = "aiohttp", marker = "extra == 'llm'", specifier = ">=3.12" },
     { name = "aiohttp", marker = "extra == 'test'", specifier = ">=3.12" },
+    { name = "ffvoice", marker = "extra == 'ffvoice'", specifier = ">=0.8.3,<0.9" },
+    { name = "flow-tts", marker = "extra == 'flow-tts'", specifier = ">=0.1.0,<0.2" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.15" },
     { name = "numpy", marker = "extra == 'asr'", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'browser'", specifier = ">=1.26" },
+    { name = "numpy", marker = "extra == 'ffvoice'", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'test'", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'tts'", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'vad'", specifier = ">=1.26" },
@@ -1372,7 +1421,7 @@ requires-dist = [
     { name = "soxr", marker = "extra == 'test'", specifier = ">=0.5.0" },
     { name = "soxr", marker = "extra == 'vad'", specifier = ">=0.5.0" },
 ]
-provides-extras = ["dev", "test", "vad", "browser", "llm", "tts", "e2e", "asr"]
+provides-extras = ["dev", "test", "vad", "browser", "llm", "tts", "e2e", "asr", "ffvoice", "flow-tts"]
 
 [[package]]
 name = "packaging"

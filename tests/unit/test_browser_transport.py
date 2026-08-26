@@ -185,11 +185,15 @@ def test_aiohttp_server_serves_assets_and_streams_websocket() -> None:
                     }
                 async with client.get(f"http://127.0.0.1:{port}/") as response:
                     assert response.status == 200
-                    assert "开始监听" in await response.text()
+                    assert "开始对话" in await response.text()
                     assert "default-src 'self'" in response.headers["Content-Security-Policy"]
                 async with client.get(f"http://127.0.0.1:{port}/assets/app.js") as response:
                     assert response.status == 200
                     assert "getUserMedia" in await response.text()
+                async with client.get(f"http://127.0.0.1:{port}/assets/sample-question.wav") as response:
+                    assert response.status == 200
+                    assert response.content_type == "audio/wav"
+                    assert (await response.read()).startswith(b"RIFF")
 
                 websocket = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
                 await websocket.send_str(json.dumps(_hello()))

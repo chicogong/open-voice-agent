@@ -71,6 +71,13 @@ asr = [
     "sherpa-onnx>=1.13.4,<1.14",
     "sherpa-onnx-core>=1.13.4,<1.14; sys_platform == 'darwin'",
 ]
+ffvoice = [
+    "ffvoice>=0.8.3,<0.9",
+    "numpy>=1.26",
+]
+flow-tts = [
+    "flow-tts>=0.1.0,<0.2",
+]
 
 [project.scripts]
 ova = "open_voice_agent.cli:main"

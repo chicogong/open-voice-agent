@@ -63,7 +63,7 @@ Status: current. Do these before expanding the provider catalog.
 
 - [ ] split browser session routing, wire protocol, server assembly, and security concerns;
 - [ ] split CLI argument parsing from command implementations;
-- [ ] document supported public imports and add compatibility/deprecation notes for moved symbols;
+- [x] document supported public imports and add compatibility/deprecation notes for moved symbols;
 - [ ] remove `StreamingTurnCoordinator` after one documented compatibility window;
 - [ ] name batch transcription separately from the streaming STT contract.
 
@@ -99,7 +99,8 @@ exists; real-device coverage and operational gates do not.
 ### P1: reliability gates
 
 - [ ] add packet delay, jitter, half-close, disconnect, slow-provider, and slow-playback fault injection;
-- [ ] add a 30-minute/100-round single-session endurance gate;
+- [x] add a fast 100-round single-session task-leak gate;
+- [ ] add a 30-minute wall-clock single-session endurance gate;
 - [ ] add a bounded 50-session fake-provider concurrency gate and task-growth assertion;
 - [ ] define release thresholds for false start, miss, endpoint P95, stale output, and task leaks.
 
@@ -173,7 +174,7 @@ Acceptance:
 - M1 public construction and event surfaces are documented and contract-tested;
 - CI, package build, isolated import, deterministic suite, and named real-model smoke gates pass;
 - one consented physical-device smoke records input/output route and evidence limits;
-- protocol and API compatibility policy for the `0.x` line is documented;
+- [x] protocol and API compatibility policy for the `0.x` line is documented;
 - security documentation continues to forbid unsupported public exposure.
 
 ### `1.0.0`

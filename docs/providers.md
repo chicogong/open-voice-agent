@@ -36,10 +36,44 @@ remote provider has a native cancellation API.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `FakeASR` | ASR | batch utterance | final | cooperative | no | no | no | unspecified |
 | `SherpaOnnxRecognizer` | ASR | streaming PCM | partial + final | cooperative between frames | no | no | no | zh/en, 16kHz |
+| `FfVoiceBufferedAsr` | ASR | streaming PCM buffer | final after endpoint | none during Whisper inference | constructor load | no | backend-specific | auto/zh/en, 16kHz |
+| `FfVoiceLiveAsr` | ASR | streaming PCM | partial + final | cooperative compute abort | constructor load, sequential reuse | no | backend-specific | auto/zh/en, 16kHz |
 | `FakeLLM` | LLM | final transcript | streaming text | cooperative | no | no | no | unspecified |
 | `OllamaStreamingLlm` | LLM | final transcript | streaming text | cooperative HTTP close | yes | no | token/timing | model-dependent |
 | `FakeTTS` | TTS | text chunk | audio frame | cooperative | no | no | no | 24kHz |
 | `KokoroStreamingTts` | TTS | text chunk | callback PCM frames | cooperative stop event | constructor load | no | no | zh/en, 24kHz |
+| `FlowTtsBufferedProvider` | TTS | text chunk | buffered PCM frames | none during HTTP request | no | no | no | zh/en/ja/ko, 24kHz |
+
+The two buffered adapters deliberately include `Buffered` in their public
+names. `ffvoice-engine` 0.8.3 accepts PCM incrementally at the Open Voice Agent
+boundary but runs one `transcribe_buffer` call after the endpoint. `flow-tts`
+0.1.0 consumes an SSE response internally before its Python iterator yields.
+Neither adapter is eligible for the default low-latency profile until its
+upstream operation supports prompt cancellation and observable partial output.
+
+`FfVoiceLiveAsr` targets the unreleased ffvoice v0.9 live-caption API. It
+bridges background callbacks into the synchronous OVA stream contract, reuses
+one loaded model across sequential utterances, and rejects concurrent streams.
+Its `reset()` path cancels queued work and requests whisper.cpp cooperative
+abort. OVA remains the utterance endpoint owner, so ordinary internal silence
+does not split short Whisper jobs; safety-limit finals are joined in order and
+partials include the already-finalized prefix. Until a compatible artifact is published, use a local v0.9 build; the
+existing `ffvoice>=0.8.3,<0.9` extra remains buffered-only.
+
+Both ffvoice adapters accept the immutable `FfVoiceAsrConfig`, so model path,
+language, thread count, and live partial cadence are independent of browser or
+transport arguments. A source build with the live API can be measured at real
+audio pace without starting the browser:
+
+```bash
+ova asr validate sample.wav \
+  --provider ffvoice-live \
+  --model-path /path/to/ggml-tiny.bin \
+  --realtime
+```
+
+The JSON report separates first-partial latency from `finish()` latency. It is
+single-sample software evidence, not a microphone benchmark or a P50/P95 claim.
 
 ## Contracts
 
@@ -116,6 +150,8 @@ connections.
 5. Warmup must be idempotent from the session's perspective.
 6. `aclose()` must be idempotent and must not close resources owned by another session.
 7. Session timing remains available even when provider-specific `metrics` is false.
+8. A wrapper around a buffered SDK must publish `streaming_output=False` even
+   when the upstream method includes `stream` in its name.
 
 ## Remaining implementation
 

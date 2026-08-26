@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import tempfile
 import time
 import wave
 from pathlib import Path
@@ -46,6 +47,15 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_parser = subparsers.add_parser("doctor", help="check the recommended local voice setup")
     doctor_parser.add_argument("--json", action="store_true", help="emit a machine-readable report")
     subparsers.add_parser("start", help="start the recommended local ASR + LLM + TTS conversation")
+    quickstart_parser = subparsers.add_parser(
+        "quickstart",
+        help="run a machine-verifiable ASR + LLM + TTS Golden Run",
+    )
+    quickstart_parser.add_argument("--golden-run", action="store_true", required=True)
+    quickstart_parser.add_argument("--json", action="store_true", help="emit only machine-readable evidence")
+    quickstart_parser.add_argument("--audio", type=Path, help="override the bundled PCM WAV input")
+    quickstart_parser.add_argument("--output-dir", type=Path, help="directory for generated evidence")
+    quickstart_parser.add_argument("--timeout", type=float, default=60.0)
     browser_parser = subparsers.add_parser("browser", help="run the local microphone and VAD diagnostics UI")
     browser_parser.add_argument("--host", default="127.0.0.1")
     browser_parser.add_argument("--port", type=int, default=8765)
@@ -65,7 +75,18 @@ def build_parser() -> argparse.ArgumentParser:
     asr_download.add_argument("--destination", type=Path)
     asr_validate = asr_commands.add_parser("validate", help="stream a PCM WAV through the local ASR model")
     asr_validate.add_argument("wav", type=Path)
+    asr_validate.add_argument(
+        "--provider",
+        choices=("x-asr", "ffvoice-buffered", "ffvoice-live"),
+        default="x-asr",
+    )
     asr_validate.add_argument("--model-dir", type=Path)
+    asr_validate.add_argument("--model-path", type=Path, help="Whisper ggml model for an ffvoice provider")
+    asr_validate.add_argument(
+        "--realtime",
+        action="store_true",
+        help="pace frames like live audio and report first-partial and finalization latency",
+    )
     llm_parser = subparsers.add_parser("llm", help="validate a streaming Ollama model")
     llm_commands = llm_parser.add_subparsers(dest="llm_command", required=True)
     llm_validate = llm_commands.add_parser("validate", help="stream one prompt and report latency")
@@ -332,14 +353,33 @@ async def run_tts_validation(
     }
 
 
-def run_asr_validation(wav_path: Path, model_dir: Path | None) -> dict[str, Any]:
-    from open_voice_agent.asr.evaluation import validate_asr_wave
-    from open_voice_agent.asr.model_store import ensure_x_asr_model
-    from open_voice_agent.asr.sherpa import SherpaOnnxRecognizer
+def run_asr_validation(
+    wav_path: Path,
+    model_dir: Path | None,
+    *,
+    provider_name: str = "x-asr",
+    model_path: Path | None = None,
+    realtime: bool = False,
+) -> dict[str, Any]:
+    from open_voice_agent.asr.evaluation import validate_asr_wave, validate_realtime_asr_wave
+    from open_voice_agent.asr.model import StreamingAsr
 
-    verified_dir = ensure_x_asr_model(model_dir)
-    recognizer = SherpaOnnxRecognizer.from_model_dir(verified_dir)
-    return validate_asr_wave(wav_path, recognizer.create_stream()).as_dict()
+    recognizer: StreamingAsr
+    if provider_name == "x-asr":
+        from open_voice_agent.asr.model_store import ensure_x_asr_model
+        from open_voice_agent.asr.sherpa import SherpaOnnxRecognizer
+
+        recognizer = SherpaOnnxRecognizer.from_model_dir(ensure_x_asr_model(model_dir)).create_stream()
+    else:
+        if model_path is None:
+            raise ValueError("--model-path is required for ffvoice providers")
+        from open_voice_agent.asr.ffvoice import FfVoiceBufferedAsr, FfVoiceLiveAsr
+
+        provider_type = FfVoiceLiveAsr if provider_name == "ffvoice-live" else FfVoiceBufferedAsr
+        recognizer = provider_type.from_model_path(model_path).create_stream()
+
+    validator = validate_realtime_asr_wave if realtime else validate_asr_wave
+    return validator(wav_path, recognizer).as_dict()
 
 
 def run_replay_manifest_check(manifest_path: Path) -> dict[str, Any]:
@@ -386,6 +426,29 @@ def main() -> None:
             RECOMMENDED_TTS_SPEAKER,
             RECOMMENDED_TTS_SPEED,
         )
+    elif args.command == "quickstart":
+        from open_voice_agent.golden_run import bundled_sample_path, run_local_golden_run
+
+        if args.timeout <= 0:
+            raise SystemExit("--timeout must be positive")
+        audio_path = args.audio or bundled_sample_path()
+        if not audio_path.is_file():
+            raise SystemExit(f"Golden Run audio does not exist: {audio_path}")
+        output_dir = args.output_dir or Path(tempfile.mkdtemp(prefix="open-voice-agent-golden-run-"))
+        try:
+            golden_report = asyncio.run(
+                asyncio.wait_for(
+                    run_local_golden_run(
+                        audio_path=audio_path,
+                        output_path=output_dir / "assistant.wav",
+                    ),
+                    timeout=args.timeout,
+                )
+            )
+        except TimeoutError as error:
+            raise SystemExit(f"Golden Run exceeded {args.timeout:g} seconds") from error
+        payload = json.dumps(golden_report.as_dict(), ensure_ascii=False, indent=2)
+        print(payload if args.json else f"Open Voice Agent Golden Run: PASS\n{payload}")
     elif args.command == "browser":
         run_browser(
             args.host,
@@ -406,7 +469,17 @@ def main() -> None:
 
         print(ensure_x_asr_model(args.destination))
     elif args.command == "asr" and args.asr_command == "validate":
-        print(json.dumps(run_asr_validation(args.wav, args.model_dir), ensure_ascii=False, indent=2))
+        try:
+            asr_report = run_asr_validation(
+                args.wav,
+                args.model_dir,
+                provider_name=args.provider,
+                model_path=args.model_path,
+                realtime=args.realtime,
+            )
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
+        print(json.dumps(asr_report, ensure_ascii=False, indent=2))
     elif args.command == "llm" and args.llm_command == "validate":
         result = asyncio.run(run_llm_validation(args.prompt, args.ollama_url, args.model))
         print(json.dumps(result, ensure_ascii=False, indent=2))

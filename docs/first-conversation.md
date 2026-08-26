@@ -44,7 +44,7 @@ uv run ova doctor
 uv run ova start
 ```
 
-Open <http://127.0.0.1:8765>, select **Start listening**, grant microphone
+Open <http://127.0.0.1:8765>, select **开始对话**, grant microphone
 permission, ask a short non-private question, then pause. The result passes the
 first-conversation gate only when the page shows the final transcript and the
 named physical speaker audibly plays the complete answer within 15 minutes.
