@@ -77,7 +77,17 @@ ollama pull qwen3:4b-instruct
 ollama serve
 ```
 
-另开一个终端，使用固定的预检和启动入口：
+模型已缓存后，先用 60 秒热启动预算验证完整软件链路：
+
+```bash
+uv run ova quickstart --golden-run --json
+```
+
+该命令使用 60 秒硬超时，覆盖本地 Provider 构建、warmup、内置音频 -> ASR
+-> LLM -> TTS，以及可解码的输出 WAV；超时或任一阶段不完整都会以非零状态退出。
+这是软件就绪门禁，不会打开麦克风、播放物理扬声器，也不能替代下方设备验收。
+
+随后另开一个终端，使用固定的预检和启动入口：
 
 ```bash
 uv run ova doctor
@@ -94,6 +104,7 @@ uv run ova start
 | 目标 | 命令 |
 | --- | --- |
 | 检查固定完整本地配置 | `uv run ova doctor` |
+| 在 60 秒内验证热缓存级联链路 | `uv run ova quickstart --golden-run --json` |
 | 启动固定完整本地配置 | `uv run ova start` |
 | 仅 VAD 诊断 | `uv run ova browser` |
 | VAD + 流式 ASR | `uv run ova browser --asr` |

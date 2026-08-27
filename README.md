@@ -86,7 +86,20 @@ ollama pull qwen3:4b-instruct
 ollama serve
 ```
 
-In another terminal, use the fixed preflight and start path:
+With those models cached, verify the complete software path against its
+60-second warm-start budget:
+
+```bash
+uv run ova quickstart --golden-run --json
+```
+
+The command has a hard 60-second timeout and covers local provider construction,
+warmup, bundled audio -> ASR -> LLM -> TTS, and a decodable output WAV. It exits
+non-zero on timeout or an incomplete stage. This is a software readiness gate;
+it does not open a microphone, play a physical speaker, or replace the device
+acceptance below.
+
+Then, in another terminal, use the fixed preflight and start path:
 
 ```bash
 uv run ova doctor
@@ -113,6 +126,7 @@ diagnostics transport has no authentication or TLS.
 | Goal | Command |
 | --- | --- |
 | Check the fixed full local profile | `uv run ova doctor` |
+| Prove the warm cached cascade within 60 seconds | `uv run ova quickstart --golden-run --json` |
 | Start the fixed full local profile | `uv run ova start` |
 | VAD diagnostics | `uv run ova browser` |
 | VAD + streaming ASR | `uv run ova browser --asr` |

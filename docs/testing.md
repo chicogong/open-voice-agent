@@ -88,6 +88,25 @@ uv run python scripts/run_endurance.py --rounds 100 --min-duration-seconds 1800
 The JSON result records completed rounds, elapsed wall time, environment, and
 any surviving named session tasks. The fast run belongs in ordinary regression;
 the 1800-second run belongs to the exact release candidate.
+
+## Warm-start software Golden Run gate
+
+After the pinned models are cached and local Ollama is running, the README
+warm-start gate executes the complete local cascade with a hard 60-second
+budget:
+
+```bash
+uv run ova quickstart --golden-run --json
+```
+
+The timeout includes provider construction and warmup, bundled PCM input,
+streaming ASR, LLM, TTS, software playback acknowledgement, and writing a
+decodable output WAV. A timeout, empty transcript or response, missing audio,
+or incomplete playback accounting exits non-zero. The JSON records `ready_ms`,
+`turn_ms`, and `total_ms`; retain cache warmth and hardware beside any result.
+This gate does not access a microphone or prove physical speaker playback,
+echo behavior, or audible barge-in.
+
 `AgentSessionReplay` tests feed pre-roll and live canonical frames through the
 same ASR/response/playback core and reject missing final transcripts before LLM.
 Browser protocol tests compare all 11 typed server messages against a checked-in

@@ -40,6 +40,7 @@ Status: complete for the pre-alpha baseline.
 - [x] English and Simplified Chinese README entrypoints.
 - [x] fixed read-only `ova doctor` preflight and `ova start` local profile;
 - [x] one 15-minute physical-conversation and barge-in evidence contract;
+- [x] one-command warm cached software cascade with a 60-second hard budget;
 
 Boundary: `SessionRuntime` still exposes a batch-ASR compatibility input while
 live and replay paths use streaming ASR. The Python API and browser protocol are

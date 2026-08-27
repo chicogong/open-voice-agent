@@ -20,6 +20,7 @@ def test_build_parser_accepts_info() -> None:
     assert quickstart_args.command == "quickstart"
     assert quickstart_args.golden_run is True
     assert quickstart_args.json is True
+    assert quickstart_args.timeout == 60.0
     browser_args = build_parser().parse_args(
         [
             "browser",
@@ -168,6 +169,25 @@ def test_start_command_refuses_an_incomplete_profile(monkeypatch) -> None:
     monkeypatch.setattr(sys, "argv", ["ova", "start"])
 
     with pytest.raises(SystemExit, match="1"):
+        main()
+
+
+def test_quickstart_enforces_the_configured_warm_start_budget(monkeypatch) -> None:
+    import open_voice_agent.golden_run as golden_run
+
+    async def slow_golden_run(*, audio_path, output_path):
+        assert audio_path == golden_run.bundled_sample_path()
+        assert output_path.name == "assistant.wav"
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(golden_run, "run_local_golden_run", slow_golden_run)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["ova", "quickstart", "--golden-run", "--timeout", "0.001"],
+    )
+
+    with pytest.raises(SystemExit, match="Golden Run exceeded 0.001 seconds"):
         main()
 
 
