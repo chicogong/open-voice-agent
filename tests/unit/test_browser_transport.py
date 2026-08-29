@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 
 import pytest
@@ -238,6 +239,63 @@ def test_aiohttp_server_serves_assets_and_streams_websocket() -> None:
                     headers={"Origin": "https://evil.example"},
                 ) as response:
                     assert response.status == 403
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())
+
+
+def test_mock_browser_app_discloses_mode_and_runs_complete_pipeline() -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        from open_voice_agent.demo import (
+            DemoEnergyVad,
+            DemoLlmProvider,
+            DemoStreamingAsr,
+            DemoTtsProvider,
+        )
+
+        app = create_browser_app(
+            model_factory=DemoEnergyVad,
+            asr_factory=DemoStreamingAsr,
+            llm_provider=DemoLlmProvider(),
+            tts_provider=DemoTtsProvider(),
+            demo_mode=True,
+        )
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            async with aiohttp.ClientSession() as client:
+                async with client.get(f"http://127.0.0.1:{port}/health") as response:
+                    assert (await response.json())["mode"] == "mock"
+                async with client.get(f"http://127.0.0.1:{port}/") as response:
+                    page = await response.text()
+                    assert 'data-demo-mode="true"' in page
+                    assert "不调用真实 Provider" in page
+
+                websocket = await client.ws_connect(f"http://127.0.0.1:{port}/ws/vad")
+                await websocket.send_str(json.dumps(_hello()))
+                assert (await websocket.receive_json())["type"] == "ready"
+                speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
+                await websocket.send_bytes(speech + bytes(PCM_FRAME_BYTES * 20))
+                seen: dict[str, dict[str, object]] = {}
+                while not {"transcript", "assistant", "audio_frame", "playback_state"} <= seen.keys():
+                    message = await asyncio.wait_for(websocket.receive_json(), timeout=2)
+                    if message["type"] == "assistant" and not message["is_final"]:
+                        continue
+                    seen[message["type"]] = message
+                audio = seen["audio_frame"]
+                assert audio["duration_ms"] == 500
+                assert len(base64.b64decode(str(audio["payload"]))) == 24_000
+                assert seen["transcript"]["text"] == "你好，请介绍一下这个项目"
+                await websocket.close()
         finally:
             await runner.cleanup()
 

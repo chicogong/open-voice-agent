@@ -146,6 +146,15 @@ the claims these tests do and do not support.
 
 ## Browser microphone gate
 
+The zero-download UI regression path is `uv run ova browser --mock`. Its
+deterministic providers live in the production package rather than `tests/`,
+and the browser E2E covers bundled audio, selected audio, multiple turns on one
+connection, stop behavior, mobile overflow, playback acknowledgement, and
+console/page errors. Set `OVA_BROWSER_MOCK=1`, `OVA_BROWSER_USE_SAMPLE=1`, and
+the three `OVA_EXPECT_*` variables when running the browser test against that
+server. This is software interaction evidence, not model, device, or user
+evidence.
+
 The browser E2E uses Chromium's fake media device with a real WAV file. It does
 not bypass `getUserMedia` or inject WebSocket frames directly. The test checks
 the page, permission flow, AudioWorklet, actual browser sample-rate handshake,

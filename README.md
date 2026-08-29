@@ -64,6 +64,25 @@ contracts are intended to support alternatives.
 
 ## Quick start
 
+### Try the full interaction loop without models
+
+After installing the browser dependencies, one command opens an explicit,
+zero-download demonstration:
+
+```bash
+uv sync --frozen --extra browser
+uv run ova browser --mock
+```
+
+Open <http://127.0.0.1:8765> and select **Use sample audio**. You can inject the
+sample repeatedly, choose another audio file, keep multiple turns on one
+connection, and inspect sent/played audio plus latency evidence. The page is
+visibly labeled **Mock demo**. It uses deterministic VAD, a fixed transcript,
+a deterministic response, and valid synthetic PCM; it never reads credentials,
+contacts an API, or downloads a model. This proves the browser/WebSocket/turn/
+playback interaction path only. It does not prove recognition quality, a real
+provider, a physical microphone, a physical speaker, or user acceptance.
+
 ### Requirements
 
 - Python 3.10–3.13

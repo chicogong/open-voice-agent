@@ -55,6 +55,22 @@ flowchart LR
 
 ## 快速开始
 
+### 不下载模型先体验完整交互链路
+
+安装浏览器依赖后，一条命令即可启动显式的零下载演示：
+
+```bash
+uv sync --frozen --extra browser
+uv run ova browser --mock
+```
+
+打开 <http://127.0.0.1:8765>，点击“用示例音频测试”。你可以反复输入内置
+音频、选择自己的音频、在同一连接中连续多轮，并查看发送/确认播放音频和延迟
+证据。页面会醒目标注“Mock 演示”。该模式只使用确定性能量 VAD、固定转写、
+固定回答和有效合成 PCM；不会读取凭据、调用外部 API 或下载模型。它只证明
+浏览器、WebSocket、Turn 和播放记账的软件交互链路，不证明真实识别质量、真实
+Provider、物理麦克风/扬声器或用户接受度。
+
 ### 环境要求
 
 - Python 3.10–3.13
@@ -105,6 +121,7 @@ uv run ova start
 
 | 目标 | 命令 |
 | --- | --- |
+| 零下载、零凭据体验完整交互 | `uv run ova browser --mock` |
 | 检查固定完整本地配置 | `uv run ova doctor` |
 | 在 60 秒内验证热缓存级联链路 | `uv run ova quickstart --golden-run --json` |
 | 启动固定完整本地配置 | `uv run ova start` |

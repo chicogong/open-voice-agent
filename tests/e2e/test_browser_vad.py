@@ -15,6 +15,7 @@ def test_browser_audio_reaches_real_pipeline_and_renders_events() -> None:
     audio_path = Path(os.environ["OVA_BROWSER_AUDIO"]) if not use_sample else None
     base_url = os.environ.get("OVA_BROWSER_URL", "http://127.0.0.1:8765")
     screenshot_path = os.environ.get("OVA_BROWSER_SCREENSHOT")
+    mock_mode = bool(os.environ.get("OVA_BROWSER_MOCK"))
     console_errors: list[str] = []
     page_errors: list[str] = []
 
@@ -37,6 +38,9 @@ def test_browser_audio_reaches_real_pipeline_and_renders_events() -> None:
         page.goto(base_url)
         page.wait_for_load_state("networkidle")
         playwright.expect(page.get_by_role("heading", name="和 Nova 说句话")).to_be_visible()
+        if mock_mode:
+            playwright.expect(page.get_by_test_id("mock-notice")).to_be_visible()
+            playwright.expect(page.get_by_test_id("mock-notice")).to_contain_text("不调用真实 Provider")
         page.get_by_role("button", name="用示例音频测试" if use_sample else "开始对话").click()
         playwright.expect(page.locator("#connectionStatus")).to_have_text("正在监听", timeout=15_000)
         playwright.expect(page.locator("#sampleRate")).to_contain_text("Hz")
@@ -61,12 +65,20 @@ def test_browser_audio_reaches_real_pipeline_and_renders_events() -> None:
             playwright.expect(page.locator("#llmLatency")).not_to_have_text("—", timeout=30_000)
             playwright.expect(page.locator("#ttsLatency")).not_to_have_text("—", timeout=30_000)
             playwright.expect(page.locator("#playbackLatency")).not_to_have_text("—", timeout=30_000)
+        if mock_mode:
+            playwright.expect(page.locator("#assistantList p")).to_have_count(1, timeout=30_000)
+            page.get_by_test_id("sample-audio").click()
+            playwright.expect(page.locator("#assistantList p")).to_have_count(2, timeout=30_000)
+            page.get_by_test_id("audio-input").set_input_files(
+                Path(__file__).parents[2] / "src/open_voice_agent/browser/sample-question.wav"
+            )
+            playwright.expect(page.locator("#assistantList p")).to_have_count(3, timeout=30_000)
         playwright.expect(page.locator("#duration")).not_to_have_text("0.00 s")
 
         if screenshot_path:
             page.screenshot(path=screenshot_path, full_page=True)
 
-        page.get_by_role("button", name="结束").click()
+        page.get_by_test_id("stop-session").click()
         playwright.expect(page.locator("#connectionStatus")).to_have_text("已停止", timeout=10_000)
         page.get_by_role("button", name="清空").click()
         playwright.expect(page.locator("#eventList .empty-event")).to_be_visible()

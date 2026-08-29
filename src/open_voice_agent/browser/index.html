@@ -7,7 +7,7 @@
     <title>Open Voice Agent · 本地语音对话</title>
     <link rel="stylesheet" href="/assets/styles.css">
   </head>
-  <body data-voice-state="idle">
+  <body data-voice-state="idle" data-demo-mode="false">
     <main class="app-shell">
       <header class="app-bar">
         <a class="brand" href="/" aria-label="Open Voice Agent 首页">
@@ -21,9 +21,12 @@
         <div class="agent-row">
           <div class="agent-avatar" aria-hidden="true">N</div>
           <div><p>Nova</p><span>你的本地语音助理</span></div>
+          <div id="demoNotice" class="demo-notice" data-testid="mock-notice" hidden>
+            <strong>Mock 演示</strong><span>固定转写与合成音，不调用真实 Provider</span>
+          </div>
           <div class="connection" aria-live="polite">
             <span class="connection-dot" aria-hidden="true"></span>
-            <span id="connectionStatus">准备就绪</span>
+            <span id="connectionStatus" data-testid="connection-status">准备就绪</span>
           </div>
         </div>
 
@@ -46,10 +49,10 @@
 
         <div class="primary-controls" aria-label="对话控制">
           <button id="startButton" class="primary-action" type="button"><svg class="mic-icon" viewBox="0 0 16 20" aria-hidden="true"><rect x="4" y="1" width="8" height="12" rx="4"></rect><path d="M2 9v1a6 6 0 0 0 12 0V9M8 16v3M5 19h6"></path></svg>开始对话</button>
-          <button id="sampleButton" class="quiet-action" type="button">用示例音频测试</button>
+          <button id="sampleButton" class="quiet-action" data-testid="sample-audio" type="button">用示例音频测试</button>
           <label class="quiet-action file-action" for="audioInput" tabindex="0">选择音频</label>
-          <input id="audioInput" type="file" accept="audio/*" hidden>
-          <button id="stopButton" class="stop-action" type="button" disabled>结束</button>
+          <input id="audioInput" data-testid="audio-input" type="file" accept="audio/*" hidden>
+          <button id="stopButton" class="stop-action" data-testid="stop-session" type="button" disabled>结束</button>
         </div>
         <p id="inputMode" class="input-mode">麦克风模式 · 不保存原始音频</p>
         <p id="errorMessage" class="error" role="alert"></p>

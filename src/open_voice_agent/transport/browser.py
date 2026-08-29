@@ -260,6 +260,7 @@ def create_browser_app(
     llm_provider: LLMProvider | None = None,
     tts_provider: TTSProvider | None = None,
     own_providers: bool = False,
+    demo_mode: bool = False,
 ) -> Any:
     """Create an aiohttp app without importing aiohttp in base installations."""
     try:
@@ -304,7 +305,11 @@ def create_browser_app(
     session_ids = count(1)
 
     async def index(_: Any) -> Any:
-        return web.Response(text=_browser_asset("index.html"), content_type="text/html", headers=_security_headers())
+        page = _browser_asset("index.html").replace(
+            'data-demo-mode="false"',
+            f'data-demo-mode="{str(demo_mode).lower()}"',
+        )
+        return web.Response(text=page, content_type="text/html", headers=_security_headers())
 
     async def asset(request: Any) -> Any:
         name = request.match_info["name"]
@@ -325,9 +330,14 @@ def create_browser_app(
         return web.Response(text=_browser_asset(name), content_type=allowed[name], headers=_security_headers())
 
     async def health(_: Any) -> Any:
-        return web.json_response(
-            {"status": "ok", "version": __version__, "browser_protocol_version": PROTOCOL_VERSION}
-        )
+        payload: dict[str, object] = {
+            "status": "ok",
+            "version": __version__,
+            "browser_protocol_version": PROTOCOL_VERSION,
+        }
+        if demo_mode:
+            payload["mode"] = "mock"
+        return web.json_response(payload)
 
     async def websocket(request: Any) -> Any:
         origin = request.headers.get("Origin")
@@ -595,17 +605,32 @@ def run_browser_server(
     tts_model_dir: Path | None = None,
     tts_speaker: int = 30,
     tts_speed: float = 1.0,
+    demo_mode: bool = False,
 ) -> None:
     """Run the local diagnostics server until interrupted."""
     try:
         from aiohttp import web
     except ImportError as error:
         raise RuntimeError("install the 'browser' extra to run the browser demo") from error
-    llm_provider = None
-    if enable_llm:
+    model_factory: ModelFactory | None = None
+    asr_factory: AsrFactory | None = None
+    llm_provider: LLMProvider | None = None
+    tts_provider: TTSProvider | None = None
+    if demo_mode:
+        from open_voice_agent.demo import (
+            DemoEnergyVad,
+            DemoLlmProvider,
+            DemoStreamingAsr,
+            DemoTtsProvider,
+        )
+
+        model_factory = DemoEnergyVad
+        asr_factory = DemoStreamingAsr
+        llm_provider = DemoLlmProvider()
+        tts_provider = DemoTtsProvider()
+    elif enable_llm:
         llm_provider = OllamaStreamingLlm(base_url=ollama_url, model=llm_model)
-    tts_provider = None
-    if enable_tts:
+    if enable_tts and not demo_mode:
         if llm_provider is None:
             raise ValueError("--tts requires --llm")
         from open_voice_agent.tts import KokoroStreamingTts, ensure_kokoro_model
@@ -620,10 +645,13 @@ def run_browser_server(
         create_browser_app(
             model_path,
             asr_model_dir,
-            enable_asr=enable_asr,
+            enable_asr=enable_asr and not demo_mode,
+            model_factory=model_factory,
+            asr_factory=asr_factory,
             llm_provider=llm_provider,
             tts_provider=tts_provider,
             own_providers=True,
+            demo_mode=demo_mode,
         ),
         host=host,
         port=port,

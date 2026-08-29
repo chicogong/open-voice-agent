@@ -30,9 +30,16 @@ const elements = {
   errors: document.querySelector("#errorMessage"),
   events: document.querySelector("#eventList"),
   canvas: document.querySelector("#waveform"),
+  demoNotice: document.querySelector("#demoNotice"),
 };
 
 const BROWSER_PROTOCOL_VERSION = 1;
+const demoMode = document.body.dataset.demoMode === "true";
+
+if (demoMode) {
+  elements.demoNotice.hidden = false;
+  elements.inputMode.textContent = "Mock 演示模式 · 固定转写与合成音 · 不调用真实 Provider";
+}
 
 let stream;
 let context;
@@ -323,7 +330,9 @@ async function startListening() {
   resetMetrics();
   setConnection("请求麦克风权限");
   setVoiceState("listening", "等待麦克风");
-  elements.inputMode.textContent = "麦克风模式 · 不保存原始音频";
+  elements.inputMode.textContent = demoMode
+    ? "Mock 麦克风输入 · 仅验证交互链路，不代表真实识别效果"
+    : "麦克风模式 · 不保存原始音频";
   elements.start.disabled = true;
   try {
     stream = await navigator.mediaDevices.getUserMedia({

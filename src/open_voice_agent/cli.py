@@ -137,6 +137,11 @@ def build_parser() -> argparse.ArgumentParser:
     browser_parser = subparsers.add_parser("browser", help="run the local microphone and VAD diagnostics UI")
     browser_parser.add_argument("--host", default="127.0.0.1")
     browser_parser.add_argument("--port", type=int, default=8765)
+    browser_parser.add_argument(
+        "--mock",
+        action="store_true",
+        help="run an explicit zero-download demo without credentials or external APIs",
+    )
     browser_parser.add_argument("--model", type=Path)
     browser_parser.add_argument("--asr", action="store_true", help="enable the pinned local streaming ASR model")
     browser_parser.add_argument("--asr-model-dir", type=Path)
@@ -343,6 +348,7 @@ def run_browser(
     tts_model_dir: Path | None,
     tts_speaker: int,
     tts_speed: float,
+    demo_mode: bool = False,
 ) -> None:
     from open_voice_agent.transport import run_browser_server
 
@@ -359,6 +365,7 @@ def run_browser(
         tts_model_dir=tts_model_dir,
         tts_speaker=tts_speaker,
         tts_speed=tts_speed,
+        demo_mode=demo_mode,
     )
 
 
@@ -503,6 +510,7 @@ def main() -> None:
             None,
             RECOMMENDED_TTS_SPEAKER,
             RECOMMENDED_TTS_SPEED,
+            False,
         )
     elif args.command == "quickstart":
         from open_voice_agent.golden_run import bundled_sample_path
@@ -528,6 +536,17 @@ def main() -> None:
         else:
             print(f"Open Voice Agent Golden Run: PASS\n{payload}", end="" if payload.endswith("\n") else "\n")
     elif args.command == "browser":
+        if args.mock and any(
+            (
+                args.model is not None,
+                args.asr,
+                args.asr_model_dir is not None,
+                args.llm,
+                args.tts,
+                args.tts_model_dir is not None,
+            )
+        ):
+            raise SystemExit("--mock cannot be combined with model or provider options")
         run_browser(
             args.host,
             args.port,
@@ -541,6 +560,7 @@ def main() -> None:
             args.tts_model_dir,
             args.tts_speaker,
             args.tts_speed,
+            args.mock,
         )
     elif args.command == "asr" and args.asr_command == "download":
         from open_voice_agent.asr.model_store import ensure_x_asr_model

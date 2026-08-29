@@ -5,6 +5,12 @@ acceptance contract for a candidate: automated tests, a fake microphone, and a
 Web Audio acknowledgement are useful lower-layer evidence, but none proves a
 physical microphone-to-speaker conversation.
 
+For a 60-second software-only orientation, run `uv run ova browser --mock` and
+use the bundled sample. That explicit mode downloads nothing, reads no
+credentials, and contacts no provider. Its fixed transcript and synthetic PCM
+are useful for learning the UI and verifying browser playback accounting, but
+they do not satisfy any physical step or real-provider field in this guide.
+
 ## Fixed profile
 
 | Component | Fixed value |

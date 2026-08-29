@@ -24,6 +24,7 @@ def test_build_parser_accepts_info() -> None:
     browser_args = build_parser().parse_args(
         [
             "browser",
+            "--mock",
             "--port",
             "9000",
             "--model",
@@ -40,6 +41,7 @@ def test_build_parser_accepts_info() -> None:
         ]
     )
     assert browser_args.command == "browser"
+    assert browser_args.mock is True
     assert browser_args.host == "127.0.0.1"
     assert browser_args.port == 9000
     assert browser_args.model == Path("model.onnx")
@@ -156,11 +158,12 @@ def test_start_command_uses_one_fixed_full_pipeline(monkeypatch, capsys) -> None
             "http://127.0.0.1:11434",
             "qwen3:4b-instruct",
             True,
-            None,
-            30,
-            1.0,
-        )
-    ]
+                None,
+                30,
+                1.0,
+                False,
+            )
+        ]
     assert "Open http://127.0.0.1:8765" in capsys.readouterr().out
 
 
@@ -283,10 +286,10 @@ def test_browser_command_starts_local_server(monkeypatch) -> None:
         cli,
         "run_browser",
         lambda host, port, model, asr_model, enable_asr, enable_llm, ollama_url, llm_model,
-        enable_tts, tts_model, tts_speaker, tts_speed: calls.append(
+        enable_tts, tts_model, tts_speaker, tts_speed, demo_mode: calls.append(
             (
                 host, port, model, asr_model, enable_asr, enable_llm, ollama_url, llm_model,
-                enable_tts, tts_model, tts_speaker, tts_speed,
+                enable_tts, tts_model, tts_speaker, tts_speed, demo_mode,
             )
         ),
     )
@@ -297,9 +300,28 @@ def test_browser_command_starts_local_server(monkeypatch) -> None:
     assert calls == [
         (
             "localhost", 9001, None, None, False, False, "http://127.0.0.1:11434", "qwen3:4b-instruct",
-            False, None, 30, 1.0,
+            False, None, 30, 1.0, False,
         )
     ]
+
+
+def test_browser_mock_command_selects_zero_download_mode(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(cli, "run_browser", lambda *args: calls.append(args))
+    monkeypatch.setattr(sys, "argv", ["ova", "browser", "--mock"])
+
+    main()
+
+    assert calls[0][-1] is True
+    assert calls[0][4:6] == (False, False)
+    assert calls[0][8] is False
+
+
+def test_browser_mock_rejects_real_provider_options(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["ova", "browser", "--mock", "--llm"])
+
+    with pytest.raises(SystemExit, match="cannot be combined"):
+        main()
 
 
 def test_asr_validate_command_prints_unicode_result(monkeypatch, capsys) -> None:
