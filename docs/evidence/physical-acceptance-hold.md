@@ -21,14 +21,24 @@ all five commands and the working tree is clean.
 
 ## Verified evidence
 
-- On 2026-08-26 the deterministic suite passed 264 tests with 9 optional tests
-  skipped and 90.60% branch-aware source coverage.
-- The fast single-session endurance harness completed 100/100 ordered turns
-  with no surviving named session task. The 30-minute wall-clock form uses the
-  same harness but has not yet been run against a clean candidate.
-- A real local Golden Run completed public-fixture audio -> X-ASR ->
+- On 2026-08-29 the deterministic suite passed 265 tests with 9 optional tests
+  skipped and 90.69% branch-aware source coverage. Ruff, strict mypy,
+  documentation links, and whitespace checks also passed.
+- The Golden Run budget is now enforced around a worker process, so synchronous
+  provider construction and model loading count toward the wall-clock limit. A
+  one-second boundary check exited in one second, and the default boundary
+  exited at 60 seconds without leaving a Golden Run worker alive.
+- The deterministic interruption demo completed three interrupted turns and a
+  clean fourth turn with zero stale events. The fast endurance harness completed
+  100/100 ordered turns with no surviving named Session task.
+- A 2026-08-26 development snapshot passed 264 deterministic tests with 9
+  optional tests skipped and 90.60% branch-aware source coverage. Its fast
+  single-session endurance harness also completed 100/100 ordered turns with no
+  surviving named Session task.
+- That earlier development snapshot completed a real local Golden Run from public-fixture audio -> X-ASR ->
   Ollama/Qwen3 -> Kokoro -> decodable PCM WAV. It generated, sent, and
-  software-acknowledged all 3 audio frames.
+  software-acknowledged all 3 audio frames. It is historical evidence, not a
+  substitute for rerunning the current candidate.
 - Chromium fake-media E2E passed against a freshly started full local server:
   microphone API, VAD, ASR, LLM, TTS, Web Audio scheduling, playback
   acknowledgement, stop, clear, responsive width, and browser error checks.
@@ -40,8 +50,12 @@ all five commands and the working tree is clean.
 
 ## Candidate blockers
 
-- The working tree is not clean, so the successful runs above are development
-  snapshot evidence rather than evidence for an immutable release candidate.
+- The 2026-08-29 `ova doctor` preflight is not ready: the local Silero VAD and
+  Kokoro TTS caches are absent, and the local Ollama service is not reachable.
+  The current candidate therefore has no passing warm-cache Golden Run; the
+  60-second attempt correctly remained `HOLD` instead of overrunning its budget.
+- The candidate branch exists only locally and has not passed a remote review or
+  CI run as one immutable candidate identity.
 - The 30-minute wall-clock endurance command has not been run for an exact,
   clean candidate identity.
 - Physical input and output devices are visible to the operating system, but

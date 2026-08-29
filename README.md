@@ -95,7 +95,9 @@ uv run ova quickstart --golden-run --json
 
 The command has a hard 60-second timeout and covers local provider construction,
 warmup, bundled audio -> ASR -> LLM -> TTS, and a decodable output WAV. It exits
-non-zero on timeout or an incomplete stage. This is a software readiness gate;
+non-zero on timeout or an incomplete stage. The CLI runs the cascade in a bounded
+worker process, so synchronous model loading cannot silently exceed the budget.
+This is a software readiness gate;
 it does not open a microphone, play a physical speaker, or replace the device
 acceptance below.
 

@@ -5,6 +5,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import time
 import wave
@@ -434,19 +437,37 @@ def main() -> None:
         audio_path = args.audio or bundled_sample_path()
         if not audio_path.is_file():
             raise SystemExit(f"Golden Run audio does not exist: {audio_path}")
-        output_dir = args.output_dir or Path(tempfile.mkdtemp(prefix="open-voice-agent-golden-run-"))
-        try:
-            golden_report = asyncio.run(
-                asyncio.wait_for(
-                    run_local_golden_run(
-                        audio_path=audio_path,
-                        output_path=output_dir / "assistant.wav",
-                    ),
+        if os.environ.get("OVA_GOLDEN_RUN_WORKER") != "1":
+            worker_environment = os.environ.copy()
+            worker_environment["OVA_GOLDEN_RUN_WORKER"] = "1"
+            try:
+                worker = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        "from open_voice_agent.cli import main; main()",
+                        *sys.argv[1:],
+                    ],
+                    capture_output=True,
+                    check=False,
+                    env=worker_environment,
+                    text=True,
                     timeout=args.timeout,
                 )
+            except subprocess.TimeoutExpired as error:
+                raise SystemExit(f"Golden Run exceeded {args.timeout:g} seconds") from error
+            if worker.returncode != 0:
+                failure = worker.stderr.strip() or worker.stdout.strip() or "Golden Run worker failed"
+                raise SystemExit(failure)
+            print(worker.stdout, end="")
+            return
+        output_dir = args.output_dir or Path(tempfile.mkdtemp(prefix="open-voice-agent-golden-run-"))
+        golden_report = asyncio.run(
+            run_local_golden_run(
+                audio_path=audio_path,
+                output_path=output_dir / "assistant.wav",
             )
-        except TimeoutError as error:
-            raise SystemExit(f"Golden Run exceeded {args.timeout:g} seconds") from error
+        )
         payload = json.dumps(golden_report.as_dict(), ensure_ascii=False, indent=2)
         print(payload if args.json else f"Open Voice Agent Golden Run: PASS\n{payload}")
     elif args.command == "browser":

@@ -173,14 +173,11 @@ def test_start_command_refuses_an_incomplete_profile(monkeypatch) -> None:
 
 
 def test_quickstart_enforces_the_configured_warm_start_budget(monkeypatch) -> None:
-    import open_voice_agent.golden_run as golden_run
+    def timeout(*args, **kwargs):
+        assert kwargs["timeout"] == 0.001
+        raise cli.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
 
-    async def slow_golden_run(*, audio_path, output_path):
-        assert audio_path == golden_run.bundled_sample_path()
-        assert output_path.name == "assistant.wav"
-        await asyncio.sleep(60)
-
-    monkeypatch.setattr(golden_run, "run_local_golden_run", slow_golden_run)
+    monkeypatch.setattr(cli.subprocess, "run", timeout)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -189,6 +186,23 @@ def test_quickstart_enforces_the_configured_warm_start_budget(monkeypatch) -> No
 
     with pytest.raises(SystemExit, match="Golden Run exceeded 0.001 seconds"):
         main()
+
+
+def test_quickstart_forwards_the_bounded_worker_result(monkeypatch, capsys) -> None:
+    calls = []
+
+    def complete(command, **kwargs):
+        calls.append((command, kwargs))
+        return cli.subprocess.CompletedProcess(command, 0, stdout='{"status":"PASS"}\n', stderr="")
+
+    monkeypatch.setattr(cli.subprocess, "run", complete)
+    monkeypatch.setattr(sys, "argv", ["ova", "quickstart", "--golden-run", "--json"])
+
+    main()
+
+    assert capsys.readouterr().out == '{"status":"PASS"}\n'
+    assert calls[0][1]["timeout"] == 60.0
+    assert calls[0][1]["env"]["OVA_GOLDEN_RUN_WORKER"] == "1"
 
 
 def test_browser_command_starts_local_server(monkeypatch) -> None:

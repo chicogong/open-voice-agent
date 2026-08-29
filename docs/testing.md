@@ -101,7 +101,8 @@ uv run ova quickstart --golden-run --json
 
 The timeout includes provider construction and warmup, bundled PCM input,
 streaming ASR, LLM, TTS, software playback acknowledgement, and writing a
-decodable output WAV. A timeout, empty transcript or response, missing audio,
+decodable output WAV. The CLI enforces the wall-clock budget around a worker
+process, including synchronous provider construction and model loading. A timeout, empty transcript or response, missing audio,
 or incomplete playback accounting exits non-zero. The JSON records `ready_ms`,
 `turn_ms`, and `total_ms`; retain cache warmth and hardware beside any result.
 This gate does not access a microphone or prove physical speaker playback,

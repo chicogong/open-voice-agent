@@ -77,9 +77,22 @@ def test_interrupt_during_asr_cancels_only_the_active_round() -> None:
 
 def test_late_tts_frame_after_interruption_is_rejected() -> None:
     async def scenario() -> None:
-        runtime, sink = make_runtime(tts_delay_s=10, ignore_tts_cancellation=True)
+        sink = CollectingAudioSink()
+        tts = FakeTTS(delay_s=10, ignore_cancellation_once=True)
+        runtime = SessionRuntime(
+            "session-1",
+            asr=FakeASR("hello"),
+            llm=FakeLLM(["hi", " there"]),
+            tts=tts,
+            audio_sink=sink,
+        )
         task = runtime.start_round("round-1", b"pcm")
-        await wait_for_state(runtime, RoundState.THINKING)
+        for _ in range(100):
+            if tts.calls:
+                break
+            await asyncio.sleep(0.001)
+        else:
+            raise AssertionError("runtime did not start TTS")
 
         report = await runtime.interrupt_active(reason="barge_in")
         result = await task
