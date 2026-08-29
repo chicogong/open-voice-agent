@@ -21,8 +21,8 @@ all five commands and the working tree is clean.
 
 ## Verified evidence
 
-- On 2026-08-29 the deterministic suite passed 265 tests with 9 optional tests
-  skipped and 90.69% branch-aware source coverage. Ruff, strict mypy,
+- On 2026-08-29 the deterministic suite passed 270 tests with 9 optional tests
+  skipped and 90.34% branch-aware source coverage. Ruff, strict mypy,
   documentation links, and whitespace checks also passed.
 - The Golden Run budget is now enforced around a worker process, so synchronous
   provider construction and model loading count toward the wall-clock limit. A

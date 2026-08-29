@@ -97,6 +97,8 @@ The command has a hard 60-second timeout and covers local provider construction,
 warmup, bundled audio -> ASR -> LLM -> TTS, and a decodable output WAV. It exits
 non-zero on timeout or an incomplete stage. The CLI runs the cascade in a bounded
 worker process, so synchronous model loading cannot silently exceed the budget.
+On timeout the CLI terminates the worker process tree; an already-running
+external Ollama service is outside that tree and is never stopped.
 This is a software readiness gate;
 it does not open a microphone, play a physical speaker, or replace the device
 acceptance below.

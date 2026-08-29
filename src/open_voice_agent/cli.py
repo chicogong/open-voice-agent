@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,80 @@ from open_voice_agent.vad import (
     get_vad_profile,
     validate_wave,
 )
+
+
+def _terminate_worker_tree(process: subprocess.Popen[str]) -> None:
+    """Stop the bounded Golden Run worker and any processes it started."""
+
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if process.poll() is None:
+            process.wait()
+        return
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            process.kill()
+        process.wait()
+        return
+    process.kill()
+    process.wait()
+
+
+def run_bounded_golden_worker(*, audio_path: Path, output_path: Path, timeout: float) -> str:
+    """Execute model loading and the software cascade inside one bounded process tree."""
+
+    popen_options: dict[str, Any] = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+    }
+    if os.name == "posix":
+        popen_options["start_new_session"] = True
+    elif os.name == "nt":
+        popen_options["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "open_voice_agent._golden_worker",
+            "--audio",
+            str(audio_path),
+            "--output",
+            str(output_path),
+        ],
+        **popen_options,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _terminate_worker_tree(process)
+        raise
+    stdout_text = str(stdout)
+    stderr_text = str(stderr)
+    if process.returncode != 0:
+        raise RuntimeError(stderr_text.strip() or stdout_text.strip() or "Golden Run worker failed")
+    return stdout_text
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -430,46 +505,28 @@ def main() -> None:
             RECOMMENDED_TTS_SPEED,
         )
     elif args.command == "quickstart":
-        from open_voice_agent.golden_run import bundled_sample_path, run_local_golden_run
+        from open_voice_agent.golden_run import bundled_sample_path
 
         if args.timeout <= 0:
             raise SystemExit("--timeout must be positive")
         audio_path = args.audio or bundled_sample_path()
         if not audio_path.is_file():
             raise SystemExit(f"Golden Run audio does not exist: {audio_path}")
-        if os.environ.get("OVA_GOLDEN_RUN_WORKER") != "1":
-            worker_environment = os.environ.copy()
-            worker_environment["OVA_GOLDEN_RUN_WORKER"] = "1"
-            try:
-                worker = subprocess.run(
-                    [
-                        sys.executable,
-                        "-c",
-                        "from open_voice_agent.cli import main; main()",
-                        *sys.argv[1:],
-                    ],
-                    capture_output=True,
-                    check=False,
-                    env=worker_environment,
-                    text=True,
-                    timeout=args.timeout,
-                )
-            except subprocess.TimeoutExpired as error:
-                raise SystemExit(f"Golden Run exceeded {args.timeout:g} seconds") from error
-            if worker.returncode != 0:
-                failure = worker.stderr.strip() or worker.stdout.strip() or "Golden Run worker failed"
-                raise SystemExit(failure)
-            print(worker.stdout, end="")
-            return
         output_dir = args.output_dir or Path(tempfile.mkdtemp(prefix="open-voice-agent-golden-run-"))
-        golden_report = asyncio.run(
-            run_local_golden_run(
+        try:
+            payload = run_bounded_golden_worker(
                 audio_path=audio_path,
                 output_path=output_dir / "assistant.wav",
+                timeout=args.timeout,
             )
-        )
-        payload = json.dumps(golden_report.as_dict(), ensure_ascii=False, indent=2)
-        print(payload if args.json else f"Open Voice Agent Golden Run: PASS\n{payload}")
+        except subprocess.TimeoutExpired as error:
+            raise SystemExit(f"Golden Run exceeded {args.timeout:g} seconds") from error
+        except RuntimeError as error:
+            raise SystemExit(str(error)) from error
+        if args.json:
+            print(payload, end="" if payload.endswith("\n") else "\n")
+        else:
+            print(f"Open Voice Agent Golden Run: PASS\n{payload}", end="" if payload.endswith("\n") else "\n")
     elif args.command == "browser":
         run_browser(
             args.host,

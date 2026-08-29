@@ -1,4 +1,5 @@
 import asyncio
+import sys
 import wave
 from pathlib import Path
 
@@ -67,3 +68,34 @@ def test_golden_run_proves_one_complete_software_turn(tmp_path: Path) -> None:
     assert report.output_duration_ms > 0
     assert output_path.is_file()
     assert "physical microphone" in report.evidence_boundary
+
+
+def test_internal_golden_worker_prints_machine_readable_report(monkeypatch, capsys, tmp_path: Path) -> None:
+    import open_voice_agent._golden_worker as worker
+    import open_voice_agent.golden_run as golden_run
+
+    class Report:
+        def as_dict(self):
+            return {"status": "PASS", "engine": "test"}
+
+    async def run(*, audio_path, output_path):
+        assert audio_path == tmp_path / "input.wav"
+        assert output_path == tmp_path / "output.wav"
+        return Report()
+
+    monkeypatch.setattr(golden_run, "run_local_golden_run", run)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "open_voice_agent._golden_worker",
+            "--audio",
+            str(tmp_path / "input.wav"),
+            "--output",
+            str(tmp_path / "output.wav"),
+        ],
+    )
+
+    worker.main()
+
+    assert '"status": "PASS"' in capsys.readouterr().out

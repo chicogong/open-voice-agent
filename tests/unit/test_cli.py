@@ -173,11 +173,11 @@ def test_start_command_refuses_an_incomplete_profile(monkeypatch) -> None:
 
 
 def test_quickstart_enforces_the_configured_warm_start_budget(monkeypatch) -> None:
-    def timeout(*args, **kwargs):
+    def timeout(**kwargs):
         assert kwargs["timeout"] == 0.001
-        raise cli.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+        raise cli.subprocess.TimeoutExpired(["golden-worker"], kwargs["timeout"])
 
-    monkeypatch.setattr(cli.subprocess, "run", timeout)
+    monkeypatch.setattr(cli, "run_bounded_golden_worker", timeout)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -191,18 +191,90 @@ def test_quickstart_enforces_the_configured_warm_start_budget(monkeypatch) -> No
 def test_quickstart_forwards_the_bounded_worker_result(monkeypatch, capsys) -> None:
     calls = []
 
-    def complete(command, **kwargs):
-        calls.append((command, kwargs))
-        return cli.subprocess.CompletedProcess(command, 0, stdout='{"status":"PASS"}\n', stderr="")
+    def complete(**kwargs):
+        calls.append(kwargs)
+        return '{"status":"PASS"}\n'
 
-    monkeypatch.setattr(cli.subprocess, "run", complete)
+    monkeypatch.setenv("OVA_GOLDEN_RUN_WORKER", "1")
+    monkeypatch.setattr(cli, "run_bounded_golden_worker", complete)
     monkeypatch.setattr(sys, "argv", ["ova", "quickstart", "--golden-run", "--json"])
 
     main()
 
     assert capsys.readouterr().out == '{"status":"PASS"}\n'
-    assert calls[0][1]["timeout"] == 60.0
-    assert calls[0][1]["env"]["OVA_GOLDEN_RUN_WORKER"] == "1"
+    assert calls[0]["timeout"] == 60.0
+
+
+def test_bounded_worker_uses_an_internal_entry_point_and_process_group(monkeypatch, tmp_path) -> None:
+    calls = []
+
+    class CompletedWorker:
+        returncode = 0
+
+        def communicate(self, *, timeout):
+            assert timeout == 3
+            return '{"status":"PASS"}\n', ""
+
+    def popen(command, **kwargs):
+        calls.append((command, kwargs))
+        return CompletedWorker()
+
+    monkeypatch.setattr(cli.subprocess, "Popen", popen)
+
+    payload = cli.run_bounded_golden_worker(
+        audio_path=tmp_path / "input.wav",
+        output_path=tmp_path / "output.wav",
+        timeout=3,
+    )
+
+    assert payload == '{"status":"PASS"}\n'
+    assert calls[0][0][1:3] == ["-m", "open_voice_agent._golden_worker"]
+    if cli.os.name == "posix":
+        assert calls[0][1]["start_new_session"] is True
+
+
+def test_bounded_worker_timeout_terminates_its_process_tree(monkeypatch, tmp_path) -> None:
+    terminated = []
+
+    class TimedOutWorker:
+        returncode = None
+
+        def communicate(self, *, timeout):
+            raise cli.subprocess.TimeoutExpired(["golden-worker"], timeout)
+
+    worker = TimedOutWorker()
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda *args, **kwargs: worker)
+    monkeypatch.setattr(cli, "_terminate_worker_tree", lambda process: terminated.append(process))
+
+    with pytest.raises(cli.subprocess.TimeoutExpired):
+        cli.run_bounded_golden_worker(
+            audio_path=tmp_path / "input.wav",
+            output_path=tmp_path / "output.wav",
+            timeout=0.001,
+        )
+
+    assert terminated == [worker]
+
+
+def test_posix_worker_tree_cleanup_targets_the_worker_process_group(monkeypatch) -> None:
+    signals = []
+
+    class RunningWorker:
+        pid = 4312
+
+        def poll(self):
+            return 0
+
+        def wait(self, *, timeout=None):
+            assert timeout == 2
+            return 0
+
+    monkeypatch.setattr(cli.os, "name", "posix")
+    monkeypatch.setattr(cli.os, "killpg", lambda pid, sent_signal: signals.append((pid, sent_signal)))
+
+    cli._terminate_worker_tree(RunningWorker())
+
+    assert signals == [(4312, cli.signal.SIGTERM), (4312, cli.signal.SIGKILL)]
 
 
 def test_browser_command_starts_local_server(monkeypatch) -> None:

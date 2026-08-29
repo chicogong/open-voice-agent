@@ -102,8 +102,12 @@ uv run ova quickstart --golden-run --json
 The timeout includes provider construction and warmup, bundled PCM input,
 streaming ASR, LLM, TTS, software playback acknowledgement, and writing a
 decodable output WAV. The CLI enforces the wall-clock budget around a worker
-process, including synchronous provider construction and model loading. A timeout, empty transcript or response, missing audio,
-or incomplete playback accounting exits non-zero. The JSON records `ready_ms`,
+process, including synchronous provider construction and model loading. A
+timeout, empty transcript or response, missing audio, or incomplete playback
+accounting exits non-zero. On POSIX the worker owns a new process group that is
+terminated as a unit; on Windows the CLI requests a tree termination and falls
+back to terminating the direct worker. An external Ollama service started before
+the command is deliberately outside this ownership boundary. The JSON records `ready_ms`,
 `turn_ms`, and `total_ms`; retain cache warmth and hardware beside any result.
 This gate does not access a microphone or prove physical speaker playback,
 echo behavior, or audible barge-in.
