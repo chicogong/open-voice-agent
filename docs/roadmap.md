@@ -102,7 +102,7 @@ exists; real-device coverage and operational gates do not.
 - [ ] add packet delay, jitter, half-close, disconnect, slow-provider, and slow-playback fault injection;
 - [x] add a fast 100-round single-session task-leak gate;
 - [ ] add a 30-minute wall-clock single-session endurance gate;
-- [ ] add a bounded 50-session fake-provider concurrency gate and task-growth assertion;
+- [x] add a bounded 50-session fake-provider concurrency gate and task-growth assertion;
 - [ ] define release thresholds for false start, miss, endpoint P95, stale output, and task leaks.
 
 Acceptance:
