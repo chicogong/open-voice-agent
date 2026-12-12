@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="dark">
+    <meta name="color-scheme" content="light">
     <title>Open Voice Agent · 本地语音对话</title>
     <link rel="stylesheet" href="/assets/styles.css">
   </head>
@@ -12,17 +12,21 @@
       <header class="app-bar">
         <a class="brand" href="/" aria-label="Open Voice Agent 首页">
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span><strong>Open Voice Agent</strong><small>Local conversation</small></span>
+          <span><strong>Open Voice Agent</strong><small>LOCAL VOICE RUNTIME</small></span>
         </a>
-        <div class="local-badge"><span aria-hidden="true"></span>只在这台设备运行</div>
+        <div class="local-badge"><span aria-hidden="true"></span>本机运行 · 音频不离端</div>
       </header>
 
       <section class="conversation" aria-labelledby="conversationTitle">
         <div class="agent-row">
-          <div class="agent-avatar" aria-hidden="true">N</div>
-          <div><p>Nova</p><span>你的本地语音助理</span></div>
+          <div class="agent-avatar" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path d="M4 10v0M7.5 6.5v7M11 4.5v11M14.5 7.5v5M17.5 10v0"/>
+            </svg>
+          </div>
+          <div class="agent-meta"><p>Nova</p><span>实时语音对话工作台</span></div>
           <div id="demoNotice" class="demo-notice" data-testid="mock-notice" hidden>
-            <strong>Mock 演示</strong><span>固定转写与合成音，不调用真实 Provider</span>
+            <strong>演示模式</strong><span>使用内置示例转写与合成音</span>
           </div>
           <div class="connection" aria-live="polite">
             <span class="connection-dot" aria-hidden="true"></span>
@@ -31,15 +35,18 @@
         </div>
 
         <div class="voice-stage">
+          <div class="stage-heading">
+            <p id="stateKicker" class="state-kicker">安静等待</p>
+            <h1 id="conversationTitle">和 Nova 开始对话</h1>
+            <p id="instruction" class="conversation-hint">点击“开始对话”直接说话，连接保持期间支持随时打断与连续追问；也可用示例音频验证完整链路。</p>
+          </div>
+
           <div class="voice-orb" aria-hidden="true">
             <div class="orbit orbit-one"></div>
             <div class="orbit orbit-two"></div>
-            <canvas id="waveform" width="720" height="220"></canvas>
             <span class="orb-core"></span>
+            <canvas id="waveform" width="720" height="220"></canvas>
           </div>
-          <p id="stateKicker" class="state-kicker">安静等待</p>
-          <h1 id="conversationTitle">和 Nova 说句话</h1>
-          <p id="instruction" class="conversation-hint">点“开始对话”直接说话；连接保持期间可以连续追问。也可以反复输入音频做多轮测试。</p>
         </div>
 
         <div class="live-captions" aria-label="实时对话字幕">
@@ -58,7 +65,7 @@
         <p id="errorMessage" class="error" role="alert"></p>
 
         <details class="conversation-history">
-          <summary>查看本次对话</summary>
+          <summary>查看本次对话记录</summary>
           <div class="history-grid">
             <section aria-labelledby="transcriptTitle"><h2 id="transcriptTitle">你说过</h2><div id="transcriptList" class="transcript-list" aria-label="最终转写记录"></div></section>
             <section aria-labelledby="assistantTitle"><h2 id="assistantTitle">Nova 回答</h2><div id="assistantList" class="transcript-list" aria-label="最终回答记录"></div></section>
@@ -67,7 +74,7 @@
       </section>
 
       <details class="developer-lab" id="developerLab">
-        <summary><span><strong>Developer Lab</strong><small>模型、音频与延迟诊断</small></span><span class="lab-summary-state">按需展开</span></summary>
+        <summary><span><strong>Developer Lab</strong><small>VAD、ASR / LLM / TTS 状态与端到端延迟诊断</small></span><span class="lab-summary-state">按需展开</span></summary>
         <div class="lab-body">
           <div class="status-cluster" aria-label="本地能力状态">
             <span id="asrStatus" class="asr-status">ASR 未连接</span><span id="llmStatus" class="asr-status">LLM 未连接</span><span id="ttsStatus" class="asr-status">TTS 未连接</span>
