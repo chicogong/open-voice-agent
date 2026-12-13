@@ -27,6 +27,12 @@ const elements = {
   llmLatency: document.querySelector("#llmLatency"),
   ttsLatency: document.querySelector("#ttsLatency"),
   playbackLatency: document.querySelector("#playbackLatency"),
+  latencyTotal: document.querySelector("#latencyTotal"),
+  segAsr: document.querySelector("#segAsr"),
+  segLlm: document.querySelector("#segLlm"),
+  segTts: document.querySelector("#segTts"),
+  segPlay: document.querySelector("#segPlay"),
+  bargeInCount: document.querySelector("#bargeInCount"),
   errors: document.querySelector("#errorMessage"),
   events: document.querySelector("#eventList"),
   canvas: document.querySelector("#waveform"),
@@ -50,6 +56,7 @@ let stopping = false;
 let inputGeneration = 0;
 let fileSessionActive = false;
 let audioPumping = false;
+let bargeInTotal = 0;
 let waveform = new Float32Array(512);
 const playbackSources = new Map();
 const playbackNextTime = new Map();
@@ -265,6 +272,16 @@ function handleServerMessage(message) {
     }
   } else if (message.type === "assistant_cancelled") {
     cancelPlayback(message.turn_id);
+    bargeInTotal += 1;
+    if (elements.bargeInCount) {
+      elements.bargeInCount.textContent = `打断 ${bargeInTotal} 次`;
+      elements.bargeInCount.classList.add("active");
+    }
+    elements.events.querySelector(".empty-event")?.remove();
+    const item = document.createElement("li");
+    item.className = "event-bargein";
+    item.innerHTML = `<time>TURN ${message.turn_id}</time><strong>用户打断 (Barge-in)</strong><span>已取消当前生成与播放</span>`;
+    elements.events.prepend(item);
     elements.llmStatus.textContent = "已被新语音打断";
     if (elements.ttsStatus.classList.contains("enabled")) elements.ttsStatus.textContent = "播放已打断";
     elements.liveAssistant.textContent = "已停止上一轮回答，正在听你说…";
@@ -287,6 +304,25 @@ function handleServerMessage(message) {
     elements.llmLatency.textContent = format(duration.llm_ttft_ms);
     elements.ttsLatency.textContent = format(duration.tts_first_audio_ms);
     elements.playbackLatency.textContent = format(duration.playback_start_ms);
+    const vals = [
+      Math.max(0, Number.isFinite(duration.asr_finalize_ms) ? duration.asr_finalize_ms : 0),
+      Math.max(0, Number.isFinite(duration.llm_ttft_ms) ? duration.llm_ttft_ms : 0),
+      Math.max(0, Number.isFinite(duration.tts_first_audio_ms) ? duration.tts_first_audio_ms : 0),
+      Math.max(0, Number.isFinite(duration.playback_start_ms) ? duration.playback_start_ms : 0),
+    ];
+    const total = vals.reduce((acc, v) => acc + v, 0);
+    if (elements.latencyTotal) {
+      elements.latencyTotal.textContent = total > 0 ? `总计 ${format(total)}` : "—";
+    }
+    const segs = [elements.segAsr, elements.segLlm, elements.segTts, elements.segPlay];
+    let offset = 0;
+    segs.forEach((seg, idx) => {
+      if (!seg) return;
+      const w = total > 0 ? (vals[idx] / total) * 100 : 0;
+      seg.setAttribute("x", offset.toFixed(2));
+      seg.setAttribute("width", w.toFixed(2));
+      offset += w;
+    });
   } else if (message.type === "stopped") {
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
     cleanup("已停止");

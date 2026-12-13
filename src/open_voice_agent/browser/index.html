@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <title>Open Voice Agent · 本地语音对话</title>
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/assets/styles.css">
   </head>
   <body data-voice-state="idle" data-demo-mode="false">
@@ -77,8 +78,27 @@
         <summary><span><strong>Developer Lab</strong><small>VAD、ASR / LLM / TTS 状态与端到端延迟诊断</small></span><span class="lab-summary-state">按需展开</span></summary>
         <div class="lab-body">
           <div class="status-cluster" aria-label="本地能力状态">
-            <span id="asrStatus" class="asr-status">ASR 未连接</span><span id="llmStatus" class="asr-status">LLM 未连接</span><span id="ttsStatus" class="asr-status">TTS 未连接</span>
+            <span id="asrStatus" class="asr-status">ASR 未连接</span><span id="llmStatus" class="asr-status">LLM 未连接</span><span id="ttsStatus" class="asr-status">TTS 未连接</span><span id="bargeInCount" class="asr-status bargein-pill">打断 0 次</span>
           </div>
+          <section class="latency-card" aria-label="端到端延迟拆解">
+            <div class="latency-head">
+              <strong>端到端延迟拆解</strong>
+              <span id="latencyTotal" class="latency-total">等待首轮对话</span>
+            </div>
+            <svg class="latency-svg" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="ASR、LLM、TTS 与播放延迟占比条">
+              <rect class="seg-track" x="0" y="0" width="100" height="8" rx="4"></rect>
+              <rect id="segAsr" class="seg-asr" x="0" y="0" width="0" height="8"></rect>
+              <rect id="segLlm" class="seg-llm" x="0" y="0" width="0" height="8"></rect>
+              <rect id="segTts" class="seg-tts" x="0" y="0" width="0" height="8"></rect>
+              <rect id="segPlay" class="seg-play" x="0" y="0" width="0" height="8"></rect>
+            </svg>
+            <div class="latency-legend">
+              <span><i class="dot-asr"></i>ASR 收尾</span>
+              <span><i class="dot-llm"></i>LLM 首字</span>
+              <span><i class="dot-tts"></i>TTS 首帧</span>
+              <span><i class="dot-play"></i>浏览器开播</span>
+            </div>
+          </section>
           <dl class="metrics" aria-label="流式音频指标">
             <div><dt>输入采样率</dt><dd id="sampleRate">—</dd></div><div><dt>已处理音频</dt><dd id="duration">0.00 s</dd></div><div><dt>声学状态</dt><dd id="vadState">idle</dd></div><div><dt>输入电平</dt><dd id="energy">— dBFS</dd></div><div><dt>语音概率</dt><dd id="probability">0.000</dd></div>
           </dl>

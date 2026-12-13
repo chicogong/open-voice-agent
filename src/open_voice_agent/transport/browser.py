@@ -317,6 +317,7 @@ def create_browser_app(
             "app.js": "application/javascript",
             "audio-worklet.js": "application/javascript",
             "styles.css": "text/css",
+            "favicon.svg": "image/svg+xml",
             "sample-question.wav": "audio/wav",
         }
         if name not in allowed:
