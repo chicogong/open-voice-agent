@@ -14,6 +14,7 @@ from open_voice_agent.runtime.events import (
     SessionEvent,
     SessionLifecycleEvent,
     TurnCancelledEvent,
+    TurnDecisionEvent,
     TurnLatencyEvent,
     TurnPolicyRejectedEvent,
     TurnStateEvent,
@@ -196,6 +197,29 @@ class ErrorMessage:
 
 
 @dataclass(frozen=True, slots=True)
+class TurnDecisionMessage:
+    action: str
+    reason: str
+    engine: str
+    decided_at_ms: int
+    is_current: bool
+    turn_id: int | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "type": "turn_decision",
+            "action": self.action,
+            "reason": self.reason,
+            "engine": self.engine,
+            "decided_at_ms": self.decided_at_ms,
+            "is_current": self.is_current,
+        }
+        if self.turn_id is not None:
+            payload["turn_id"] = self.turn_id
+        return payload
+
+
+@dataclass(frozen=True, slots=True)
 class StoppedMessage:
     processed_frames: int
     audio_duration_ms: int
@@ -215,6 +239,7 @@ ServerMessage: TypeAlias = (
     | AudioFrameMessage
     | PlaybackStateMessage
     | LatencyMessage
+    | TurnDecisionMessage
     | ErrorMessage
     | StoppedMessage
 )
@@ -247,6 +272,15 @@ def session_event_to_browser_message(event: SessionEvent) -> ServerMessage | Non
         return ErrorMessage(message=event.message, stage=event.stage.value)
     if isinstance(event, TurnCancelledEvent):
         return AssistantCancelledMessage(event.turn_id, event.reason)
+    if isinstance(event, TurnDecisionEvent):
+        return TurnDecisionMessage(
+            action=event.action,
+            reason=event.reason,
+            engine=event.engine,
+            decided_at_ms=event.decided_at_ms,
+            is_current=event.is_current,
+            turn_id=event.turn_id,
+        )
     if isinstance(
         event,
         (SessionLifecycleEvent, TurnStateEvent, TurnPolicyRejectedEvent),

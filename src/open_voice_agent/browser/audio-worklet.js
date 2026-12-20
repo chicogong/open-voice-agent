@@ -1,7 +1,8 @@
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.chunk = new Int16Array(2048);
+    // 1024 samples (~21.3ms at 48kHz) halves capture buffering vs 2048 (~42.7ms).
+    this.chunk = new Int16Array(1024);
     this.offset = 0;
     this.running = true;
     this.port.onmessage = (event) => {
@@ -32,7 +33,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       if (this.offset === this.chunk.length) {
         const completed = this.chunk;
         this.port.postMessage(completed.buffer, [completed.buffer]);
-        this.chunk = new Int16Array(2048);
+        this.chunk = new Int16Array(1024);
         this.offset = 0;
       }
     }

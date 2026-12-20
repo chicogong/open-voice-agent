@@ -5,9 +5,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from open_voice_agent.asr.model import (
+    AsyncStreamingAsr,
+    AsyncStreamingAsrProvider,
     StreamingAsr,
     StreamingAsrFactoryAdapter,
     StreamingAsrProvider,
+    ThreadedAsyncAsrAdapter,
     TranscriptUpdate,
 )
 from open_voice_agent.asr.model_store import (
@@ -37,16 +40,20 @@ def __getattr__(name: str) -> object:
         return getattr(evaluation, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
+
 __all__ = [
     "X_ASR_ARCHIVE_SHA256",
     "X_ASR_VERSION",
     "AsrValidationReport",
+    "AsyncStreamingAsr",
+    "AsyncStreamingAsrProvider",
     "RealtimeAsrValidationReport",
     "SherpaOnnxRecognizer",
     "SherpaOnnxStreamingAsr",
     "StreamingAsr",
     "StreamingAsrFactoryAdapter",
     "StreamingAsrProvider",
+    "ThreadedAsyncAsrAdapter",
     "TranscriptUpdate",
     "XAsrModelFiles",
     "ensure_x_asr_model",

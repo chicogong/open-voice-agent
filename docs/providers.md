@@ -40,6 +40,7 @@ remote provider has a native cancellation API.
 | `FfVoiceLiveAsr` | ASR | streaming PCM | partial + final | cooperative compute abort | constructor load, sequential reuse | no | backend-specific | auto/zh/en, 16kHz |
 | `FakeLLM` | LLM | final transcript | streaming text | cooperative | no | no | no | unspecified |
 | `OllamaStreamingLlm` | LLM | final transcript | streaming text | cooperative HTTP close | yes | no | token/timing | model-dependent |
+| `OpenAICompatibleLlm` | LLM | final transcript / history | streaming SSE text | cooperative stream close (`aclose`) | no | no | token/timing | endpoint-dependent |
 | `FakeTTS` | TTS | text chunk | audio frame | cooperative | no | no | no | 24kHz |
 | `KokoroStreamingTts` | TTS | text chunk | callback PCM frames | cooperative stop event | constructor load | no | no | zh/en, 24kHz |
 | `FlowTtsBufferedProvider` | TTS | text chunk | buffered PCM frames | none during HTTP request | no | no | no | zh/en/ja/ko, 24kHz |
@@ -77,15 +78,13 @@ single-sample software evidence, not a microphone benchmark or a P50/P95 claim.
 
 ## Contracts
 
-- `UtteranceASRProvider` is the explicit batch boundary used by the current
-  deterministic `SessionRuntime`.
-- `StreamingAsrProvider` creates one isolated incremental ASR stream per utterance.
-- `LLMProvider` streams text chunks.
-- `TTSProvider` streams acknowledgeable `AudioFrame` values.
+- `UtteranceASRProvider` is the explicit batch boundary used by the deterministic `SessionRuntime`.
+- `StreamingAsrProvider` and `AsyncStreamingAsrProvider` (with `ThreadedAsyncAsrAdapter`) create one isolated incremental ASR stream per utterance.
+- `LLMProvider` and `ConversationalLLMProvider` stream text chunks.
+- `TTSProvider` and `StreamingInputTTSProvider` stream acknowledgeable `AudioFrame` values.
+- `RealtimeSpeechProvider` defines the native bidirectional Speech-to-Speech session boundary.
+- `TurnDecisionEngine` gates backchannels, echo, and deliberate barge-in.
 - `WarmableProvider` and `AsyncCloseableProvider` are optional lifecycle protocols.
-
-`ASRProvider` remains a compatibility alias for `UtteranceASRProvider`. New live
-pipeline code should not use that ambiguous name.
 
 ## Custom LLM example
 

@@ -27,10 +27,18 @@ from open_voice_agent.diagnostics import (
     format_doctor_report,
     run_local_doctor,
 )
-from open_voice_agent.evaluation import load_replay_manifest, verify_replay_audio
+from open_voice_agent.evaluation import (
+    ScenarioBenchmarkConfig,
+    format_benchmark_json,
+    format_benchmark_markdown,
+    load_replay_manifest,
+    run_scenario_benchmark,
+    verify_replay_audio,
+)
 from open_voice_agent.runtime.events import RoundState
 from open_voice_agent.runtime.session import SessionRuntime
 from open_voice_agent.testing import CollectingAudioSink, FakeASR, FakeLLM, FakeTTS
+from open_voice_agent.transport.config import BrowserServerConfig
 from open_voice_agent.vad import (
     COMPARISON_PROFILES,
     SileroVadOnnx,
@@ -139,19 +147,36 @@ def build_parser() -> argparse.ArgumentParser:
     browser_parser.add_argument("--port", type=int, default=8765)
     browser_parser.add_argument(
         "--mock",
+        "--demo",
+        dest="mock",
         action="store_true",
         help="run an explicit zero-download demo without credentials or external APIs",
     )
     browser_parser.add_argument("--model", type=Path)
     browser_parser.add_argument("--asr", action="store_true", help="enable the pinned local streaming ASR model")
     browser_parser.add_argument("--asr-model-dir", type=Path)
-    browser_parser.add_argument("--llm", action="store_true", help="enable streaming responses through local Ollama")
+    browser_parser.add_argument("--llm", action="store_true", help="enable streaming LLM responses")
+    browser_parser.add_argument(
+        "--llm-provider",
+        choices=("ollama", "openai"),
+        default="ollama",
+        help="LLM backend: local Ollama or any OpenAI-compatible SSE endpoint",
+    )
     browser_parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    browser_parser.add_argument("--llm-base-url", help="base URL for --llm-provider openai")
+    browser_parser.add_argument("--llm-api-key", help="API key for --llm-provider openai (defaults to env)")
     browser_parser.add_argument("--llm-model", default="qwen3:4b-instruct")
     browser_parser.add_argument("--tts", action="store_true", help="enable local Kokoro synthesis and browser playback")
     browser_parser.add_argument("--tts-model-dir", type=Path)
     browser_parser.add_argument("--tts-speaker", type=int, default=30)
     browser_parser.add_argument("--tts-speed", type=float, default=1.0)
+    browser_parser.add_argument(
+        "--no-smart-turn",
+        dest="smart_turn",
+        action="store_false",
+        default=True,
+        help="disable TurnDecisionEngine backchannel/barge-in gating during assistant playback",
+    )
     asr_parser = subparsers.add_parser("asr", help="download and validate a streaming ASR model")
     asr_commands = asr_parser.add_subparsers(dest="asr_command", required=True)
     asr_download = asr_commands.add_parser("download", help="download the pinned X-ASR model")
@@ -223,6 +248,32 @@ def build_parser() -> argparse.ArgumentParser:
         "check", help="validate manifest provenance and every audio checksum"
     )
     replay_check.add_argument("manifest", type=Path)
+    bench_parser = subparsers.add_parser(
+        "bench",
+        help="run multi-turn barge-in, backchannel, and fault-injection benchmarks",
+    )
+    bench_parser.add_argument(
+        "--suite",
+        choices=("default", "barge-in-stress", "fault-injection"),
+        default="default",
+    )
+    bench_parser.add_argument("--runs", type=int, default=3)
+    bench_parser.add_argument(
+        "--tts-mode",
+        choices=("sentence", "streaming"),
+        default="sentence",
+    )
+    bench_parser.add_argument(
+        "--provider",
+        choices=("mock", "ollama"),
+        default="mock",
+    )
+    bench_parser.add_argument("--ollama-url", default=RECOMMENDED_OLLAMA_URL)
+    bench_parser.add_argument("--llm-model", default=RECOMMENDED_LLM_MODEL)
+    bench_parser.add_argument("--llm-chunk-delay-ms", type=int, default=8)
+    bench_parser.add_argument("--tts-frame-delay-ms", type=int, default=12)
+    bench_parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    bench_parser.add_argument("--output", type=Path, help="optional file path to write the report")
     return parser
 
 
@@ -335,38 +386,10 @@ def run_vad_benchmark(
     return result
 
 
-def run_browser(
-    host: str,
-    port: int,
-    model_path: Path | None,
-    asr_model_dir: Path | None,
-    enable_asr: bool,
-    enable_llm: bool,
-    ollama_url: str,
-    llm_model: str,
-    enable_tts: bool,
-    tts_model_dir: Path | None,
-    tts_speaker: int,
-    tts_speed: float,
-    demo_mode: bool = False,
-) -> None:
+def run_browser(config: BrowserServerConfig) -> None:
     from open_voice_agent.transport import run_browser_server
 
-    run_browser_server(
-        host,
-        port,
-        model_path,
-        asr_model_dir,
-        enable_asr=enable_asr,
-        enable_llm=enable_llm,
-        ollama_url=ollama_url,
-        llm_model=llm_model,
-        enable_tts=enable_tts,
-        tts_model_dir=tts_model_dir,
-        tts_speaker=tts_speaker,
-        tts_speed=tts_speed,
-        demo_mode=demo_mode,
-    )
+    run_browser_server(config)
 
 
 async def run_llm_validation(prompt: str, ollama_url: str, model: str) -> dict[str, Any]:
@@ -498,19 +521,18 @@ def main() -> None:
             raise SystemExit(1)
         print(f"Open http://{RECOMMENDED_HOST}:{RECOMMENDED_PORT} and select Start listening.")
         run_browser(
-            RECOMMENDED_HOST,
-            RECOMMENDED_PORT,
-            None,
-            None,
-            True,
-            True,
-            RECOMMENDED_OLLAMA_URL,
-            RECOMMENDED_LLM_MODEL,
-            True,
-            None,
-            RECOMMENDED_TTS_SPEAKER,
-            RECOMMENDED_TTS_SPEED,
-            False,
+            BrowserServerConfig(
+                host=RECOMMENDED_HOST,
+                port=RECOMMENDED_PORT,
+                enable_asr=True,
+                enable_llm=True,
+                ollama_url=RECOMMENDED_OLLAMA_URL,
+                llm_model=RECOMMENDED_LLM_MODEL,
+                enable_tts=True,
+                tts_speaker=RECOMMENDED_TTS_SPEAKER,
+                tts_speed=RECOMMENDED_TTS_SPEED,
+                smart_turn=True,
+            )
         )
     elif args.command == "quickstart":
         from open_voice_agent.golden_run import bundled_sample_path
@@ -548,19 +570,25 @@ def main() -> None:
         ):
             raise SystemExit("--mock cannot be combined with model or provider options")
         run_browser(
-            args.host,
-            args.port,
-            args.model,
-            args.asr_model_dir,
-            args.asr,
-            args.llm,
-            args.ollama_url,
-            args.llm_model,
-            args.tts,
-            args.tts_model_dir,
-            args.tts_speaker,
-            args.tts_speed,
-            args.mock,
+            BrowserServerConfig(
+                host=args.host,
+                port=args.port,
+                model_path=args.model,
+                asr_model_dir=args.asr_model_dir,
+                enable_asr=args.asr,
+                enable_llm=args.llm,
+                llm_provider=args.llm_provider,
+                ollama_url=args.ollama_url,
+                llm_base_url=args.llm_base_url,
+                llm_api_key=args.llm_api_key,
+                llm_model=args.llm_model,
+                enable_tts=args.tts,
+                tts_model_dir=args.tts_model_dir,
+                tts_speaker=args.tts_speaker,
+                tts_speed=args.tts_speed,
+                smart_turn=args.smart_turn,
+                demo_mode=args.mock,
+            )
         )
     elif args.command == "asr" and args.asr_command == "download":
         from open_voice_agent.asr.model_store import ensure_x_asr_model
@@ -606,3 +634,26 @@ def main() -> None:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.command == "replay" and args.replay_command == "check":
         print(json.dumps(run_replay_manifest_check(args.manifest), ensure_ascii=False, indent=2))
+    elif args.command == "bench":
+        config = ScenarioBenchmarkConfig(
+            suite=args.suite,
+            runs=args.runs,
+            tts_mode=args.tts_mode,
+            llm_chunk_delay_ms=args.llm_chunk_delay_ms,
+            tts_frame_delay_ms=args.tts_frame_delay_ms,
+            provider=args.provider,
+            ollama_url=args.ollama_url,
+            llm_model=args.llm_model,
+        )
+        summary = asyncio.run(run_scenario_benchmark(config))
+        rendered = format_benchmark_json(summary) if args.json else format_benchmark_markdown(summary)
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(rendered, encoding="utf-8")
+        print(rendered, end="")
+        if not summary.passed:
+            raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

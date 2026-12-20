@@ -75,7 +75,7 @@ def bindings(
             LifecycleProvider(stage, events, close_error=close_errors.get(stage)),
             owned=owned,
         )
-        for stage in ProviderStage
+        for stage in (ProviderStage.ASR, ProviderStage.LLM, ProviderStage.TTS)
     )
 
 

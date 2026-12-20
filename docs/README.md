@@ -1,61 +1,53 @@
 # Documentation
 
-This directory is the technical source of truth for Open Voice Agent. Start
-with the path that matches the work you want to do; do not read every document
-in order.
+This directory is the technical and strategic source of truth for Open Voice
+Agent. Pick the layer that matches what you need.
 
 ## Choose a path
 
 | I want to... | Start here | Then read |
 | --- | --- | --- |
+| try the 10-line Python API or local browser UI | [Project README](../README.md) | [API design](api-design.md), [Testing](testing.md) |
 | complete a first physical conversation | [15-minute path](first-conversation.md) | [Testing](testing.md), [Security](../SECURITY.md) |
-| run or customize the local voice cascade | [Project README](../README.md) | [Testing](testing.md), [Security](../SECURITY.md) |
-| understand turn ownership and interruption | [Architecture](architecture.md) | [Protocol](protocol.md), [Latency](latency-validation.md) |
-| build or replace a provider | [Provider contracts](providers.md) | [API design](api-design.md), [Contributing](../CONTRIBUTING.md) |
-| change VAD or endpoint behavior | [VAD validation](vad-validation.md) | [Control corpus](vad-corpus.md), [Replay](replay.md) |
-| reproduce ASR, LLM, or TTS evidence | [Testing](testing.md) | [ASR](asr-validation.md), [LLM](llm-validation.md), [TTS](tts-validation.md) |
-| see what is implemented next | [Roadmap](roadmap.md) | [API design](api-design.md) |
-| compare related open-source projects | [Open-source landscape](open-source-landscape.md) | [Provider resources](resources.md) |
+| understand turn ownership, barge-in, and Smart Turn | [Architecture](architecture.md) | [TurnPilot integration & benchmarks](turnpilot-integration-and-benchmarks.md), [Protocol](protocol.md) |
+| build or swap an ASR / LLM / TTS / Turn provider | [Provider contracts](providers.md) | [API design](api-design.md), [Contributing](../CONTRIBUTING.md) |
+| run multi-turn barge-in, backchannel, or VAD benchmarks | [Testing](testing.md) | [Replay](replay.md), [VAD validation](vad-validation.md) |
 
 ## Authority and freshness
 
-- Executable code and contract tests win when prose disagrees with behavior.
-- [Roadmap](roadmap.md) is the only canonical feature backlog. Other documents
-  may explain a missing capability but should link to the roadmap instead of
-  maintaining a second TODO list.
-- Validation documents record named evidence and its limits. A historical
-  result is not proof that a later commit, model, machine, or physical device
-  still behaves the same way.
-- `README.md` and `README.zh-CN.md` are equal user entrypoints. Technical
-  documents are currently canonical in English to keep contract details from
-  drifting across multiple copies.
+- Executable code and contract tests win whenever prose disagrees with behavior.
+- [Roadmap](roadmap.md) is the single canonical feature backlog.
+- Validation documents record named evidence and its limits; synthetic or
+  browser results never substitute for physical-device validation.
+- `README.md` and `README.zh-CN.md` are equal user entrypoints; technical docs
+  under `docs/` stay canonical in English to avoid drift.
 
-## Document map
+## Four-layer document map
 
-### Runtime and interfaces
+### 1. Strategy and roadmap
 
-- [Architecture](architecture.md) — ownership, state, rounds, VAD, and browser input.
-- [API design](api-design.md) — current callable surfaces and the target stable facade.
-- [API compatibility](api-compatibility.md) — supported imports, `0.x` change rules, and current aliases.
+- [Open-source landscape (2026)](open-source-landscape.md) — comparison with LiveKit Agents, Pipecat, FastRTC, HF speech-to-speech, TEN, and evaluation suites.
+- [Roadmap](roadmap.md) — M0–M5 milestones, current status, and release gates.
+- [30-day decision memo](30-day-decision-memo.md) — historical investment framing.
+- [Provider and model resources](resources.md) — candidate models and provenance notes.
+
+### 2. Runtime, API, and protocol
+
+- [Architecture](architecture.md) — ownership, round state machine, VAD, and browser input.
+- [API design](api-design.md) — canonical public surfaces (`VoiceAgent`, `AgentSession`, `BrowserServerConfig`, `TurnDecisionEngine`, `OpenAICompatibleLlm`).
+- [API compatibility](api-compatibility.md) — `0.x` change rules and removed pre-alpha shims.
 - [Protocol](protocol.md) — browser WebSocket v1 messages and ordering rules.
-- [Provider contracts](providers.md) — capabilities, lifecycle, and adapter rules.
+- [Provider contracts](providers.md) — capabilities, lifecycle, streaming ASR/TTS, and S2S protocols.
+- [TurnPilot integration & benchmarks](turnpilot-integration-and-benchmarks.md) — `TurnDecisionEngine` architecture and benchmark design.
 
-### Evaluation and evidence
+### 3. Testing, replay, and benchmarks
 
-- [15-minute physical conversation](first-conversation.md) — fixed profile,
-  timing, device routes, barge-in, redaction, and recovery contract.
-- [Physical acceptance HOLD](evidence/physical-acceptance-hold.md) — verified
-  local evidence, environment blockers, and the remaining manual rerun gate.
-- [Testing](testing.md) — CI, unit, model, browser, device, endurance, and quality gates.
-- [Replay](replay.md) — corpus manifest and deterministic execution.
-- [VAD validation](vad-validation.md) and [VAD corpus](vad-corpus.md).
-- [ASR](asr-validation.md), [LLM](llm-validation.md), [TTS](tts-validation.md),
-  [browser](browser-validation.md), and [latency](latency-validation.md) validation.
+- [Testing](testing.md) — CI, unit, model, browser, `ova bench`, endurance, and quality gates.
+- [Replay](replay.md) — corpus manifest schema and deterministic execution.
+- [15-minute physical conversation](first-conversation.md) — fixed profile, device routes, barge-in, and recovery contract.
+- [Physical acceptance HOLD](evidence/physical-acceptance-hold.md) — verified local evidence and remaining manual rerun gate.
 
-### Planning and research
+### 4. Stage validation evidence
 
-- [Roadmap](roadmap.md) — current priorities, milestones, TODOs, and release gates.
-- [30-day decision memo](30-day-decision-memo.md) — mutually exclusive options
-  for the next investment; decision input, not an approved backlog.
-- [Open-source landscape](open-source-landscape.md) — architectural comparisons.
-- [Provider resources](resources.md) — candidate implementations and provenance notes.
+- [VAD validation](vad-validation.md) and [VAD control corpus](vad-corpus.md).
+- [ASR](asr-validation.md), [LLM](llm-validation.md), [TTS](tts-validation.md), [browser](browser-validation.md), and [latency](latency-validation.md) validation.

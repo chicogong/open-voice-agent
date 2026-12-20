@@ -6,7 +6,13 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 
-from open_voice_agent.asr.model import StreamingAsr, StreamingAsrProvider, TranscriptUpdate
+from open_voice_agent.asr.model import (
+    AsyncStreamingAsr,
+    AsyncStreamingAsrProvider,
+    StreamingAsr,
+    StreamingAsrProvider,
+    TranscriptUpdate,
+)
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.config import (
     AgentProviders,
@@ -23,6 +29,7 @@ from open_voice_agent.runtime.events import (
     SessionLifecycleEvent,
     SessionLifecycleState,
     TurnCancelledEvent,
+    TurnDecisionEvent,
     TurnPolicyAction,
     TurnPolicyRejectedEvent,
     TurnStateEvent,
@@ -38,15 +45,21 @@ from open_voice_agent.runtime.providers import (
     ConversationTurn,
     LLMProvider,
     ProviderStage,
+    StreamingInputTTSProvider,
+    StreamingTtsStream,
     TTSProvider,
 )
 from open_voice_agent.runtime.round_controller import RoundController
+from open_voice_agent.runtime.turn_bridge import (
+    LocalRuleTurnEngine,
+    TurnAction,
+    TurnDecisionEngine,
+    TurnDirective,
+)
 from open_voice_agent.tts.sentences import SentenceBuffer
 from open_voice_agent.vad.frame import PcmFrame
 
 SessionEventSink = Callable[[SessionEvent], Awaitable[None]]
-# Compatibility alias for the pre-alpha name. This is one sink, not a bus.
-SessionEmitter = SessionEventSink
 AudioEmitter = Callable[[AudioFrame], Awaitable[None]]
 RoundIdFactory = Callable[[int], str]
 
@@ -165,8 +178,8 @@ class AgentSession:
         *,
         llm: LLMProvider | None,
         emit: SessionEventSink,
-        asr: StreamingAsrProvider | None = None,
-        tts: TTSProvider | None = None,
+        asr: StreamingAsrProvider | AsyncStreamingAsrProvider | None = None,
+        tts: TTSProvider | StreamingInputTTSProvider | None = None,
         emit_audio: AudioEmitter | None = None,
         own_providers: bool = False,
         provider_lifecycle: ProviderLifecycleManager | None = None,
@@ -174,6 +187,7 @@ class AgentSession:
         latency: TurnLatencyTracker | None = None,
         round_id_factory: RoundIdFactory | None = None,
         turn_policy: TurnPolicy | None = None,
+        turn_engine: TurnDecisionEngine | None = None,
         event_privacy: SessionEventPrivacy | None = None,
         conversation_history_turns: int = 6,
     ) -> None:
@@ -197,6 +211,8 @@ class AgentSession:
         self._emit_audio = emit_audio
         self._latency = latency or TurnLatencyTracker()
         self.turn_policy = turn_policy or TurnPolicy()
+        self._turn_engine = turn_engine
+        self._turn_engine_round_id: str | None = None
         self._round_id_factory = round_id_factory or (lambda turn_id: f"{session_id}:turn-{turn_id}")
         if provider_lifecycle is None:
             bindings = []
@@ -215,9 +231,12 @@ class AgentSession:
         self._next_turn_id = 1
         self._utterance_id = 0
         self._active_asr: StreamingAsr | None = None
+        self._active_async_asr: AsyncStreamingAsr | None = None
+        self._active_tts_stream: StreamingTtsStream | None = None
         self._pending_utterance_turn_id: int | None = None
         self._round_ids: dict[int, str] = {}
         self._turn_tasks: dict[int, asyncio.Task[None]] = {}
+        self._turn_transcripts: dict[int, str] = {}
         self._response_text: dict[int, str] = {}
         self._conversation_history: list[ConversationTurn] = []
         self._conversation_history_turns = conversation_history_turns
@@ -239,6 +258,7 @@ class AgentSession:
         close_provider_lifecycle: bool | None = None,
         latency: TurnLatencyTracker | None = None,
         round_id_factory: RoundIdFactory | None = None,
+        turn_engine: TurnDecisionEngine | None = None,
     ) -> AgentSession:
         """Construct a session without transport-specific provider arguments."""
         return cls(
@@ -254,6 +274,7 @@ class AgentSession:
             latency=latency,
             round_id_factory=round_id_factory,
             turn_policy=config.turn_policy,
+            turn_engine=turn_engine,
             event_privacy=config.event_privacy,
             conversation_history_turns=config.conversation_history_turns,
         )
@@ -263,6 +284,16 @@ class AgentSession:
         if self._task is None or self._task.done():
             return self._pending_utterance_turn_id
         return self._active_turn_id
+
+    @property
+    def is_assistant_speaking(self) -> bool:
+        active = self.controller.active_round
+        return active is not None and active.state is RoundState.SPEAKING
+
+    @property
+    def conversation_history(self) -> tuple[ConversationTurn, ...]:
+        """Confirmed conversation turns (including playout-reconciled interrupted turns)."""
+        return tuple(self._conversation_history)
 
     @property
     def is_closed(self) -> bool:
@@ -287,6 +318,83 @@ class AgentSession:
             raise RuntimeError("session is closed")
         await self.provider_lifecycle.warmup()
         await self._emit_ready()
+
+    async def evaluate_turn(
+        self,
+        *,
+        now_ms: int,
+        speech_active: bool,
+        echo_likely: bool = False,
+        transcript: str | None = None,
+        is_final: bool = False,
+        revision: int | None = None,
+        semantic_complete: float | None = None,
+        semantic_backchannel: float = 0.0,
+        semantic_clarification: float = 0.0,
+        input_backlogged: bool = False,
+        tool_running: bool = False,
+    ) -> TurnDirective:
+        """Feed causal observations to the TurnDecisionEngine and enforce safe host actions.
+
+        - ``BACKCHANNEL``, ``IGNORE``, and ``WAIT`` never interrupt active assistant playback.
+        - ``INTERRUPT`` cancels the active turn when permitted by ``turn_policy``.
+        """
+        if self._closed:
+            raise RuntimeError("session is closed")
+        engine = self._turn_engine
+        if engine is None:
+            engine = LocalRuleTurnEngine()
+            self._turn_engine = engine
+
+        active_turn_id = self.active_turn_id
+        active_round_id = (
+            self._round_id(active_turn_id) if active_turn_id is not None else f"{self.session_id}:idle"
+        )
+        if self._turn_engine_round_id != active_round_id:
+            engine.begin_turn(self.session_id, active_round_id, now_ms=now_ms)
+            self._turn_engine_round_id = active_round_id
+
+        engine.on_assistant_state(now_ms, speaking=self.is_assistant_speaking, tool_running=tool_running)
+        engine.on_vad(now_ms, speech_active=speech_active, echo_likely=echo_likely)
+        if transcript is not None:
+            engine.on_transcript(now_ms, transcript, is_final=is_final, revision=revision)
+        if semantic_complete is not None or semantic_backchannel > 0.0 or semantic_clarification > 0.0:
+            engine.on_semantic(
+                now_ms,
+                complete_probability=0.0 if semantic_complete is None else semantic_complete,
+                backchannel_probability=semantic_backchannel,
+                clarification_probability=semantic_clarification,
+            )
+
+        directive = engine.evaluate(now_ms, input_backlogged=input_backlogged)
+        await self._emit(
+            TurnDecisionEvent(
+                session_id=self.session_id,
+                action=directive.action.value,
+                reason=directive.reason,
+                engine=directive.engine,
+                decided_at_ms=directive.decided_at_ms,
+                is_current=directive.is_current,
+                turn_id=active_turn_id,
+                round_id=active_round_id if active_turn_id is not None else None,
+            )
+        )
+
+        if directive.action is TurnAction.INTERRUPT and active_turn_id is not None:
+            if not self.turn_policy.allow_speech_interruptions:
+                await self._emit(
+                    TurnPolicyRejectedEvent(
+                        session_id=self.session_id,
+                        action=TurnPolicyAction.SPEECH_INTERRUPTION,
+                        reason="speech interruptions are disabled by policy",
+                        turn_id=active_turn_id,
+                        round_id=active_round_id,
+                    )
+                )
+            else:
+                await self.interrupt(reason=directive.reason)
+
+        return directive
 
     async def start_turn(
         self,
@@ -329,6 +437,7 @@ class AgentSession:
         generation = self._generation
         resolved_round_id = round_id or self._round_ids.get(turn_id, self._round_id_factory(turn_id))
         self._round_ids[turn_id] = resolved_round_id
+        self._turn_transcripts[turn_id] = prompt
         self._response_text[turn_id] = ""
         active = self.controller.active_round
         if active is None:
@@ -421,8 +530,19 @@ class AgentSession:
         self.controller.transition(round_id, RoundState.TRANSCRIBING)
         await self._emit_turn_state(turn_id, round_id, RoundState.TRANSCRIBING)
         try:
-            self._active_asr = self._asr.create_stream()
-            transcripts = tuple(transcript for frame in pre_roll if (transcript := self._accept_asr(frame)) is not None)
+            if isinstance(self._asr, AsyncStreamingAsrProvider):
+                self._active_async_asr = await self._asr.open_stream()
+                collected: list[SessionTranscript] = []
+                for frame in pre_roll:
+                    transcript = await self._accept_asr_async(frame)
+                    if transcript is not None:
+                        collected.append(transcript)
+                transcripts = tuple(collected)
+            else:
+                self._active_asr = self._asr.create_stream()
+                transcripts = tuple(
+                    transcript for frame in pre_roll if (transcript := self._accept_asr(frame)) is not None
+                )
         except Exception as error:
             self._fail_asr(error)
             raise SessionProviderError(ProviderStage.ASR, error) from error
@@ -431,6 +551,26 @@ class AgentSession:
     def accept_audio(self, frame: PcmFrame) -> SessionTranscript | None:
         if self._closed:
             raise RuntimeError("session is closed")
+        if self._active_async_asr is not None:
+            raise RuntimeError("async ASR provider requires await session.accept_audio_async(frame)")
+        if self._active_asr is None:
+            return None
+        try:
+            return self._accept_asr(frame)
+        except Exception as error:
+            self._fail_asr(error)
+            raise SessionProviderError(ProviderStage.ASR, error) from error
+
+    async def accept_audio_async(self, frame: PcmFrame) -> SessionTranscript | None:
+        """Feed one canonical frame to either an async or sync streaming ASR provider."""
+        if self._closed:
+            raise RuntimeError("session is closed")
+        if self._active_async_asr is not None:
+            try:
+                return await self._accept_asr_async(frame)
+            except Exception as error:
+                self._fail_asr(error)
+                raise SessionProviderError(ProviderStage.ASR, error) from error
         if self._active_asr is None:
             return None
         try:
@@ -440,6 +580,8 @@ class AgentSession:
             raise SessionProviderError(ProviderStage.ASR, error) from error
 
     def finish_utterance(self) -> SessionTranscript | None:
+        if self._active_async_asr is not None:
+            raise RuntimeError("async ASR provider requires await session.finish_utterance_async()")
         stream = self._active_asr
         if stream is None:
             return None
@@ -449,11 +591,32 @@ class AgentSession:
         except Exception as error:
             self._fail_asr(error)
             raise SessionProviderError(ProviderStage.ASR, error) from error
+        return self._finalize_utterance_transcript(transcript)
+
+    async def finish_utterance_async(self) -> SessionTranscript | None:
+        """Finish either an async or sync streaming ASR utterance."""
+        async_stream = self._active_async_asr
+        if async_stream is not None:
+            self._active_async_asr = None
+            try:
+                transcript = self._session_transcript(await async_stream.finish())
+            except Exception as error:
+                self._fail_asr(error)
+                raise SessionProviderError(ProviderStage.ASR, error) from error
+            finally:
+                try:
+                    await async_stream.aclose()
+                except Exception:
+                    pass
+            return self._finalize_utterance_transcript(transcript)
+        return self.finish_utterance()
+
+    def _finalize_utterance_transcript(self, transcript: SessionTranscript | None) -> SessionTranscript:
         if transcript is None or not transcript.is_final or not transcript.text.strip():
             contract_error = RuntimeError("ASR returned no final transcript")
             self._fail_asr(contract_error)
             raise SessionProviderError(ProviderStage.ASR, contract_error) from contract_error
-        elif self._llm is None:
+        if self._llm is None:
             turn_id = self._pending_utterance_turn_id
             if turn_id is not None:
                 round_id = self._round_id(turn_id)
@@ -481,6 +644,17 @@ class AgentSession:
                     stream.reset()
                 except Exception:
                     pass
+            async_stream = self._active_async_asr
+            self._active_async_asr = None
+            if async_stream is not None:
+                try:
+                    await async_stream.reset()
+                except Exception:
+                    pass
+                try:
+                    await async_stream.aclose()
+                except Exception:
+                    pass
             round_id = self._round_id(turn_id)
             active = self.controller.active_round
             if active is not None and active.round_id == round_id:
@@ -495,6 +669,12 @@ class AgentSession:
         if active is not None and active.round_id == round_id:
             self.controller.interrupt(round_id, reason=reason)
         self.playback.interrupt(round_id)
+        tts_stream = self._active_tts_stream
+        if tts_stream is not None:
+            try:
+                await tts_stream.cancel()
+            except Exception:
+                pass
         task.cancel()
         try:
             await task
@@ -502,10 +682,24 @@ class AgentSession:
             pass
         self._task = None
         self._active_turn_id = None
+        self._reconcile_interrupted_history(turn_id, round_id)
         await self._mark_latency(turn_id, "turn_interrupted")
         await self._emit(TurnCancelledEvent(self.session_id, turn_id, round_id, reason))
         await self._emit_turn_state(turn_id, round_id, RoundState.INTERRUPTED)
         return turn_id
+
+    def _reconcile_interrupted_history(self, turn_id: int, round_id: str) -> None:
+        """Write confirmed client-played text of an interrupted turn into history."""
+        if not self.turn_policy.record_interrupted_played_history or not self._conversation_history_turns:
+            return
+        played_text = self.playback.snapshot(round_id).played_text.strip()
+        user_transcript = self._turn_transcripts.get(turn_id, "").strip()
+        if not played_text or not user_transcript:
+            return
+        self._conversation_history.append(
+            ConversationTurn(user_transcript, f"{played_text} [interrupted]")
+        )
+        del self._conversation_history[: -self._conversation_history_turns]
 
     async def close(self) -> None:
         if self._closed:
@@ -515,6 +709,12 @@ class AgentSession:
         if self._active_asr is not None:
             self._active_asr.finish()
             self._active_asr = None
+        if self._active_async_asr is not None:
+            try:
+                await self._active_async_asr.aclose()
+            except Exception:
+                pass
+            self._active_async_asr = None
         if self._close_provider_lifecycle:
             await self.provider_lifecycle.aclose()
         await self._emit(SessionLifecycleEvent(self.session_id, SessionLifecycleState.CLOSED))
@@ -533,13 +733,23 @@ class AgentSession:
 
     async def _run(self, turn_id: int, generation: int, round_id: str, transcript: str) -> None:
         text = ""
+        use_streaming_input_tts = (
+            self._tts is not None
+            and isinstance(self._tts, StreamingInputTTSProvider)
+            and self._tts.capabilities.streaming_input
+        )
         sentence_buffer = SentenceBuffer(max_chars=self.turn_policy.tts_sentence_max_chars)
         sentence_queue: asyncio.Queue[str | None] | None = None
         tts_task: asyncio.Task[None] | None = None
         if self._tts is not None:
             sentence_queue = asyncio.Queue()
+            tts_coro = (
+                self._run_tts_streaming_input(turn_id, generation, round_id, sentence_queue)
+                if use_streaming_input_tts
+                else self._run_tts(turn_id, generation, round_id, sentence_queue)
+            )
             tts_task = asyncio.create_task(
-                self._run_tts(turn_id, generation, round_id, sentence_queue),
+                tts_coro,
                 name=f"agent-session-tts:{turn_id}",
             )
             owner_task = asyncio.current_task()
@@ -568,17 +778,23 @@ class AgentSession:
                     await self._mark_latency(turn_id, "llm_first_text")
                 await self._emit(AssistantTextEvent(self.session_id, turn_id, round_id, chunk, text, False))
                 if sentence_queue is not None:
-                    for sentence in sentence_buffer.push(chunk):
-                        await self._mark_latency(turn_id, "llm_first_sentence")
-                        await sentence_queue.put(sentence)
+                    if use_streaming_input_tts:
+                        if chunk:
+                            await self._mark_latency(turn_id, "llm_first_sentence")
+                            await sentence_queue.put(chunk)
+                    else:
+                        for sentence in sentence_buffer.push(chunk):
+                            await self._mark_latency(turn_id, "llm_first_sentence")
+                            await sentence_queue.put(sentence)
 
             if not self._accepts(generation, round_id, ProviderStage.LLM):
                 return
             if sentence_queue is not None:
-                tail = sentence_buffer.flush()
-                if tail is not None:
-                    await self._mark_latency(turn_id, "llm_first_sentence")
-                    await sentence_queue.put(tail)
+                if not use_streaming_input_tts:
+                    tail = sentence_buffer.flush()
+                    if tail is not None:
+                        await self._mark_latency(turn_id, "llm_first_sentence")
+                        await sentence_queue.put(tail)
                 await sentence_queue.put(None)
             await self._emit(AssistantTextEvent(self.session_id, turn_id, round_id, "", text, True))
             await self._mark_latency(turn_id, "llm_final")
@@ -632,30 +848,101 @@ class AgentSession:
     ) -> None:
         if self._tts is None or self._emit_audio is None:
             return
+        if not isinstance(self._tts, TTSProvider):
+            raise _ProviderExecutionError(
+                ProviderStage.TTS,
+                RuntimeError("TTS provider must implement synthesize or streaming_input open_stream"),
+            )
         try:
             while True:
                 sentence = await queue.get()
                 if sentence is None:
                     return
                 async for frame in self._tts.synthesize(sentence, round_id=round_id):
-                    if not self._accepts(generation, round_id, ProviderStage.TTS):
+                    if not await self._deliver_tts_frame(turn_id, generation, round_id, frame):
                         return
-                    self.playback.record_generated(frame)
-                    active = self.controller.active_round
-                    if active is not None and active.state is RoundState.THINKING:
-                        self.controller.transition(round_id, RoundState.SPEAKING)
-                        await self._emit_turn_state(turn_id, round_id, RoundState.SPEAKING)
-                    await self._mark_latency(turn_id, "tts_first_audio")
-                    await self._emit_audio(frame)
-                    if not self._accepts(generation, round_id, ProviderStage.TTS):
-                        return
-                    self.playback.record_sent(round_id, frame.frame_id)
-                    await self._mark_latency(turn_id, "audio_first_sent")
-                    await self._emit(self._playback_event(turn_id, self.playback.snapshot(round_id)))
         except asyncio.CancelledError:
             raise
         except Exception as error:
             raise _ProviderExecutionError(ProviderStage.TTS, error) from error
+
+    async def _run_tts_streaming_input(
+        self,
+        turn_id: int,
+        generation: int,
+        round_id: str,
+        queue: asyncio.Queue[str | None],
+    ) -> None:
+        if self._tts is None or self._emit_audio is None or not isinstance(self._tts, StreamingInputTTSProvider):
+            return
+        stream: StreamingTtsStream | None = None
+        feeder: asyncio.Task[None] | None = None
+        try:
+            stream = await self._tts.open_stream(round_id=round_id)
+            self._active_tts_stream = stream
+
+            async def feed_text() -> None:
+                assert stream is not None
+                while True:
+                    chunk = await queue.get()
+                    if chunk is None:
+                        await stream.flush()
+                        return
+                    await stream.send_text(chunk)
+
+            feeder = asyncio.create_task(feed_text(), name=f"agent-session-tts-feed:{turn_id}")
+            async for frame in stream.frames():
+                if not await self._deliver_tts_frame(turn_id, generation, round_id, frame):
+                    return
+            await feeder
+        except asyncio.CancelledError:
+            if stream is not None:
+                try:
+                    await stream.cancel()
+                except Exception:
+                    pass
+            raise
+        except Exception as error:
+            raise _ProviderExecutionError(ProviderStage.TTS, error) from error
+        finally:
+            if feeder is not None and not feeder.done():
+                feeder.cancel()
+                try:
+                    await feeder
+                except BaseException:
+                    pass
+            if stream is not None:
+                if self._active_tts_stream is stream:
+                    self._active_tts_stream = None
+                try:
+                    await stream.aclose()
+                except Exception:
+                    pass
+
+    async def _deliver_tts_frame(
+        self,
+        turn_id: int,
+        generation: int,
+        round_id: str,
+        frame: AudioFrame,
+    ) -> bool:
+        if self._emit_audio is None:
+            return False
+        if not self._accepts(generation, round_id, ProviderStage.TTS):
+            return False
+        self.playback.record_generated(frame)
+        active = self.controller.active_round
+        if active is not None and active.state is RoundState.THINKING:
+            self.controller.transition(round_id, RoundState.SPEAKING)
+            await self._emit_turn_state(turn_id, round_id, RoundState.SPEAKING)
+        await self._mark_latency(turn_id, "tts_first_audio")
+        await self._emit_audio(frame)
+        if not self._accepts(generation, round_id, ProviderStage.TTS):
+            return False
+        self.playback.record_sent(round_id, frame.frame_id)
+        await self._mark_latency(turn_id, "audio_first_sent")
+        await self._emit(self._playback_event(turn_id, self.playback.snapshot(round_id)))
+        return True
 
     def _accepts(self, generation: int, round_id: str, stage: ProviderStage) -> bool:
         if generation != self._generation:
@@ -705,6 +992,11 @@ class AgentSession:
             return None
         return self._session_transcript(self._active_asr.accept(frame))
 
+    async def _accept_asr_async(self, frame: PcmFrame) -> SessionTranscript | None:
+        if self._active_async_asr is None:
+            return None
+        return self._session_transcript(await self._active_async_asr.send_audio(frame))
+
     def _session_transcript(self, update: TranscriptUpdate | None) -> SessionTranscript | None:
         if update is None:
             return None
@@ -713,6 +1005,7 @@ class AgentSession:
     def _fail_asr(self, error: Exception) -> None:
         turn_id = self._pending_utterance_turn_id
         self._active_asr = None
+        self._active_async_asr = None
         self._pending_utterance_turn_id = None
         if turn_id is None:
             return
