@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 from collections.abc import AsyncIterator, Callable
+from copy import copy
 from dataclasses import dataclass
 from importlib.resources import files
 from itertools import count
@@ -372,11 +373,19 @@ def create_browser_app(
             raise web.HTTPForbidden(text="WebSocket origin must match the diagnostics server")
         socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_AUDIO_CHUNK_BYTES)
         await socket.prepare(request)
+        # Keep persona settings local to this socket. Share the underlying
+        # inference engines and their application-owned lifecycle.
+        session_llm = copy(llm_provider) if hasattr(llm_provider, "system_prompt") else llm_provider
+        session_tts = (
+            copy(tts_provider)
+            if hasattr(tts_provider, "speaker_id") or hasattr(tts_provider, "speed")
+            else tts_provider
+        )
         session = BrowserVadSession(
             resolved_factory,
             asr_enabled=resolved_asr_provider is not None,
-            llm_enabled=llm_provider is not None,
-            tts_enabled=tts_provider is not None,
+            llm_enabled=session_llm is not None,
+            tts_enabled=session_tts is not None,
         )
         send_lock = asyncio.Lock()
         speech_start_ns: int | None = None
@@ -433,16 +442,16 @@ def create_browser_app(
                 ),
                 AgentProviders(
                     asr=resolved_asr_provider,
-                    llm=llm_provider,
-                    tts=tts_provider,
+                    llm=session_llm,
+                    tts=session_tts,
                 ),
                 emit=emit_session,
-                emit_audio=emit_audio if tts_provider is not None else None,
+                emit_audio=emit_audio if session_tts is not None else None,
                 provider_lifecycle=provider_lifecycle,
                 round_id_factory=lambda turn_id: f"browser-turn-{turn_id}",
                 turn_engine=turn_engine_factory() if turn_engine_factory is not None else None,
             )
-            if resolved_asr_provider is not None or llm_provider is not None
+            if resolved_asr_provider is not None or session_llm is not None
             else None
         )
         deferred_barge_in_frames: list[PcmFrame] | None = None
@@ -464,7 +473,7 @@ def create_browser_app(
             )
             if (
                 agent_session is not None
-                and llm_provider is not None
+                and session_llm is not None
                 and transcript.is_final
                 and transcript.text.strip()
             ):
@@ -580,15 +589,15 @@ def create_browser_app(
 
         def apply_persona(persona_id: str, *, clear_history: bool = False) -> VoicePersona:
             persona = get_persona(persona_id)
-            if llm_provider is not None and hasattr(llm_provider, "system_prompt"):
-                llm_provider.system_prompt = persona.system_prompt
-            if tts_provider is not None:
-                if hasattr(tts_provider, "speaker_id"):
-                    max_speakers = getattr(tts_provider, "num_speakers", None)
+            if session_llm is not None and hasattr(session_llm, "system_prompt"):
+                session_llm.system_prompt = persona.system_prompt
+            if session_tts is not None:
+                if hasattr(session_tts, "speaker_id"):
+                    max_speakers = getattr(session_tts, "num_speakers", None)
                     if max_speakers is None or persona.tts_speaker < max_speakers:
-                        tts_provider.speaker_id = persona.tts_speaker
-                if hasattr(tts_provider, "speed"):
-                    tts_provider.speed = persona.tts_speed
+                        session_tts.speaker_id = persona.tts_speaker
+                if hasattr(session_tts, "speed"):
+                    session_tts.speed = persona.tts_speed
             if clear_history and agent_session is not None:
                 agent_session.clear_history()
             return persona

@@ -898,5 +898,3 @@ def test_local_rule_turn_engine_decisions_and_validation() -> None:
     assert _map_turnpilot_kind("suppress") is TurnAction.IGNORE
     assert _map_turnpilot_kind("hold") is TurnAction.WAIT
     assert isinstance(TurnPilotBridgeAdapter.is_available(), bool)
-
-

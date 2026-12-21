@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pytest
 
@@ -107,6 +107,7 @@ class _FakeAsrStream:
 
 @dataclass
 class _FakeLlm:
+    prompts: list[str] = field(default_factory=list)
     system_prompt: str = "initial"
     capabilities: ProviderCapabilities = ProviderCapabilities(
         stage=ProviderStage.LLM,
@@ -116,11 +117,13 @@ class _FakeLlm:
     )
 
     async def stream(self, transcript: str) -> AsyncIterator[str]:
+        self.prompts.append(self.system_prompt)
         yield f"[{self.system_prompt[:8]}] ok"
 
 
 @dataclass
 class _FakeTts:
+    voices: list[tuple[int, float]] = field(default_factory=list)
     speaker_id: int = 30
     speed: float = 1.0
     num_speakers: int = 103
@@ -132,6 +135,7 @@ class _FakeTts:
     )
 
     async def synthesize(self, text: str, *, round_id: str) -> AsyncIterator[AudioFrame]:
+        self.voices.append((self.speaker_id, self.speed))
         yield AudioFrame(
             round_id=round_id,
             frame_id=f"{round_id}-1",
@@ -176,16 +180,20 @@ def test_browser_personas_endpoint_and_normal_turn_decision() -> None:
                 )
                 ready = await ws.receive_json()
                 assert ready["type"] == "ready"
-                assert llm.system_prompt == get_persona("interviewer").system_prompt
-                assert tts.speaker_id == get_persona("interviewer").tts_speaker
+                assert llm.system_prompt == "initial"
+                assert tts.speaker_id == 30
 
                 await ws.send_json({"type": "set_persona", "persona": "coach"})
                 updated = await ws.receive_json()
                 assert updated["type"] == "persona_updated"
                 assert updated["persona"]["id"] == "coach"
-                assert llm.system_prompt == get_persona("coach").system_prompt
-                assert tts.speaker_id == get_persona("coach").tts_speaker
-                assert tts.speed == get_persona("coach").tts_speed
+                # A second browser choosing another role must not change the first.
+                async with client.ws_connect("/ws/vad") as other:
+                    await other.send_json({
+                        "type": "hello", "protocol_version": 1, "sample_rate": 16000,
+                        "channels": 1, "sample_width": 2, "persona": "interviewer",
+                    })
+                    assert (await other.receive_json())["type"] == "ready"
 
                 # Send 8 speech frames + 20 silence frames to trigger speech_start -> speech_end
                 loud = b"\x00\x20" * 512
@@ -202,10 +210,14 @@ def test_browser_personas_endpoint_and_normal_turn_decision() -> None:
                     except TimeoutError:
                         break
                     messages.append(msg)
-                    if msg.get("type") == "assistant" and msg.get("is_final"):
+                    if tts.voices and any(m.get("type") == "assistant" and m.get("is_final") for m in messages):
                         break
 
                 types = [m["type"] for m in messages]
+                coach = get_persona("coach")
+                assert llm.prompts == [coach.system_prompt]
+                assert tts.voices == [(coach.tts_speaker, coach.tts_speed)]
+                assert llm.system_prompt == "initial"
                 assert "turn_decision" in types
                 assert "transcript" in types
                 assert "assistant" in types

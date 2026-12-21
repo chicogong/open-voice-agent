@@ -108,6 +108,7 @@ source = ["open_voice_agent"]
 show_missing = true
 skip_covered = true
 fail_under = 90
+precision = 2
 
 [tool.ruff]
 line-length = 120

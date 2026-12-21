@@ -334,4 +334,3 @@ def test_voice_agent_serve_browser_delegates_to_transport(monkeypatch: pytest.Mo
     assert len(captured) == 1
     assert captured[0][1]["port"] == 9123
     assert asyncio.run(agent.interrupt()) is None
-
