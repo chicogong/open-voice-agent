@@ -15,6 +15,10 @@
 
 ### 端到端阶段延迟拆解（从 VAD `speech_end` 起算）
 
+<p align="center">
+  <img src="assets/latency-waterfall.svg" alt="本机真实 4 模型端到端首音延迟瀑布图与双流式 TTS 提速对比" width="100%" />
+</p>
+
 | 阶段 | 实测耗时 | 占比 | 说明 |
 | --- | ---: | ---: | --- |
 | **ASR 收尾** (`asr_finalize_ms`) | `2.1 ms` | `0.1%` | 流式解码已随说话同步推进，停顿后仅尾部 flush |
@@ -33,6 +37,11 @@
 | TTS | Kokoro int8 v1.1 | `0.5885 – 0.6061` | 合成速度约 1.65x 实时，首句冷启动 ~529–790 ms |
 
 ### 播放事实（Playout Truth）与稳定性
+
+<p align="center">
+  <img src="assets/developer-lab.png" alt="Developer Lab 实时观测面板：5 段延迟瀑布、播放事实与 Smart Turn 事件时间线" width="100%" />
+</p>
+
 - **输出音频**：4 帧共 `7.15 s`，浏览器确认播放 `7.15 / 7.15 s`（100% 闭环对齐，无丢帧）
 - **前端运行稳定性**：0 console errors、0 page errors、0 HTTP/WS errors
 - **已修复的首轮实测体验缺陷与第二轮多套人设回归（2026-12-21，`127.0.0.1:8767`）**：

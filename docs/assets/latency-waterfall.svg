@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 540" width="1100" height="540" role="img" aria-label="Open Voice Agent Latency Breakdown and Streaming TTS Benchmark">
+  <defs>
+    <style>
+      .bg { fill: #faf8f4; }
+      .card { fill: #ffffff; stroke: #e6e0d6; stroke-width: 1.25; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 20px; font-weight: 700; fill: #182220; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 13px; fill: #5a6662; }
+      .sec-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; fill: #182220; }
+      .label { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 12.5px; font-weight: 600; fill: #263330; }
+      .muted { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 11.5px; fill: #63706c; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; font-weight: 600; fill: #182220; }
+      .badge-text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 12px; font-weight: 700; }
+      .bar-txt { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11.5px; font-weight: 700; fill: #ffffff; }
+    </style>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect class="bg" x="0" y="0" width="1100" height="540" rx="18"/>
+
+  <!-- Header -->
+  <text class="title" x="36" y="44">Real 4-Model Latency Breakdown &amp; Streaming TTS Speedup</text>
+  <text class="subtitle" x="36" y="66">Measured on Apple Silicon (Silero VAD + X-ASR + Ollama qwen3:4b + Kokoro TTS, 100% local, $0/min)</text>
+
+  <!-- Runtime overhead pill -->
+  <rect x="822" y="24" width="242" height="36" rx="18" fill="#e6f4f0" stroke="#9ad0c2" stroke-width="1"/>
+  <circle cx="842" cy="42" r="5" fill="#0d6e5d"/>
+  <text class="badge-text" x="856" y="46" fill="#0d6e5d">Runtime Overhead: &lt; 30 ms</text>
+
+  <!-- PANEL 1: Real 4-Model E2E Waterfall -->
+  <rect class="card" x="36" y="88" width="1028" height="200" rx="14"/>
+  <text class="sec-title" x="60" y="118">1. Zero-Mock Local Browser E2E First-Audio Waterfall (speech_end → Web Audio playback_start)</text>
+  <text class="mono" x="910" y="118" text-anchor="end" fill="#0d6e5d">Total: 1,574.2 ms</text>
+  <rect x="926" y="100" width="114" height="24" rx="12" fill="#f2efe9"/>
+  <text class="muted" x="983" y="116" text-anchor="middle">100% Playout Truth</text>
+
+  <!-- Stacked bar: x=60..1040 (width=980) -->
+  <!-- Proportions: ASR 2.1 (min 8px), LLM TTFT 385.9 (240px), Sentence 368.6 (230px), TTS 789.8 (484px), Play 26.0 (18px) = 980px -->
+  <g transform="translate(60, 140)">
+    <rect x="0" y="0" width="980" height="44" rx="8" fill="#f1ede6"/>
+    <!-- ASR 2.1ms -->
+    <rect x="0" y="0" width="8" height="44" rx="4" fill="#0d6e5d"/>
+    <!-- LLM TTFT 385.9ms -->
+    <rect x="8" y="0" width="240" height="44" fill="#2563eb"/>
+    <text class="bar-txt" x="128" y="26" text-anchor="middle">LLM TTFT · 385.9 ms</text>
+    <!-- LLM Sentence 368.6ms -->
+    <rect x="248" y="0" width="230" height="44" fill="#6366f1"/>
+    <text class="bar-txt" x="363" y="26" text-anchor="middle">SentenceBuffer · 368.6 ms</text>
+    <!-- TTS First Frame 789.8ms -->
+    <rect x="478" y="0" width="484" height="44" fill="#d97706"/>
+    <text class="bar-txt" x="720" y="26" text-anchor="middle">Kokoro CPU TTS First Frame · 789.8 ms (50.2%)</text>
+    <!-- Browser Playout 26.0ms -->
+    <rect x="962" y="0" width="18" height="44" rx="4" fill="#b9380c"/>
+  </g>
+
+  <!-- Legend / metric cards for Panel 1 -->
+  <g transform="translate(60, 204)">
+    <rect x="0" y="0" width="184" height="62" rx="10" fill="#faf8f4" stroke="#eae4da"/>
+    <circle cx="16" cy="21" r="5" fill="#0d6e5d"/>
+    <text class="label" x="28" y="25">ASR Finalize</text>
+    <text class="mono" x="16" y="47">2.1 ms</text>
+    <text class="muted" x="78" y="47">0.1% · flush only</text>
+
+    <rect x="199" y="0" width="184" height="62" rx="10" fill="#faf8f4" stroke="#eae4da"/>
+    <circle cx="215" cy="21" r="5" fill="#2563eb"/>
+    <text class="label" x="227" y="25">LLM First Token</text>
+    <text class="mono" x="215" y="47">385.9 ms</text>
+    <text class="muted" x="292" y="47">24.5% · Qwen3</text>
+
+    <rect x="398" y="0" width="184" height="62" rx="10" fill="#faf8f4" stroke="#eae4da"/>
+    <circle cx="414" cy="21" r="5" fill="#6366f1"/>
+    <text class="label" x="426" y="25">Sentence Buffer</text>
+    <text class="mono" x="414" y="47">368.6 ms</text>
+    <text class="muted" x="491" y="47">23.4% · clause</text>
+
+    <rect x="597" y="0" width="184" height="62" rx="10" fill="#faf8f4" stroke="#eae4da"/>
+    <circle cx="613" cy="21" r="5" fill="#d97706"/>
+    <text class="label" x="625" y="25">TTS First Frame</text>
+    <text class="mono" x="613" y="47">789.8 ms</text>
+    <text class="muted" x="690" y="47">50.2% · Kokoro</text>
+
+    <rect x="796" y="0" width="184" height="62" rx="10" fill="#faf8f4" stroke="#eae4da"/>
+    <circle cx="812" cy="21" r="5" fill="#b9380c"/>
+    <text class="label" x="824" y="25">WS + Web Audio</text>
+    <text class="mono" x="812" y="47">26.0 ms</text>
+    <text class="muted" x="880" y="47">1.7% · playout</text>
+  </g>
+
+  <!-- PANEL 2: SentenceBuffer vs WebSocketStreamingTTSProvider -->
+  <rect class="card" x="36" y="308" width="1028" height="204" rx="14"/>
+  <text class="sec-title" x="60" y="338">2. Eliminating Sentence-Buffer Wait: SentenceBuffer vs WebSocketStreamingTTSProvider</text>
+  <rect x="854" y="319" width="186" height="26" rx="13" fill="#e6f4f0" stroke="#9ad0c2"/>
+  <text class="badge-text" x="947" y="336" text-anchor="middle" fill="#0d6e5d">-359.2 ms (-70.9%)</text>
+  <text class="muted" x="60" y="358">Controlled same-speed streaming LLM benchmark (5 chunks @ 90 ms/chunk + 50 ms TTS first-frame, fake WS transport)</text>
+
+  <!-- Row 1: SentenceBuffer -->
+  <text class="label" x="60" y="396">SentenceBuffer TTS</text>
+  <text class="muted" x="60" y="413">Waits for full clause</text>
+  <!-- Scale: max 560ms -> 680px (1.214 px/ms) -->
+  <g transform="translate(230, 380)">
+    <rect x="0" y="0" width="680" height="36" rx="7" fill="#f3f0ea"/>
+    <!-- LLM TTFT 91.3ms -> 111px -->
+    <rect x="0" y="0" width="111" height="36" rx="6" fill="#2563eb"/>
+    <text class="bar-txt" x="55" y="22" text-anchor="middle">91.3</text>
+    <!-- Sentence wait 363.9ms -> 442px -->
+    <rect x="111" y="0" width="442" height="36" fill="#6366f1"/>
+    <text class="bar-txt" x="332" y="22" text-anchor="middle">Clause Wait · 363.9 ms</text>
+    <!-- TTS 51.2ms -> 62px -->
+    <rect x="553" y="0" width="62" height="36" rx="6" fill="#d97706"/>
+    <text class="bar-txt" x="584" y="22" text-anchor="middle">51</text>
+    <text class="mono" x="698" y="23" fill="#182220">506.4 ms</text>
+  </g>
+
+  <!-- Row 2: WebSocketStreamingTTSProvider -->
+  <text class="label" x="60" y="454">StreamingInputTTS</text>
+  <text class="muted" x="60" y="471">Dual-stream WebSocket</text>
+  <g transform="translate(230, 438)">
+    <rect x="0" y="0" width="680" height="36" rx="7" fill="#f3f0ea"/>
+    <!-- LLM TTFT 95.8ms -> 116px -->
+    <rect x="0" y="0" width="116" height="36" rx="6" fill="#2563eb"/>
+    <text class="bar-txt" x="58" y="22" text-anchor="middle">95.8</text>
+    <!-- TTS 51.4ms -> 63px -->
+    <rect x="116" y="0" width="63" height="36" rx="6" fill="#0d6e5d"/>
+    <text class="bar-txt" x="147" y="22" text-anchor="middle">51</text>
+    <!-- Saved annotation -->
+    <line x1="184" y1="18" x2="612" y2="18" stroke="#0d6e5d" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <rect x="315" y="6" width="166" height="24" rx="12" fill="#e6f4f0"/>
+    <text class="badge-text" x="398" y="22" text-anchor="middle" fill="#0d6e5d">Zero Clause Wait</text>
+    <text class="mono" x="698" y="23" fill="#0d6e5d">147.2 ms</text>
+  </g>
+
+  <!-- Footer -->
+  <text class="muted" x="60" y="500">Protocols: json-pcm · cosyvoice · cartesia · elevenlabs   |   Native remote cancel + 0 stale frames verified in unit suite</text>
+</svg>

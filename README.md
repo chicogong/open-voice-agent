@@ -10,38 +10,49 @@ trustworthy conversation runtime: when a turn starts and ends, how backchannels
 and echo differ from deliberate barge-in, which stale outputs must be dropped,
 and what audio the user actually heard.
 
+<p align="center">
+  <img src="docs/assets/studio-hero.png" alt="Open Voice Agent Studio — 5 real personas, live waveform, 1971 ms local E2E latency, and 100% Playout Truth" width="100%" />
+  <br />
+  <em>Real 4-model local browser session (Silero VAD + X-ASR + Ollama Qwen3 + Kokoro TTS, 100% offline, $0/min) with 5 hot-swappable personas and Playout Truth verification.</em>
+</p>
+
 ## Why Open Voice Agent
 
 | Capability | What is different here |
 | --- | --- |
 | Zero-dependency core | `dependencies = []` — pure-Python async runtime (`AgentSession`, `RoundController`, `PlaybackLedger`, `TurnDecisionEngine`) imports cleanly without `numpy` or ML runtimes |
 | Playout-truth interruption | Generated, sent, and browser-acknowledged-played audio are tracked separately; interrupted turns reconcile conversation history strictly from what the user actually heard |
-| Default-on Smart Turn | `TurnDecisionEngine` (`LocalRuleTurnEngine` / `TurnPilotBridgeAdapter`) gates backchannel, echo, and deliberate barge-in out of the box with no vendor license lock-in |
+| Default-on Smart Turn | `TurnDecisionEngine` (`LocalRuleTurnEngine`, `SmartTurnEngine` with `LinguisticEotPredictor` / optional `OnnxEotPredictor`, `TurnPilotBridgeAdapter`) gates backchannel, echo, thinking pauses, and deliberate barge-in with no vendor lock-in |
+| Streaming Function Calling | `ToolCallingLLMProvider` executes streaming tool calls with mid-tool barge-in cancellation (`0` stale events) and `TurnPolicy.max_response_chars` spoken brevity guardrails |
+| Dual-Stream WebSocket TTS | Zero-core-dep `WebSocketStreamingTTSProvider` (`json-pcm`, `cosyvoice`, `cartesia`, `elevenlabs`) eliminates sentence-buffering wait (`506.4 ms → 147.2 ms`, `-70.9%`) with native remote cancel |
 | Local + Cloud LLMs | Runs local Ollama (`qwen3:4b-instruct`) or any OpenAI-compatible SSE endpoint (OpenAI, DeepSeek, Qwen, Groq, SiliconFlow, vLLM) with zero extra dependencies |
-| 10-line DX + deep control | Start with `VoiceAgent.mock()` / `VoiceAgent.from_env()`, or drop down to `AgentSession.from_config(...)` for full event/lifecycle control |
 | 5 Real Studio Personas | Live hot-switching across 5 real personas (`Nova`, `林工`, `Alex`, `苏总监`, `小安`) updating real LLM prompts and Kokoro TTS voice/speed via `/api/personas` & WebSocket |
-| Production-loop benchmarks | `ova bench` runs multi-turn `default`, `barge-in-stress`, and `fault-injection` suites; verified 4-model local E2E benchmark vs 2026 frameworks in [Benchmarks](docs/benchmarks-and-comparison.md) |
+| Production-loop benchmarks | `ova bench --turn-engine rule\|smart-turn` runs multi-turn `default`, `barge-in-stress`, and `fault-injection` suites; see [Benchmarks & Framework Comparison](docs/benchmarks-and-comparison.md) |
 
-## Architecture
+## Architecture & Playout-Truth Barge-in
 
-```mermaid
-flowchart LR
-    Mic["Browser mic (1024-sample Worklet)"] --> PCM["Stateful PCM 16kHz"]
-    PCM --> VAD["Silero VAD + endpoint policy"]
-    VAD --> ASR["AsyncStreamingAsr (X-ASR / ffvoice)"]
-    ASR --> Turn["TurnDecisionEngine (Smart Turn)"]
-    Turn --> LLM["Ollama / OpenAICompatibleLlm"]
-    LLM --> TTS["Kokoro / StreamingInputTTS"]
-    TTS --> Audio["Web Audio"]
-    Audio --> Ack["Playout ACK -> History reconciliation"]
-    Turn -. "deliberate barge-in" .-> Cancel["Turn-scoped cancellation"]
-    Cancel -.-> LLM
-    Cancel -.-> TTS
-```
+<p align="center">
+  <img src="docs/assets/barge-in-sequence.svg" alt="Playout-Truth Barge-in, Smart Turn, and Turn-Scoped Cancellation Architecture" width="100%" />
+</p>
 
 Every stage is an adapter behind typed protocols in `open_voice_agent.runtime`.
 Native speech-to-speech models (`RealtimeSpeechProvider`) share the same
 session boundary.
+
+## Latency Breakdown & Developer Lab
+
+<p align="center">
+  <img src="docs/assets/latency-waterfall.svg" alt="Real 4-Model Local E2E Latency Waterfall and Streaming TTS Speedup" width="100%" />
+</p>
+
+<details>
+<summary><strong>Inspect live Developer Lab telemetry (real 4-model browser capture)</strong></summary>
+
+<p align="center">
+  <img src="docs/assets/developer-lab.png" alt="Open Voice Agent Developer Lab — 5-stage latency waterfall, Playout Truth, and Smart Turn event timeline" width="100%" />
+</p>
+
+</details>
 
 ## Quick start
 

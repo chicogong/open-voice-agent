@@ -14,6 +14,10 @@ actions. `SessionRuntime` keeps its batch-ASR input adapter for compatibility,
 then delegates response execution to `AgentSession`. See [API and package
 design](api-design.md).
 
+<p align="center">
+  <img src="assets/barge-in-sequence.svg" alt="Playout-Truth Barge-in, Smart Turn, and Turn-Scoped Cancellation Architecture" width="100%" />
+</p>
+
 ```mermaid
 flowchart LR
     Client["Client audio and playback acknowledgements"] --> Transport["Transport"]

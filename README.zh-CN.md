@@ -6,36 +6,47 @@
 
 Open Voice Agent 专注解决语音 Demo 与可信对话运行时之间最难的工程边界：一轮对话何时开始和结束、如何区分附和（backchannel）/回声与真实插话（barge-in）、哪些迟到输出必须丢弃，以及用户端究竟听到了哪些音频。
 
+<p align="center">
+  <img src="docs/assets/studio-hero.png" alt="Open Voice Agent Studio — 5 套真实人设、实时波形、1971 ms 本地端到端首帧与 100% 播放事实对齐" width="100%" />
+  <br />
+  <em>本机真实 4 模型零 Mock 浏览器实测（Silero VAD + X-ASR + Ollama Qwen3 + Kokoro TTS，100% 离线，$0/min），支持 5 套人设热切换与播放事实（Playout Truth）闭环校验。</em>
+</p>
+
 ## 核心特点
 
 | 能力 | 这里的不同点 |
 | --- | --- |
 | 零核心依赖内核 | `dependencies = []` — 纯 Python 异步核心（`AgentSession`、`RoundController`、`PlaybackLedger`、`TurnDecisionEngine`），不引入 `numpy` 或重型推理框架即可导入 |
 | 播放事实级打断 | 分开记账“已生成、已发送、浏览器确认播放”；被打断的轮次严格按用户实际听到的文本回写对话历史 |
-| 默认开启 Smart Turn | `TurnDecisionEngine`（`LocalRuleTurnEngine` / `TurnPilotBridgeAdapter`）开箱支持附和忽略、回声抑制和真实打断，无商业许可证绑定 |
+| 默认开启 Smart Turn | `TurnDecisionEngine`（`LocalRuleTurnEngine`、`SmartTurnEngine` 含 `LinguisticEotPredictor` / 可选 `OnnxEotPredictor`、`TurnPilotBridgeAdapter`）开箱支持附和忽略、回声抑制、思考停顿等待与真实打断 |
+| 流式工具调用 | `ToolCallingLLMProvider` 支持流式 Function Calling、工具执行中实时打断取消（`0` 脏事件）与 `TurnPolicy.max_response_chars` 口语长度护栏 |
+| 双流式 WebSocket TTS | 零核心依赖 `WebSocketStreamingTTSProvider`（支持 `json-pcm`、`cosyvoice`、`cartesia`、`elevenlabs`），消除攒整句等待（`506.4 ms → 147.2 ms`，`-70.9%`）并支持原生远端取消 |
 | 本地 + 云端双 LLM | 原生支持本地 Ollama（`qwen3:4b-instruct`）以及任意 OpenAI-compatible SSE 接口（OpenAI、DeepSeek、通义千问、Groq、SiliconFlow、vLLM），零额外依赖 |
-| 10 行上手 + 底层可控 | 上层用 `VoiceAgent.mock()` / `VoiceAgent.from_env()` 快速接入，底层用 `AgentSession.from_config(...)` 精细控制事件流与生命周期 |
 | 5 套真实人设热切换 | 内置 Nova（全能助手）、林工（技术面试官）、Alex（英语陪练）、苏总监（产品顾问）、小安（售后专家），通过 `/api/personas` 与 WebSocket 实时切换真实 LLM 提示词与 Kokoro 音色/语速 |
-| 生产链路基准测试 | `ova bench` 覆盖多轮打断与故障注入；本机 4 模型真实浏览器实测（`1,574 ms`）与 2026 主流框架横向对比见 [行业基准测试与框架对比](docs/benchmarks-and-comparison.md) |
+| 生产链路基准测试 | `ova bench --turn-engine rule\|smart-turn` 覆盖多轮打断与故障注入；本机 4 模型实测与 2026 主流框架横向对比见 [行业基准测试与框架对比](docs/benchmarks-and-comparison.md) |
 
-## 架构概览
+## 架构与播放事实级打断
 
-```mermaid
-flowchart LR
-    Mic["浏览器麦克风 (1024-sample Worklet)"] --> PCM["有状态 PCM 16kHz 标准化"]
-    PCM --> VAD["Silero VAD + 端点策略"]
-    VAD --> ASR["AsyncStreamingAsr (X-ASR / ffvoice)"]
-    ASR --> Turn["TurnDecisionEngine (Smart Turn)"]
-    Turn --> LLM["Ollama / OpenAICompatibleLlm"]
-    LLM --> TTS["Kokoro / StreamingInputTTS"]
-    TTS --> Audio["Web Audio"]
-    Audio --> Ack["播放确认 -> 打断历史回写"]
-    Turn -. "真实插话" .-> Cancel["Turn 级取消"]
-    Cancel -.-> LLM
-    Cancel -.-> TTS
-```
+<p align="center">
+  <img src="docs/assets/barge-in-sequence.svg" alt="播放事实级打断、Smart Turn 与 Turn 级取消架构图" width="100%" />
+</p>
 
 所有阶段均通过 `open_voice_agent.runtime` 中的类型化协议解耦，并已预留原生端到端语音协议（`RealtimeSpeechProvider`）。
+
+## 端到端延迟拆解与 Developer Lab
+
+<p align="center">
+  <img src="docs/assets/latency-waterfall.svg" alt="真实 4 模型端到端延迟瀑布图与双流式 TTS 提速对比" width="100%" />
+</p>
+
+<details>
+<summary><strong>展开查看 Developer Lab 实时观测面板（本机真实 4 模型实测截图）</strong></summary>
+
+<p align="center">
+  <img src="docs/assets/developer-lab.png" alt="Open Voice Agent Developer Lab — 5 段延迟瀑布、播放事实与 Smart Turn 决策时间线" width="100%" />
+</p>
+
+</details>
 
 ## 快速开始
 
