@@ -30,10 +30,12 @@ from open_voice_agent.runtime.replay import (
     ScenarioTurn,
     SessionScenarioRunner,
 )
-from open_voice_agent.runtime.turn_bridge import LocalRuleTurnEngine, TurnAction
+from open_voice_agent.runtime.smart_turn import SmartTurnEngine
+from open_voice_agent.runtime.turn_bridge import LocalRuleTurnEngine, TurnAction, TurnDecisionEngine
 
 TtsMode = Literal["sentence", "streaming"]
 SuiteName = Literal["default", "barge-in-stress", "fault-injection"]
+TurnEngineMode = Literal["rule", "smart-turn"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +45,7 @@ class ScenarioBenchmarkConfig:
     suite: SuiteName = "default"
     runs: int = 3
     tts_mode: TtsMode = "sentence"
+    turn_engine: TurnEngineMode = "rule"
     llm_chunk_delay_ms: int = 8
     tts_frame_delay_ms: int = 12
     provider: Literal["mock", "ollama"] = "mock"
@@ -94,6 +97,7 @@ class ScenarioBenchmarkSummary:
     reconciled_history_turns: int
     stale_events_total: int
     failures: tuple[str, ...]
+    turn_engine: str = "rule"
 
     @property
     def passed(self) -> bool:
@@ -122,6 +126,7 @@ class ScenarioBenchmarkSummary:
             "suite": self.suite,
             "provider": self.provider,
             "tts_mode": self.tts_mode,
+            "turn_engine": self.turn_engine,
             "runs": self.runs,
             "total_turns": self.total_turns,
             "passed_runs": self.passed_runs,
@@ -418,6 +423,17 @@ def _build_providers(
     return AgentProviders(llm=llm, tts=tts)
 
 
+def _build_turn_engine(
+    config: ScenarioBenchmarkConfig,
+    turn_engine_factory: Callable[[], TurnDecisionEngine] | None,
+) -> TurnDecisionEngine:
+    if turn_engine_factory is not None:
+        return turn_engine_factory()
+    if config.turn_engine == "smart-turn":
+        return SmartTurnEngine()
+    return LocalRuleTurnEngine()
+
+
 async def _run_single_benchmark(
     config: ScenarioBenchmarkConfig,
     run_index: int,
@@ -425,6 +441,7 @@ async def _run_single_benchmark(
     *,
     llm_factory: Callable[[], LLMProvider] | None,
     tts_factory: Callable[[], TTSProvider | StreamingInputTTSProvider] | None,
+    turn_engine_factory: Callable[[], TurnDecisionEngine] | None,
 ) -> tuple[ScenarioReport, list[float]]:
     audio_sink: list[AudioFrame] = []
     turn_start_ns: dict[str, int] = {}
@@ -455,7 +472,7 @@ async def _run_single_benchmark(
         providers,
         emit=on_event,
         emit_audio=on_audio,
-        turn_engine=LocalRuleTurnEngine(),
+        turn_engine=_build_turn_engine(config, turn_engine_factory),
     )
     try:
         runner = SessionScenarioRunner(session, audio_sink=audio_sink)
@@ -471,6 +488,7 @@ async def run_scenario_benchmark(
     turns: tuple[ScenarioTurn, ...] | None = None,
     llm_factory: Callable[[], LLMProvider] | None = None,
     tts_factory: Callable[[], TTSProvider | StreamingInputTTSProvider] | None = None,
+    turn_engine_factory: Callable[[], TurnDecisionEngine] | None = None,
 ) -> ScenarioBenchmarkSummary:
     """Execute repeated multi-turn scenario runs and aggregate quantitative metrics."""
     resolved = config or ScenarioBenchmarkConfig()
@@ -494,6 +512,7 @@ async def run_scenario_benchmark(
             suite_turns,
             llm_factory=llm_factory,
             tts_factory=tts_factory,
+            turn_engine_factory=turn_engine_factory,
         )
         first_audio_latencies.extend(run_first_audio)
 
@@ -526,6 +545,7 @@ async def run_scenario_benchmark(
         suite=resolved.suite,
         provider=resolved.provider,
         tts_mode=resolved.tts_mode,
+        turn_engine=resolved.turn_engine,
         runs=resolved.runs,
         total_turns=len(suite_turns) * resolved.runs,
         passed_runs=passed_runs,
@@ -550,7 +570,8 @@ def format_benchmark_markdown(summary: ScenarioBenchmarkSummary) -> str:
     lines = [
         f"# Open Voice Agent Scenario Benchmark ({status})",
         "",
-        f"- **Suite**: `{summary.suite}` | **Provider**: `{summary.provider}` | **TTS Mode**: `{summary.tts_mode}`",
+        f"- **Suite**: `{summary.suite}` | **Provider**: `{summary.provider}` "
+        f"| **TTS Mode**: `{summary.tts_mode}` | **Turn Engine**: `{summary.turn_engine}`",
         f"- **Runs**: {summary.passed_runs}/{summary.runs} passed ({summary.total_turns} turns total)",
         "",
         "| Metric | Value |",

@@ -81,6 +81,15 @@ from open_voice_agent.runtime.replay import (
 )
 from open_voice_agent.runtime.round_controller import InvalidTransitionError, RoundController, RoundSnapshot
 from open_voice_agent.runtime.session import EmptyTranscriptError, RoundResult, SessionRuntime
+from open_voice_agent.runtime.smart_turn import (
+    EndOfTurnPredictor,
+    EotObservation,
+    EotPrediction,
+    LinguisticEotPredictor,
+    OnnxEotPredictor,
+    SmartTurnConfig,
+    SmartTurnEngine,
+)
 from open_voice_agent.runtime.turn_bridge import (
     LocalRuleTurnConfig,
     LocalRuleTurnEngine,
@@ -106,11 +115,16 @@ __all__ = [
     "ConversationalLLMProvider",
     "DynamicBargeIn",
     "EmptyTranscriptError",
+    "EndOfTurnPredictor",
+    "EotObservation",
+    "EotPrediction",
     "FaultProfile",
     "InvalidTransitionError",
     "LLMProvider",
+    "LinguisticEotPredictor",
     "LocalRuleTurnConfig",
     "LocalRuleTurnEngine",
+    "OnnxEotPredictor",
     "PlaybackInvariantError",
     "PlaybackLedger",
     "PlaybackSnapshot",
@@ -148,6 +162,8 @@ __all__ = [
     "SessionRuntime",
     "SessionScenarioRunner",
     "SessionTranscript",
+    "SmartTurnConfig",
+    "SmartTurnEngine",
     "StreamingInputTTSProvider",
     "StreamingTtsStream",
     "ToolCall",

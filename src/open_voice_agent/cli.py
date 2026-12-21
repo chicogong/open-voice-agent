@@ -264,6 +264,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="sentence",
     )
     bench_parser.add_argument(
+        "--turn-engine",
+        choices=("rule", "smart-turn"),
+        default="rule",
+        help="turn decision engine: zero-dep local rule or EOT-backed smart-turn",
+    )
+    bench_parser.add_argument(
         "--provider",
         choices=("mock", "ollama"),
         default="mock",
@@ -639,6 +645,7 @@ def main() -> None:
             suite=args.suite,
             runs=args.runs,
             tts_mode=args.tts_mode,
+            turn_engine=args.turn_engine,
             llm_chunk_delay_ms=args.llm_chunk_delay_ms,
             tts_frame_delay_ms=args.tts_frame_delay_ms,
             provider=args.provider,
