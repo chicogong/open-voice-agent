@@ -95,7 +95,7 @@ Status: next.
 - [x] zero-core-dependency `OpenAICompatibleLlm` SSE streaming adapter (OpenAI, DeepSeek, Qwen, Groq, SiliconFlow, vLLM, Ollama `/v1`);
 - [x] `AsyncStreamingAsr` + `ThreadedAsyncAsrAdapter` non-blocking ASR contract;
 - [x] `StreamingInputTTSProvider` (dual-stream text→audio) and `RealtimeSpeechProvider` (native S2S) protocol contracts;
-- [ ] first concrete `StreamingInputTTSProvider` adapter (WebSocket/HTTP streaming TTS such as CosyVoice-Turbo or Cartesia/ElevenLabs);
+- [x] first concrete `StreamingInputTTSProvider` adapter (`WebSocketStreamingTTSProvider` supporting `json-pcm`, `cosyvoice`, `cartesia`, and `elevenlabs` with native cancel; live endpoint latency measurement pending);
 - [ ] first concrete `RealtimeSpeechProvider` adapter (OpenAI Realtime API / Gemini Live);
 - [ ] experimental WebRTC transport sharing the same `AgentSession` core;
 - [ ] provider conformance test kit and compatibility matrix;
@@ -103,9 +103,10 @@ Status: next.
 
 ## M5 — agentic voice
 
-Status: deferred until M2–M4 invariants are locked.
+Status: in progress (tool-calling runtime shipped; MCP and durable policy pending).
 
-- [ ] tool and MCP interfaces with explicit turn-cancellation semantics;
+- [x] streaming LLM tool-calling contract (`ToolDefinition`, `ToolCall`, `ToolResult`, `ToolCallingLLMProvider`) with mid-tool barge-in cancellation (`85eb3e3`);
+- [ ] MCP interfaces with explicit turn-cancellation semantics;
 - [ ] durable confirmation policy for destructive or high-impact actions;
 - [ ] interruptible tool-progress speech separated from tool execution ownership;
 - [ ] conversation-memory boundaries, retention controls, and redaction hooks;
