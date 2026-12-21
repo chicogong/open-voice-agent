@@ -82,6 +82,9 @@ smart-turn = [
     "numpy>=1.26",
     "onnxruntime>=1.20",
 ]
+streaming-tts = [
+    "aiohttp>=3.12",
+]
 
 [project.scripts]
 ova = "open_voice_agent.cli:main"

@@ -86,9 +86,12 @@
 
 ### 客观存在的差距与优化路线（目标：将本地/混合首音压进 `800 ms` 内）
 1. **TTS 首帧占 50%（`790 ms`）**：
-   - *短期*：接入已预留的 `StreamingInputTTSProvider`（流式文本输入 TTS，如 CosyVoice/Fish/Cartesia/ElevenLabs WebSocket），消除 `SentenceBuffer` 攒整句等待（可立省 `~368 ms`）并把 TTS 首包压到 `150–250 ms`。
-   - *本地*：缩短首句最小切分阈值（逗号/分句即触发首帧合成）并支持 Apple Silicon CoreML/MLX 加速。
+   - *已完成协议与适配器*：新增零核心依赖 `WebSocketStreamingTTSProvider`（`src/open_voice_agent/tts/streaming.py`，支持 `json-pcm`、`cosyvoice`、`cartesia`、`elevenlabs` 四种线协议及原生远端取消，可选 extra `streaming-tts = ["aiohttp>=3.12"]`）。
+   - *同速流式 LLM 受控对照实测*（5 chunk、`90 ms/chunk` LLM + `50 ms` 模拟 TTS 首帧，本机内存 Fake WebSocket）：
+     - `SentenceBuffer` 整句 TTS：`llm_first_text 91.3 ms` → `llm_first_sentence 455.2 ms` → **`tts_first_audio 506.4 ms`**
+     - `WebSocketStreamingTTSProvider`：`llm_first_text 95.8 ms` → `llm_first_sentence 95.9 ms` → **`tts_first_audio 147.2 ms`**（消除攒整句等待 **`-359.2 ms`**，与本机真实 `368.6 ms` 成句等待吻合；端到端打断零脏帧与 `PlaybackLedger` `played_text` 回写均通过单测校验）。
+   - *下一步实机接入*：连接真实 CosyVoice-Turbo / Cartesia / ElevenLabs WebSocket 端点实测公网/局域网 `tts_first_audio` 与整链路 `< 800 ms` 达标情况；本地离线路径则继续缩短首句最小切分阈值并探索 CoreML/MLX 加速。
 2. **语义端点检测（Endpointing）升级**：
-   - 当前默认 `LocalRuleTurnEngine` 为零依赖规则引擎；下一阶段可作为可选 extra 接入轻量级音频+语义端侧模型（对标 Pipecat Smart Turn v3 的 8M/12 ms CPU 架构），把“思考停顿”与“说完移交话权”的误判率进一步压低。
+   - 已在 `a9547bc` 新增可选 `SmartTurnEngine`（`LinguisticEotPredictor` + 延迟导入 `OnnxEotPredictor`），保持默认 `LocalRuleTurnEngine` 零依赖；后续可接入端侧声学权重模型进一步降低思考停顿误判。
 3. **传输层扩展**：
    - 当前浏览器工作台采用本地 WebSocket PCM16；面向公网弱网与移动端的生产部署，后续可在 `transport/` 下并行增加 WebRTC DataChannel / AudioTrack 适配器，复用同一套 `AgentSession` 内核。
