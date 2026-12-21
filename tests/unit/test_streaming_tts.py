@@ -395,3 +395,98 @@ def test_stream_edge_cases_and_aiohttp_wrapper() -> None:
                 sys.modules["aiohttp"] = prev
 
     asyncio.run(run())
+
+
+def test_aiohttp_connector_and_error_swallowing_paths() -> None:
+    import sys
+    import types
+
+    from open_voice_agent.tts.streaming import _AiohttpWebSocketConnector
+
+    async def run() -> None:
+        fake_aiohttp = types.ModuleType("aiohttp")
+
+        class _WSMsgType:
+            BINARY = 1
+            TEXT = 2
+            CLOSE = 3
+            CLOSING = 4
+            CLOSED = 5
+            ERROR = 6
+            PING = 7
+
+        class _FakeWs:
+            def __init__(self) -> None:
+                self.closed = False
+
+            async def receive(self) -> Any:
+                return types.SimpleNamespace(type=_WSMsgType.PING, data=b"")
+
+            async def close(self) -> None:
+                self.closed = True
+
+        class _FakeSession:
+            def __init__(self) -> None:
+                self.closed = False
+                self.connected_urls: list[str] = []
+
+            async def ws_connect(self, url: str, *, headers: dict[str, str], timeout: float) -> _FakeWs:
+                del headers, timeout
+                self.connected_urls.append(url)
+                return _FakeWs()
+
+            async def close(self) -> None:
+                self.closed = True
+
+        fake_aiohttp.WSMsgType = _WSMsgType  # type: ignore[attr-defined]
+        fake_aiohttp.ClientSession = _FakeSession  # type: ignore[attr-defined]
+
+        prev = sys.modules.get("aiohttp")
+        sys.modules["aiohttp"] = fake_aiohttp
+        try:
+            connector = _AiohttpWebSocketConnector()
+            await connector.warmup()
+            conn = await connector.connect(_WS_URL, headers={"X-Test": "1"}, timeout_s=2.0)
+            assert await conn.receive() is None
+            await conn.close()
+            await connector.aclose()
+        finally:
+            if prev is None:
+                sys.modules.pop("aiohttp", None)
+            else:
+                sys.modules["aiohttp"] = prev
+
+        # Error-swallowing cancel/close paths on flaky WebSocket connections
+        class _BrokenConn:
+            async def send_json(self, payload: Mapping[str, Any]) -> None:
+                del payload
+                raise RuntimeError("socket gone")
+
+            async def receive(self) -> bytes | str | None:
+                return None
+
+            async def close(self) -> None:
+                raise RuntimeError("already dead")
+
+        class _BrokenConnector:
+            async def connect(self, url: str, *, headers: Mapping[str, str], timeout_s: float) -> _BrokenConn:
+                del url, headers, timeout_s
+                return _BrokenConn()
+
+        provider = WebSocketStreamingTTSProvider(
+            StreamingInputTTSConfig(url=_WS_URL, protocol="cartesia"),
+            connector=_BrokenConnector(),
+        )
+        # No-op warmup/aclose when custom connector omits those methods
+        await provider.warmup()
+        stream = await provider.open_stream(round_id="broken-1")
+        assert [f async for f in stream.frames()] == []
+        await stream.cancel()
+        await provider.aclose()
+
+        # Minimal payloads without optional voice/model fields
+        for proto in ("cartesia", "elevenlabs", "cosyvoice", "json-pcm"):
+            minimal_cfg = StreamingInputTTSConfig(url=_WS_URL, protocol=proto)
+            assert encode_text_payload(minimal_cfg, "ok", round_id="r0")
+
+    asyncio.run(run())

@@ -263,3 +263,99 @@ def test_barge_in_stress_benchmark_compares_rule_and_smart_turn() -> None:
         assert "**Turn Engine**: `smart-turn`" in md
 
     asyncio.run(scenario())
+
+
+def test_smart_turn_edge_cases_and_audio_feature_helpers(tmp_path: Path) -> None:
+    from open_voice_agent.runtime.smart_turn import _default_audio_features, _sigmoid
+
+    assert 0.1 < _sigmoid(-2.0) < 0.2
+    assert isinstance(OnnxEotPredictor.is_available(), bool)
+
+    predictor = LinguisticEotPredictor()
+    short_partial = predictor.predict(
+        EotObservation(
+            transcript="我",
+            is_final=False,
+            pause_ms=100,
+            speech_ms=150,
+            assistant_speaking=False,
+            tool_running=False,
+            echo_likely=False,
+        )
+    )
+    assert short_partial.incomplete_pause_probability >= 0.7
+
+    final_no_punct = predictor.predict(
+        EotObservation(
+            transcript="查询上海集群状态",
+            is_final=True,
+            pause_ms=260,
+            speech_ms=900,
+            assistant_speaking=False,
+            tool_running=False,
+            echo_likely=False,
+        )
+    )
+    assert final_no_punct.complete_probability >= 0.78
+
+    # Exercise _default_audio_features for empty, short, and long PCM windows when numpy is installed.
+    pytest.importorskip("numpy")
+    empty_obs = EotObservation("", False, 0, 0, False, False, False, audio_pcm=b"")
+    short_obs = EotObservation("", False, 0, 0, False, False, False, audio_pcm=b"\x00\x10" * 4)
+    long_obs = EotObservation("", False, 0, 0, False, False, False, audio_pcm=b"\x00\x10" * 32)
+    assert _default_audio_features(empty_obs, target_samples=16).shape == (1, 16)
+    assert _default_audio_features(short_obs, target_samples=16).shape == (1, 16)
+    assert _default_audio_features(long_obs, target_samples=16).shape == (1, 16)
+
+    # ONNX scalar extraction & validation edge cases.
+    import numpy as np
+
+    assert OnnxEotPredictor._extract_scalar([np.array([[0.77]], dtype=np.float32)]) == pytest.approx(0.77, abs=1e-5)
+    with pytest.raises(RuntimeError, match="no outputs"):
+        OnnxEotPredictor._extract_scalar([])
+    with pytest.raises(RuntimeError, match="empty output"):
+        OnnxEotPredictor._extract_scalar([[]])
+
+    class _NoInputsSession:
+        def get_inputs(self) -> list[Any]:
+            return []
+
+    with pytest.raises(ValueError, match="no inputs"):
+        OnnxEotPredictor(tmp_path / "empty.onnx", session_factory=lambda _: _NoInputsSession())
+
+    # SmartTurnEngine input validation & remaining state branches.
+    engine = SmartTurnEngine()
+    with pytest.raises(ValueError, match="non-empty"):
+        engine.begin_turn("", "r1", now_ms=0)
+    with pytest.raises(ValueError, match="non-negative"):
+        engine.begin_turn("s1", "r1", now_ms=-1)
+
+    engine.begin_turn("s1", "r1", now_ms=100)
+    engine.on_audio(b"", sample_rate=16_000)
+    assert len(engine._audio_buffer) == 0
+
+    with pytest.raises(ValueError, match="non-negative"):
+        engine.on_vad(-1, speech_active=True)
+    # Out-of-order VAD timestamp is safely ignored.
+    engine.on_vad(50, speech_active=True)
+    assert engine.evaluate(110).reason == "awaiting_pause_or_transcript"
+
+    with pytest.raises(ValueError, match="non-negative"):
+        engine.on_transcript(-1, "hi")
+    with pytest.raises(ValueError, match="non-negative"):
+        engine.evaluate(-1)
+
+    # User speaking without assistant speaking -> WAIT("user_speaking")
+    engine.on_vad(120, speech_active=True)
+    assert engine.evaluate(150).reason == "user_speaking"
+
+    # Assistant speaking during short grace window -> WAIT("barge_in_grace_window")
+    engine.on_assistant_state(160, speaking=True)
+    assert engine.evaluate(170).reason == "barge_in_grace_window"
+
+    # External semantic signal overrides complete/backchannel probability
+    engine.on_assistant_state(200, speaking=False)
+    engine.on_vad(200, speech_active=False)
+    engine.on_transcript(210, "好的知道了", is_final=False)
+    engine.on_semantic(220, complete_probability=0.95, backchannel_probability=0.0)
+    assert engine.evaluate(500).reason == "eot_semantic_turn_complete"
