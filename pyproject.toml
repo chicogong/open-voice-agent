@@ -108,6 +108,7 @@ source = ["open_voice_agent"]
 show_missing = true
 skip_covered = true
 fail_under = 90
+precision = 2
 
 [tool.ruff]
 line-length = 120
@@ -122,5 +123,5 @@ strict = true
 packages = ["open_voice_agent"]
 
 [[tool.mypy.overrides]]
-module = ["onnxruntime", "sherpa_onnx"]
+module = ["onnxruntime", "sherpa_onnx", "turnpilot", "turnpilot.*"]
 ignore_missing_imports = true

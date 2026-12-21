@@ -9,11 +9,11 @@ returns a side-effect-free ``TurnDirective``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
 
-class TurnAction(StrEnum):
+class TurnAction(str, Enum):
     """Canonical side-effect-free turn directives emitted by a decision engine."""
 
     WAIT = "wait"
@@ -23,6 +23,9 @@ class TurnAction(StrEnum):
     CLARIFY = "clarify"
     NUDGE = "nudge"
     IGNORE = "ignore"
+
+    def __str__(self) -> str:
+        return self.value
 
 
 @dataclass(frozen=True, slots=True)

@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from open_voice_agent.asr.model import StreamingAsrProvider
-from open_voice_agent.runtime.providers import LLMProvider, TTSProvider
+from open_voice_agent.asr.model import AsyncStreamingAsrProvider, StreamingAsrProvider
+from open_voice_agent.runtime.providers import (
+    LLMProvider,
+    StreamingInputTTSProvider,
+    TTSProvider,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +19,7 @@ class TurnPolicy:
     allow_speech_interruptions: bool = True
     allow_turn_replacement: bool = True
     tts_sentence_max_chars: int = 80
+    record_interrupted_played_history: bool = True
 
     def __post_init__(self) -> None:
         if self.tts_sentence_max_chars <= 0:
@@ -54,9 +59,9 @@ class AgentSessionConfig:
 class AgentProviders:
     """Replaceable stage adapters supplied to an :class:`AgentSession`."""
 
-    asr: StreamingAsrProvider | None = None
+    asr: StreamingAsrProvider | AsyncStreamingAsrProvider | None = None
     llm: LLMProvider | None = None
-    tts: TTSProvider | None = None
+    tts: TTSProvider | StreamingInputTTSProvider | None = None
 
     def __post_init__(self) -> None:
         if self.tts is not None and self.llm is None:

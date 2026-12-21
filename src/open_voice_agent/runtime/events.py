@@ -142,6 +142,22 @@ class TurnPolicyRejectedEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class TurnDecisionEvent:
+    """Observable causal turn-taking directive emitted by a TurnDecisionEngine."""
+
+    session_id: str
+    action: str
+    reason: str
+    engine: str
+    decided_at_ms: int
+    is_current: bool = True
+    turn_id: int | None = None
+    round_id: str | None = None
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class TurnLatencyEvent:
     session_id: str
     turn_id: int
@@ -165,5 +181,6 @@ SessionEvent = (
     | SessionErrorEvent
     | TurnCancelledEvent
     | TurnPolicyRejectedEvent
+    | TurnDecisionEvent
     | TurnLatencyEvent
 )

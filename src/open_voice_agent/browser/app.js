@@ -33,6 +33,15 @@ const elements = {
   segTts: document.querySelector("#segTts"),
   segPlay: document.querySelector("#segPlay"),
   bargeInCount: document.querySelector("#bargeInCount"),
+  smartTurnBadge: document.querySelector("#smartTurnBadge"),
+  smartTurnText: document.querySelector("#smartTurnText"),
+  heroLatency: document.querySelector("#heroLatency"),
+  heroPlayout: document.querySelector("#heroPlayout"),
+  playoutFill: document.querySelector("#playoutFill"),
+  heroTurnDecision: document.querySelector("#heroTurnDecision"),
+  heroTurnReason: document.querySelector("#heroTurnReason"),
+  heroBargeIn: document.querySelector("#heroBargeIn"),
+  orbTag: document.querySelector("#orbTag"),
   errors: document.querySelector("#errorMessage"),
   events: document.querySelector("#eventList"),
   canvas: document.querySelector("#waveform"),
@@ -42,7 +51,7 @@ const elements = {
 const BROWSER_PROTOCOL_VERSION = 1;
 const demoMode = document.body.dataset.demoMode === "true";
 
-if (demoMode) {
+if (demoMode && elements.demoNotice) {
   elements.demoNotice.hidden = false;
   elements.inputMode.textContent = "Mock 演示模式 · 固定转写与合成音 · 不调用真实 Provider";
 }
@@ -58,9 +67,19 @@ let fileSessionActive = false;
 let audioPumping = false;
 let bargeInTotal = 0;
 let waveform = new Float32Array(512);
+let wavePhase = 0;
 const playbackSources = new Map();
 const playbackNextTime = new Map();
 const playbackStartTimers = new Map();
+
+const TURN_ACTION_LABELS = {
+  interrupt: "真实打断 · 放行",
+  backchannel: "附和忽略",
+  ignore_echo: "回声抑制",
+  hold: "等待说完",
+  commit: "语义完句",
+  none: "安静观测",
+};
 
 function setConnection(label, live = false) {
   elements.connectionStatus.textContent = label;
@@ -81,6 +100,8 @@ function resetMetrics() {
   elements.duration.textContent = "0.00 s";
   elements.vadState.textContent = "idle";
   elements.energy.textContent = "— dBFS";
+  if (elements.heroPlayout) elements.heroPlayout.textContent = "0.00 / 0.00 s";
+  if (elements.playoutFill) elements.playoutFill.style.width = "0%";
 }
 
 function refreshInputControls() {
@@ -92,27 +113,67 @@ function refreshInputControls() {
   elements.stop.disabled = !connected || stopping;
 }
 
+function activeAccentColor() {
+  const styles = getComputedStyle(document.documentElement);
+  const state = document.body.dataset.voiceState;
+  if (state === "speaking") return styles.getPropertyValue("--coral").trim() || "#c2410c";
+  if (state === "thinking") return styles.getPropertyValue("--amber").trim() || "#b4690e";
+  return styles.getPropertyValue("--aqua").trim() || "#0d6e5d";
+}
+
 function drawWaveform() {
   const canvas = elements.canvas;
+  if (!canvas) return;
   const ratio = window.devicePixelRatio || 1;
   const width = Math.floor(canvas.clientWidth * ratio);
   const height = Math.floor(canvas.clientHeight * ratio);
-  if (canvas.width !== width || canvas.height !== height) {
+  if (width > 0 && height > 0 && (canvas.width !== width || canvas.height !== height)) {
     canvas.width = width;
     canvas.height = height;
   }
   const drawing = canvas.getContext("2d");
+  if (!drawing || width === 0 || height === 0) {
+    requestAnimationFrame(drawWaveform);
+    return;
+  }
   drawing.clearRect(0, 0, width, height);
-  drawing.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--aqua").trim() || "#64e3d0";
-  drawing.lineWidth = 1.5 * ratio;
+
+  let energyPeak = 0;
+  for (let i = 0; i < waveform.length; i += 1) {
+    const abs = Math.abs(waveform[i]);
+    if (abs > energyPeak) energyPeak = abs;
+  }
+  wavePhase += 0.035;
+  const accent = activeAccentColor();
+  const midY = height / 2;
+
+  const grad = drawing.createLinearGradient(0, 0, 0, height);
+  grad.addColorStop(0, `${accent}24`);
+  grad.addColorStop(0.5, `${accent}0a`);
+  grad.addColorStop(1, `${accent}24`);
+
   drawing.beginPath();
   for (let index = 0; index < waveform.length; index += 1) {
-    const x = (index / (waveform.length - 1)) * width;
-    const y = height / 2 - waveform[index] * height * 0.42;
+    const t = index / (waveform.length - 1);
+    const x = t * width;
+    const sample = energyPeak > 0.003
+      ? waveform[index]
+      : Math.sin(t * Math.PI * 5 + wavePhase) * Math.sin(t * Math.PI) * 0.065;
+    const y = midY - sample * height * 0.42;
     if (index === 0) drawing.moveTo(x, y);
     else drawing.lineTo(x, y);
   }
+  drawing.strokeStyle = accent;
+  drawing.lineWidth = 2 * ratio;
+  drawing.lineJoin = "round";
   drawing.stroke();
+
+  drawing.lineTo(width, midY);
+  drawing.lineTo(0, midY);
+  drawing.closePath();
+  drawing.fillStyle = grad;
+  drawing.fill();
+
   requestAnimationFrame(drawWaveform);
 }
 
@@ -225,6 +286,9 @@ function handleServerMessage(message) {
     }
     setConnection("正在监听", true);
     elements.sampleRate.textContent = `${message.input.sample_rate.toLocaleString()} Hz`;
+    if (elements.orbTag) {
+      elements.orbTag.textContent = `${Math.round(message.input.sample_rate / 1000)} kHz · PCM16`;
+    }
     refreshInputControls();
     elements.asrStatus.textContent = message.asr.enabled ? "ASR 在线" : "ASR 未启用";
     elements.asrStatus.classList.toggle("enabled", message.asr.enabled);
@@ -277,6 +341,9 @@ function handleServerMessage(message) {
       elements.bargeInCount.textContent = `打断 ${bargeInTotal} 次`;
       elements.bargeInCount.classList.add("active");
     }
+    if (elements.heroBargeIn) {
+      elements.heroBargeIn.textContent = `${bargeInTotal} 次`;
+    }
     elements.events.querySelector(".empty-event")?.remove();
     const item = document.createElement("li");
     item.className = "event-bargein";
@@ -286,12 +353,37 @@ function handleServerMessage(message) {
     if (elements.ttsStatus.classList.contains("enabled")) elements.ttsStatus.textContent = "播放已打断";
     elements.liveAssistant.textContent = "已停止上一轮回答，正在听你说…";
     setVoiceState("listening", "已打断，继续听你说");
+  } else if (message.type === "turn_decision") {
+    elements.events.querySelector(".empty-event")?.remove();
+    const item = document.createElement("li");
+    const isInterrupt = message.action === "interrupt";
+    const isBackchannel = message.action === "backchannel" || message.action === "ignore_echo";
+    item.className = isInterrupt ? "event-bargein" : isBackchannel ? "event-backchannel" : "event-start";
+    const turnLabel = message.turn_id != null ? `TURN ${message.turn_id}` : `${(message.decided_at_ms / 1000).toFixed(2)}s`;
+    const actionLabel = TURN_ACTION_LABELS[message.action] || message.action;
+    item.innerHTML = `<time>${turnLabel}</time><strong>Smart Turn · ${actionLabel}</strong><span>${message.reason} · ${message.engine}</span>`;
+    elements.events.prepend(item);
+
+    if (elements.heroTurnDecision) elements.heroTurnDecision.textContent = actionLabel;
+    if (elements.heroTurnReason) elements.heroTurnReason.textContent = `${message.reason} · ${message.engine}`;
+    if (elements.smartTurnText) elements.smartTurnText.textContent = `Smart Turn · ${actionLabel}`;
+    if (elements.smartTurnBadge) {
+      elements.smartTurnBadge.classList.toggle("decision-bargein", isInterrupt);
+      elements.smartTurnBadge.classList.toggle("decision-backchannel", isBackchannel);
+    }
   } else if (message.type === "audio_frame") {
     scheduleAudio(message);
   } else if (message.type === "playback_state") {
-    elements.sentAudio.textContent = `${(message.sent_ms / 1000).toFixed(2)} s`;
-    elements.playedAudio.textContent = `${(message.played_ms / 1000).toFixed(2)} s`;
+    const sentSec = (message.sent_ms / 1000).toFixed(2);
+    const playedSec = (message.played_ms / 1000).toFixed(2);
+    elements.sentAudio.textContent = `${sentSec} s`;
+    elements.playedAudio.textContent = `${playedSec} s`;
     elements.playedText.textContent = message.played_text || "—";
+    if (elements.heroPlayout) elements.heroPlayout.textContent = `${playedSec} / ${sentSec} s`;
+    if (elements.playoutFill) {
+      const pct = message.sent_ms > 0 ? Math.min(100, Math.round((message.played_ms / message.sent_ms) * 100)) : 0;
+      elements.playoutFill.style.width = `${pct}%`;
+    }
   } else if (message.type === "latency") {
     const duration = message.durations_ms;
     const format = (value) => {
@@ -303,22 +395,37 @@ function handleServerMessage(message) {
     elements.asrLatency.textContent = format(duration.asr_finalize_ms);
     elements.llmLatency.textContent = format(duration.llm_ttft_ms);
     elements.ttsLatency.textContent = format(duration.tts_first_audio_ms);
-    elements.playbackLatency.textContent = format(duration.playback_start_ms);
+    // playback_start_ms is cumulative from speech_end; compute stage delta for the stacked bar.
+    const playDelta =
+      Number.isFinite(duration.playback_start_ms) && Number.isFinite(duration.server_first_audio_ms)
+        ? Math.max(0, duration.playback_start_ms - duration.server_first_audio_ms)
+        : 0;
+    elements.playbackLatency.textContent = format(
+      Number.isFinite(duration.playback_start_ms) ? playDelta : duration.playback_start_ms
+    );
     const vals = [
       Math.max(0, Number.isFinite(duration.asr_finalize_ms) ? duration.asr_finalize_ms : 0),
       Math.max(0, Number.isFinite(duration.llm_ttft_ms) ? duration.llm_ttft_ms : 0),
       Math.max(0, Number.isFinite(duration.tts_first_audio_ms) ? duration.tts_first_audio_ms : 0),
-      Math.max(0, Number.isFinite(duration.playback_start_ms) ? duration.playback_start_ms : 0),
+      playDelta,
     ];
-    const total = vals.reduce((acc, v) => acc + v, 0);
+    const stageSum = vals.reduce((acc, v) => acc + v, 0);
+    const e2eTotal = Number.isFinite(duration.playback_start_ms)
+      ? duration.playback_start_ms
+      : Number.isFinite(duration.server_first_audio_ms)
+        ? duration.server_first_audio_ms
+        : stageSum;
     if (elements.latencyTotal) {
-      elements.latencyTotal.textContent = total > 0 ? `总计 ${format(total)}` : "—";
+      elements.latencyTotal.textContent = e2eTotal > 0 ? `总计 ${format(e2eTotal)}` : "—";
+    }
+    if (elements.heroLatency && e2eTotal > 0) {
+      elements.heroLatency.textContent = format(e2eTotal);
     }
     const segs = [elements.segAsr, elements.segLlm, elements.segTts, elements.segPlay];
     let offset = 0;
     segs.forEach((seg, idx) => {
       if (!seg) return;
-      const w = total > 0 ? (vals[idx] / total) * 100 : 0;
+      const w = stageSum > 0 ? (vals[idx] / stageSum) * 100 : 0;
       seg.setAttribute("x", offset.toFixed(2));
       seg.setAttribute("width", w.toFixed(2));
       offset += w;
@@ -511,4 +618,7 @@ window.addEventListener("beforeunload", () => {
   cancelAllPlayback();
   stream?.getTracks().forEach((track) => track.stop());
 });
+
+// Expose deterministic protocol handler for headless/visual verification.
+window.__ovaHandleServerMessage = handleServerMessage;
 requestAnimationFrame(drawWaveform);

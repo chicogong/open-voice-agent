@@ -87,6 +87,7 @@ The server flushes input state, finalizes an active ASR utterance once, emits
 | `transcript` | replaceable partial or immutable final | utterance ID, text, `is_final` |
 | `assistant` | streamed answer text | turn ID, delta, full text, `is_final` |
 | `assistant_cancelled` | barge-in invalidated a turn | turn ID and reason |
+| `turn_decision` | Smart Turn gating outcome | action, reason, engine, `decided_at_ms`, `is_current`, turn ID |
 | `audio_frame` | base64 PCM16 for Web Audio | identity, format, duration, payload |
 | `playback_state` | generated/sent/played ledger | durations, frame counts, played text |
 | `latency` | cumulative first-observed timeline | milestones, durations, interrupted flag |

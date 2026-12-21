@@ -9,9 +9,10 @@ import open_voice_agent.tts as tts_module
 from open_voice_agent.cli import build_parser, main, parse_vad_model_spec, run_demo
 from open_voice_agent.diagnostics import DoctorCheck, DoctorReport
 from open_voice_agent.runtime.audio import AudioFrame
+from open_voice_agent.transport.config import BrowserServerConfig
 
 
-def test_build_parser_accepts_info() -> None:
+def test_build_parser_accepts_core_commands() -> None:
     assert build_parser().parse_args(["info"]).command == "info"
     assert build_parser().parse_args(["demo"]).command == "demo"
     assert build_parser().parse_args(["doctor", "--json"]).json is True
@@ -33,11 +34,18 @@ def test_build_parser_accepts_info() -> None:
             "--asr-model-dir",
             "asr-model",
             "--llm",
+            "--llm-provider",
+            "openai",
+            "--llm-base-url",
+            "https://api.example.com/v1",
+            "--llm-api-key",
+            "sk-test",
             "--llm-model",
             "local-model",
             "--tts",
             "--tts-model-dir",
             "tts-model",
+            "--no-smart-turn",
         ]
     )
     assert browser_args.command == "browser"
@@ -48,9 +56,13 @@ def test_build_parser_accepts_info() -> None:
     assert browser_args.asr_model_dir == Path("asr-model")
     assert browser_args.asr is True
     assert browser_args.llm is True
+    assert browser_args.llm_provider == "openai"
+    assert browser_args.llm_base_url == "https://api.example.com/v1"
+    assert browser_args.llm_api_key == "sk-test"
     assert browser_args.llm_model == "local-model"
     assert browser_args.tts is True
     assert browser_args.tts_model_dir == Path("tts-model")
+    assert browser_args.smart_turn is False
     asr_args = build_parser().parse_args(
         ["asr", "validate", "sample.wav", "--model-dir", "asr-model", "--realtime"]
     )
@@ -81,6 +93,14 @@ def test_build_parser_accepts_info() -> None:
     replay_args = build_parser().parse_args(["replay", "check", "manifest.json"])
     assert replay_args.replay_command == "check"
     assert replay_args.manifest == Path("manifest.json")
+    bench_args = build_parser().parse_args(
+        ["bench", "--suite", "barge-in-stress", "--runs", "2", "--tts-mode", "streaming", "--json"]
+    )
+    assert bench_args.command == "bench"
+    assert bench_args.suite == "barge-in-stress"
+    assert bench_args.runs == 2
+    assert bench_args.tts_mode == "streaming"
+    assert bench_args.json is True
 
 
 def test_info_command_prints_version(monkeypatch, capsys) -> None:
@@ -140,30 +160,27 @@ def test_doctor_command_fails_when_required_check_is_missing(monkeypatch, capsys
 
 
 def test_start_command_uses_one_fixed_full_pipeline(monkeypatch, capsys) -> None:
-    calls = []
+    calls: list[BrowserServerConfig] = []
     monkeypatch.setattr(cli, "run_local_doctor", lambda: _doctor_report(ready=True))
-    monkeypatch.setattr(cli, "run_browser", lambda *args: calls.append(args))
+    monkeypatch.setattr(cli, "run_browser", calls.append)
     monkeypatch.setattr(sys, "argv", ["ova", "start"])
 
     main()
 
     assert calls == [
-        (
-            "127.0.0.1",
-            8765,
-            None,
-            None,
-            True,
-            True,
-            "http://127.0.0.1:11434",
-            "qwen3:4b-instruct",
-            True,
-                None,
-                30,
-                1.0,
-                False,
-            )
-        ]
+        BrowserServerConfig(
+            host="127.0.0.1",
+            port=8765,
+            enable_asr=True,
+            enable_llm=True,
+            ollama_url="http://127.0.0.1:11434",
+            llm_model="qwen3:4b-instruct",
+            enable_tts=True,
+            tts_speaker=30,
+            tts_speed=1.0,
+            smart_turn=True,
+        )
+    ]
     assert "Open http://127.0.0.1:8765" in capsys.readouterr().out
 
 
@@ -281,40 +298,59 @@ def test_posix_worker_tree_cleanup_targets_the_worker_process_group(monkeypatch)
 
 
 def test_browser_command_starts_local_server(monkeypatch) -> None:
-    calls = []
-    monkeypatch.setattr(
-        cli,
-        "run_browser",
-        lambda host, port, model, asr_model, enable_asr, enable_llm, ollama_url, llm_model,
-        enable_tts, tts_model, tts_speaker, tts_speed, demo_mode: calls.append(
-            (
-                host, port, model, asr_model, enable_asr, enable_llm, ollama_url, llm_model,
-                enable_tts, tts_model, tts_speaker, tts_speed, demo_mode,
-            )
-        ),
-    )
+    calls: list[BrowserServerConfig] = []
+    monkeypatch.setattr(cli, "run_browser", calls.append)
     monkeypatch.setattr(sys, "argv", ["ova", "browser", "--host", "localhost", "--port", "9001"])
 
     main()
 
+    assert calls == [BrowserServerConfig(host="localhost", port=9001, smart_turn=True)]
+
+
+def test_browser_command_supports_openai_provider_and_no_smart_turn(monkeypatch) -> None:
+    calls: list[BrowserServerConfig] = []
+    monkeypatch.setattr(cli, "run_browser", calls.append)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ova",
+            "browser",
+            "--llm",
+            "--llm-provider",
+            "openai",
+            "--llm-base-url",
+            "https://api.deepseek.com/v1",
+            "--llm-api-key",
+            "sk-test",
+            "--llm-model",
+            "deepseek-chat",
+            "--no-smart-turn",
+        ],
+    )
+
+    main()
+
     assert calls == [
-        (
-            "localhost", 9001, None, None, False, False, "http://127.0.0.1:11434", "qwen3:4b-instruct",
-            False, None, 30, 1.0, False,
+        BrowserServerConfig(
+            enable_llm=True,
+            llm_provider="openai",
+            llm_base_url="https://api.deepseek.com/v1",
+            llm_api_key="sk-test",
+            llm_model="deepseek-chat",
+            smart_turn=False,
         )
     ]
 
 
 def test_browser_mock_command_selects_zero_download_mode(monkeypatch) -> None:
-    calls = []
-    monkeypatch.setattr(cli, "run_browser", lambda *args: calls.append(args))
+    calls: list[BrowserServerConfig] = []
+    monkeypatch.setattr(cli, "run_browser", calls.append)
     monkeypatch.setattr(sys, "argv", ["ova", "browser", "--mock"])
 
     main()
 
-    assert calls[0][-1] is True
-    assert calls[0][4:6] == (False, False)
-    assert calls[0][8] is False
+    assert calls == [BrowserServerConfig(demo_mode=True, smart_turn=True)]
 
 
 def test_browser_mock_rejects_real_provider_options(monkeypatch) -> None:
@@ -322,6 +358,36 @@ def test_browser_mock_rejects_real_provider_options(monkeypatch) -> None:
 
     with pytest.raises(SystemExit, match="cannot be combined"):
         main()
+
+
+def test_bench_command_runs_mock_suite_and_writes_json_report(monkeypatch, capsys, tmp_path: Path) -> None:
+    output = tmp_path / "bench.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ova",
+            "bench",
+            "--suite",
+            "default",
+            "--runs",
+            "1",
+            "--llm-chunk-delay-ms",
+            "0",
+            "--tts-frame-delay-ms",
+            "0",
+            "--json",
+            "--output",
+            str(output),
+        ],
+    )
+
+    main()
+
+    stdout = capsys.readouterr().out
+    assert '"suite": "default"' in stdout
+    assert '"passed": true' in stdout
+    assert output.read_text(encoding="utf-8") == stdout
 
 
 def test_asr_validate_command_prints_unicode_result(monkeypatch, capsys) -> None:

@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import statistics
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from open_voice_agent.runtime.turn_bridge import (
     LocalRuleTurnEngine,
-    TurnAction,
     TurnDecisionEngine,
     TurnPilotBridgeAdapter,
 )
