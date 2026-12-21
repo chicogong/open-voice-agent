@@ -7,6 +7,15 @@ const elements = {
   connection: document.querySelector(".connection"),
   connectionStatus: document.querySelector("#connectionStatus"),
   stateKicker: document.querySelector("#stateKicker"),
+  conversationTitle: document.querySelector("#conversationTitle"),
+  instruction: document.querySelector("#instruction"),
+  agentName: document.querySelector("#agentName"),
+  agentTagline: document.querySelector("#agentTagline"),
+  agentCaptionLabel: document.querySelector("#agentCaptionLabel"),
+  assistantTitle: document.querySelector("#assistantTitle"),
+  personaBar: document.querySelector("#personaBar"),
+  activePersonaMetric: document.querySelector("#activePersonaMetric"),
+  conversationHistory: document.querySelector("#conversationHistory"),
   inputMode: document.querySelector("#inputMode"),
   probability: document.querySelector("#probability"),
   sampleRate: document.querySelector("#sampleRate"),
@@ -25,14 +34,25 @@ const elements = {
   playedText: document.querySelector("#playedText"),
   asrLatency: document.querySelector("#asrLatency"),
   llmLatency: document.querySelector("#llmLatency"),
+  sentenceLatency: document.querySelector("#sentenceLatency"),
   ttsLatency: document.querySelector("#ttsLatency"),
   playbackLatency: document.querySelector("#playbackLatency"),
   latencyTotal: document.querySelector("#latencyTotal"),
   segAsr: document.querySelector("#segAsr"),
   segLlm: document.querySelector("#segLlm"),
+  segSentence: document.querySelector("#segSentence"),
   segTts: document.querySelector("#segTts"),
   segPlay: document.querySelector("#segPlay"),
   bargeInCount: document.querySelector("#bargeInCount"),
+  smartTurnBadge: document.querySelector("#smartTurnBadge"),
+  smartTurnText: document.querySelector("#smartTurnText"),
+  heroLatency: document.querySelector("#heroLatency"),
+  heroPlayout: document.querySelector("#heroPlayout"),
+  playoutFill: document.querySelector("#playoutFill"),
+  heroTurnDecision: document.querySelector("#heroTurnDecision"),
+  heroTurnReason: document.querySelector("#heroTurnReason"),
+  heroBargeIn: document.querySelector("#heroBargeIn"),
+  orbTag: document.querySelector("#orbTag"),
   errors: document.querySelector("#errorMessage"),
   events: document.querySelector("#eventList"),
   canvas: document.querySelector("#waveform"),
@@ -42,7 +62,68 @@ const elements = {
 const BROWSER_PROTOCOL_VERSION = 1;
 const demoMode = document.body.dataset.demoMode === "true";
 
-if (demoMode) {
+const FALLBACK_PERSONAS = [
+  {
+    id: "nova",
+    name: "Nova",
+    role: "极速全能助手",
+    tagline: "实时可打断语音对话控制台",
+    greeting: "我在这里，随时可以开始。",
+    sample_hint: "点击“开始对话”直接说话，支持随时打断、附和过滤与人设热切换；也可用示例音频一键验证真实 4 模型链路。",
+    tts_speaker: 30,
+    tts_speed: 1.0,
+    language: "zh",
+  },
+  {
+    id: "interviewer",
+    name: "林工",
+    role: "技术面试官",
+    tagline: "系统设计与高并发语音工程深挖",
+    greeting: "你好，我是林工。今天聊聊低延迟系统设计，你先用一两句话自我介绍一下吧。",
+    sample_hint: "模拟资深 Staff Engineer 语音追问，测试真实打断与追问节奏。",
+    tts_speaker: 35,
+    tts_speed: 1.02,
+    language: "zh",
+  },
+  {
+    id: "coach",
+    name: "Alex",
+    role: "英语口语陪练",
+    tagline: "自然美式口语对话与地道表达点拨",
+    greeting: "Hey! I'm Alex, your speaking partner. What's on your mind today?",
+    sample_hint: "全英文实时对话，适合 B1/B2 开发者口语练习与表达纠偏。",
+    tts_speaker: 0,
+    tts_speed: 0.98,
+    language: "en",
+  },
+  {
+    id: "product",
+    name: "苏总监",
+    role: "产品拆解顾问",
+    tagline: "直击核心假设的产品与商业化对练",
+    greeting: "你好，我是苏总监。把你正在做的产品或想法说出来，我帮你拆解最关键的风险。",
+    sample_hint: "产品架构师视角，快速反问核心场景、壁垒与落地路径。",
+    tts_speaker: 31,
+    tts_speed: 1.02,
+    language: "zh",
+  },
+  {
+    id: "support",
+    name: "小安",
+    role: "售后安抚专家",
+    tagline: "高共情、可随时打断的智能客服场景",
+    greeting: "您好，这里是小安，请问有什么我可以立刻帮您处理的？",
+    sample_hint: "模拟高情绪客服场景，重点验证 Smart Turn 附和过滤与随时插话。",
+    tts_speaker: 32,
+    tts_speed: 0.96,
+    language: "zh",
+  },
+];
+
+let personas = [...FALLBACK_PERSONAS];
+let activePersona = personas[0];
+
+if (demoMode && elements.demoNotice) {
   elements.demoNotice.hidden = false;
   elements.inputMode.textContent = "Mock 演示模式 · 固定转写与合成音 · 不调用真实 Provider";
 }
@@ -57,10 +138,23 @@ let inputGeneration = 0;
 let fileSessionActive = false;
 let audioPumping = false;
 let bargeInTotal = 0;
+let turnLlmFinal = true;
+let playbackFinishTimer = null;
 let waveform = new Float32Array(512);
+let wavePhase = 0;
 const playbackSources = new Map();
 const playbackNextTime = new Map();
 const playbackStartTimers = new Map();
+
+const TURN_ACTION_LABELS = {
+  interrupt: "真实打断 · 放行",
+  backchannel: "附和忽略",
+  ignore_echo: "回声抑制",
+  hold: "等待说完",
+  wait: "话权观测",
+  commit: "语义完句",
+  none: "安静观测",
+};
 
 function setConnection(label, live = false) {
   elements.connectionStatus.textContent = label;
@@ -76,11 +170,91 @@ function setError(message = "") {
   elements.errors.textContent = message;
 }
 
+function updatePersonaUi(persona, { resetGreeting = true } = {}) {
+  activePersona = persona;
+  const connected = socket?.readyState === WebSocket.OPEN;
+  if (elements.agentName) elements.agentName.textContent = persona.name;
+  if (elements.agentTagline) elements.agentTagline.textContent = persona.tagline;
+  if (elements.agentCaptionLabel) elements.agentCaptionLabel.textContent = persona.name;
+  if (elements.assistantTitle) elements.assistantTitle.textContent = `${persona.name} 回答`;
+  if (elements.conversationTitle) {
+    elements.conversationTitle.textContent = connected
+      ? `正在和 ${persona.name} 对话`
+      : `和 ${persona.name} 开始对话`;
+  }
+  if (elements.instruction && persona.sample_hint) {
+    elements.instruction.textContent = persona.sample_hint;
+  }
+  if (elements.activePersonaMetric) {
+    elements.activePersonaMetric.textContent = `${persona.name} · ${persona.language || "zh"}`;
+  }
+  if (resetGreeting && elements.liveAssistant) {
+    elements.liveAssistant.textContent = persona.greeting;
+  }
+  if (elements.personaBar) {
+    elements.personaBar.querySelectorAll(".persona-chip").forEach((chip) => {
+      const selected = chip.dataset.personaId === persona.id;
+      chip.classList.toggle("active", selected);
+      chip.setAttribute("aria-selected", selected ? "true" : "false");
+    });
+  }
+}
+
+function selectPersona(personaId) {
+  const found = personas.find((item) => item.id === personaId);
+  if (!found) return;
+  updatePersonaUi(found, { resetGreeting: true });
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "set_persona", persona: found.id }));
+    elements.events.querySelector(".empty-event")?.remove();
+    const item = document.createElement("li");
+    item.className = "event-start";
+    item.innerHTML = `<time>PERSONA</time><strong>已切换人设 · ${found.name}</strong><span>${found.role} · speaker=${found.tts_speaker}</span>`;
+    elements.events.prepend(item);
+  }
+}
+
+function bindPersonaButtons() {
+  if (!elements.personaBar) return;
+  elements.personaBar.querySelectorAll(".persona-chip").forEach((chip) => {
+    chip.addEventListener("click", () => selectPersona(chip.dataset.personaId));
+  });
+}
+
+async function loadPersonas() {
+  try {
+    const response = await fetch("/api/personas");
+    if (!response.ok) return;
+    const payload = await response.json();
+    if (!Array.isArray(payload.personas) || payload.personas.length === 0) return;
+    personas = payload.personas;
+    if (elements.personaBar) {
+      elements.personaBar.innerHTML = "";
+      personas.forEach((persona) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "persona-chip";
+        button.role = "tab";
+        button.dataset.personaId = persona.id;
+        button.innerHTML = `<strong>${persona.name}</strong><span>${persona.role}</span>`;
+        elements.personaBar.append(button);
+      });
+      bindPersonaButtons();
+    }
+    const current = personas.find((item) => item.id === activePersona.id) || personas[0];
+    updatePersonaUi(current, { resetGreeting: false });
+  } catch (_) {
+    // Keep inline fallback personas if offline or during unit DOM harnesses.
+  }
+}
+
 function resetMetrics() {
   elements.probability.textContent = "0.000";
   elements.duration.textContent = "0.00 s";
   elements.vadState.textContent = "idle";
   elements.energy.textContent = "— dBFS";
+  if (elements.heroPlayout) elements.heroPlayout.textContent = "0.00 / 0.00 s";
+  if (elements.playoutFill) elements.playoutFill.style.width = "0%";
 }
 
 function refreshInputControls() {
@@ -92,27 +266,98 @@ function refreshInputControls() {
   elements.stop.disabled = !connected || stopping;
 }
 
+function clearPlaybackFinishTimer() {
+  if (playbackFinishTimer !== null) {
+    window.clearTimeout(playbackFinishTimer);
+    playbackFinishTimer = null;
+  }
+}
+
+function markPlaybackCompleted() {
+  clearPlaybackFinishTimer();
+  elements.ttsStatus.textContent = "播放完成";
+  setVoiceState("listening", "继续听你说");
+  if (elements.conversationTitle && socket?.readyState === WebSocket.OPEN) {
+    elements.conversationTitle.textContent = `正在和 ${activePersona.name} 对话`;
+  }
+  if (!demoMode && socket?.readyState === WebSocket.OPEN) {
+    elements.inputMode.textContent = fileSessionActive
+      ? "本轮回答已完成 · 点击“用示例音频测试”继续追问，或点击“结束”关闭会话"
+      : "麦克风持续监听中 · 可随时继续提问或打断";
+  }
+}
+
+function schedulePlaybackCompletionCheck(delayMs = 420) {
+  clearPlaybackFinishTimer();
+  playbackFinishTimer = window.setTimeout(() => {
+    playbackFinishTimer = null;
+    if (playbackSources.size === 0 && turnLlmFinal) {
+      markPlaybackCompleted();
+    }
+  }, delayMs);
+}
+
+function activeAccentColor() {
+  const styles = getComputedStyle(document.documentElement);
+  const state = document.body.dataset.voiceState;
+  if (state === "speaking") return styles.getPropertyValue("--coral").trim() || "#b9380c";
+  if (state === "thinking") return styles.getPropertyValue("--amber").trim() || "#b4690e";
+  return styles.getPropertyValue("--aqua").trim() || "#0d6e5d";
+}
+
 function drawWaveform() {
   const canvas = elements.canvas;
+  if (!canvas) return;
   const ratio = window.devicePixelRatio || 1;
   const width = Math.floor(canvas.clientWidth * ratio);
   const height = Math.floor(canvas.clientHeight * ratio);
-  if (canvas.width !== width || canvas.height !== height) {
+  if (width > 0 && height > 0 && (canvas.width !== width || canvas.height !== height)) {
     canvas.width = width;
     canvas.height = height;
   }
   const drawing = canvas.getContext("2d");
+  if (!drawing || width === 0 || height === 0) {
+    requestAnimationFrame(drawWaveform);
+    return;
+  }
   drawing.clearRect(0, 0, width, height);
-  drawing.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--aqua").trim() || "#64e3d0";
-  drawing.lineWidth = 1.5 * ratio;
+
+  let energyPeak = 0;
+  for (let i = 0; i < waveform.length; i += 1) {
+    const abs = Math.abs(waveform[i]);
+    if (abs > energyPeak) energyPeak = abs;
+  }
+  wavePhase += 0.035;
+  const accent = activeAccentColor();
+  const midY = height / 2;
+
+  const grad = drawing.createLinearGradient(0, 0, 0, height);
+  grad.addColorStop(0, `${accent}24`);
+  grad.addColorStop(0.5, `${accent}0a`);
+  grad.addColorStop(1, `${accent}24`);
+
   drawing.beginPath();
   for (let index = 0; index < waveform.length; index += 1) {
-    const x = (index / (waveform.length - 1)) * width;
-    const y = height / 2 - waveform[index] * height * 0.42;
+    const t = index / (waveform.length - 1);
+    const x = t * width;
+    const sample = energyPeak > 0.003
+      ? waveform[index]
+      : Math.sin(t * Math.PI * 5 + wavePhase) * Math.sin(t * Math.PI) * 0.065;
+    const y = midY - sample * height * 0.42;
     if (index === 0) drawing.moveTo(x, y);
     else drawing.lineTo(x, y);
   }
+  drawing.strokeStyle = accent;
+  drawing.lineWidth = 2 * ratio;
+  drawing.lineJoin = "round";
   drawing.stroke();
+
+  drawing.lineTo(width, midY);
+  drawing.lineTo(0, midY);
+  drawing.closePath();
+  drawing.fillStyle = grad;
+  drawing.fill();
+
   requestAnimationFrame(drawWaveform);
 }
 
@@ -144,6 +389,7 @@ function addEvent(message) {
 }
 
 function cancelPlayback(turnId) {
+  clearPlaybackFinishTimer();
   const sources = playbackSources.get(turnId) || new Set();
   playbackSources.delete(turnId);
   playbackNextTime.delete(turnId);
@@ -161,6 +407,7 @@ function cancelAllPlayback() {
 
 function scheduleAudio(message) {
   if (!context || context.state === "closed") return;
+  clearPlaybackFinishTimer();
   const binary = atob(message.payload);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
@@ -192,7 +439,7 @@ function scheduleAudio(message) {
   timers.set(message.frame_id, timer);
   playbackStartTimers.set(message.turn_id, timers);
   elements.ttsStatus.textContent = "正在播放";
-  setVoiceState("speaking", "Nova 正在说");
+  setVoiceState("speaking", `${activePersona.name} 正在说`);
   source.addEventListener("ended", () => {
     const active = playbackSources.get(message.turn_id);
     if (!active?.has(source)) return;
@@ -206,8 +453,11 @@ function scheduleAudio(message) {
       playbackSources.delete(message.turn_id);
       playbackNextTime.delete(message.turn_id);
       playbackStartTimers.delete(message.turn_id);
-      elements.ttsStatus.textContent = "播放完成";
-      setVoiceState("listening", "继续听你说");
+      if (turnLlmFinal) {
+        schedulePlaybackCompletionCheck(420);
+      } else {
+        elements.ttsStatus.textContent = "正在合成下一句";
+      }
     }
     if (socket?.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: "playback_ack", turn_id: message.turn_id, frame_id: message.frame_id }));
@@ -224,7 +474,13 @@ function handleServerMessage(message) {
       return;
     }
     setConnection("正在监听", true);
+    if (elements.conversationTitle) {
+      elements.conversationTitle.textContent = `正在和 ${activePersona.name} 对话`;
+    }
     elements.sampleRate.textContent = `${message.input.sample_rate.toLocaleString()} Hz`;
+    if (elements.orbTag) {
+      elements.orbTag.textContent = `采集 ${Math.round(message.input.sample_rate / 1000)} kHz → 16 kHz 推理`;
+    }
     refreshInputControls();
     elements.asrStatus.textContent = message.asr.enabled ? "ASR 在线" : "ASR 未启用";
     elements.asrStatus.classList.toggle("enabled", message.asr.enabled);
@@ -236,9 +492,11 @@ function handleServerMessage(message) {
     elements.ttsStatus.textContent = message.tts.enabled ? "TTS 在线" : "TTS 未启用";
     elements.ttsStatus.classList.toggle("enabled", message.tts.enabled);
     elements.liveAssistant.textContent = message.llm.enabled
-      ? "等待一句完整的转写…"
+      ? activePersona.greeting
       : "使用 --llm 启动服务后，回答会逐字出现在这里。";
     if (capture && mute) capture.connect(mute).connect(context.destination);
+  } else if (message.type === "persona_updated" && message.persona) {
+    updatePersonaUi(message.persona, { resetGreeting: true });
   } else if (message.type === "level") {
     elements.probability.textContent = message.probability.toFixed(3);
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
@@ -248,20 +506,23 @@ function handleServerMessage(message) {
     addEvent(message);
   } else if (message.type === "transcript") {
     if (message.is_final) {
+      turnLlmFinal = false;
       const paragraph = document.createElement("p");
       const timestamp = document.createElement("small");
       timestamp.textContent = `${(message.at_ms / 1000).toFixed(2)}s`;
       paragraph.append(timestamp, document.createTextNode(message.text || "（未识别到文字）"));
       elements.transcriptList.prepend(paragraph);
       elements.liveTranscript.textContent = message.text || "（未识别到文字）";
+      if (elements.conversationHistory) elements.conversationHistory.open = true;
       setVoiceState("thinking", "正在理解");
     } else {
       elements.liveTranscript.textContent = message.text;
     }
   } else if (message.type === "assistant") {
+    turnLlmFinal = Boolean(message.is_final);
     elements.llmStatus.textContent = message.is_final ? "回答完成" : message.text ? "正在回答" : "正在思考";
     elements.liveAssistant.textContent = message.text || "正在生成第一段文字…";
-    setVoiceState(message.text ? "speaking" : "thinking", message.text ? "Nova 正在回答" : "正在思考");
+    setVoiceState(message.text ? "speaking" : "thinking", message.text ? `${activePersona.name} 正在回答` : "正在思考");
     if (message.is_final) {
       const paragraph = document.createElement("p");
       const timestamp = document.createElement("small");
@@ -269,13 +530,25 @@ function handleServerMessage(message) {
       paragraph.append(timestamp, document.createTextNode(message.text || "（模型未返回文字）"));
       elements.assistantList.prepend(paragraph);
       elements.liveAssistant.textContent = message.text || "（模型未返回文字）";
+      if (elements.conversationHistory) elements.conversationHistory.open = true;
+      if (playbackSources.size === 0) {
+        if (elements.ttsStatus.classList.contains("enabled")) {
+          schedulePlaybackCompletionCheck(520);
+        } else {
+          setVoiceState("listening", "继续听你说");
+        }
+      }
     }
   } else if (message.type === "assistant_cancelled") {
+    turnLlmFinal = true;
     cancelPlayback(message.turn_id);
     bargeInTotal += 1;
     if (elements.bargeInCount) {
       elements.bargeInCount.textContent = `打断 ${bargeInTotal} 次`;
       elements.bargeInCount.classList.add("active");
+    }
+    if (elements.heroBargeIn) {
+      elements.heroBargeIn.textContent = `${bargeInTotal} 次`;
     }
     elements.events.querySelector(".empty-event")?.remove();
     const item = document.createElement("li");
@@ -286,12 +559,37 @@ function handleServerMessage(message) {
     if (elements.ttsStatus.classList.contains("enabled")) elements.ttsStatus.textContent = "播放已打断";
     elements.liveAssistant.textContent = "已停止上一轮回答，正在听你说…";
     setVoiceState("listening", "已打断，继续听你说");
+  } else if (message.type === "turn_decision") {
+    elements.events.querySelector(".empty-event")?.remove();
+    const item = document.createElement("li");
+    const isInterrupt = message.action === "interrupt";
+    const isBackchannel = message.action === "backchannel" || message.action === "ignore_echo";
+    item.className = isInterrupt ? "event-bargein" : isBackchannel ? "event-backchannel" : "event-start";
+    const turnLabel = message.turn_id != null ? `TURN ${message.turn_id}` : `${(message.decided_at_ms / 1000).toFixed(2)}s`;
+    const actionLabel = TURN_ACTION_LABELS[message.action] || message.action;
+    item.innerHTML = `<time>${turnLabel}</time><strong>Smart Turn · ${actionLabel}</strong><span>${message.reason} · ${message.engine}</span>`;
+    elements.events.prepend(item);
+
+    if (elements.heroTurnDecision) elements.heroTurnDecision.textContent = actionLabel;
+    if (elements.heroTurnReason) elements.heroTurnReason.textContent = `${message.reason} · ${message.engine}`;
+    if (elements.smartTurnText) elements.smartTurnText.textContent = `Smart Turn · ${actionLabel}`;
+    if (elements.smartTurnBadge) {
+      elements.smartTurnBadge.classList.toggle("decision-bargein", isInterrupt);
+      elements.smartTurnBadge.classList.toggle("decision-backchannel", isBackchannel);
+    }
   } else if (message.type === "audio_frame") {
     scheduleAudio(message);
   } else if (message.type === "playback_state") {
-    elements.sentAudio.textContent = `${(message.sent_ms / 1000).toFixed(2)} s`;
-    elements.playedAudio.textContent = `${(message.played_ms / 1000).toFixed(2)} s`;
+    const sentSec = (message.sent_ms / 1000).toFixed(2);
+    const playedSec = (message.played_ms / 1000).toFixed(2);
+    elements.sentAudio.textContent = `${sentSec} s`;
+    elements.playedAudio.textContent = `${playedSec} s`;
     elements.playedText.textContent = message.played_text || "—";
+    if (elements.heroPlayout) elements.heroPlayout.textContent = `${playedSec} / ${sentSec} s`;
+    if (elements.playoutFill) {
+      const pct = message.sent_ms > 0 ? Math.min(100, Math.round((message.played_ms / message.sent_ms) * 100)) : 0;
+      elements.playoutFill.style.width = `${pct}%`;
+    }
   } else if (message.type === "latency") {
     const duration = message.durations_ms;
     const format = (value) => {
@@ -300,25 +598,46 @@ function handleServerMessage(message) {
       if (value < 10) return `${value.toFixed(1)} ms`;
       return `${Math.round(value)} ms`;
     };
+    const asrMs = Number.isFinite(duration.asr_finalize_ms) ? Math.max(0, duration.asr_finalize_ms) : 0;
+    const llmMs = Number.isFinite(duration.llm_ttft_ms) ? Math.max(0, duration.llm_ttft_ms) : 0;
+    const hasSentence = Number.isFinite(duration.llm_first_sentence_ms) && Number.isFinite(duration.llm_ttft_ms);
+    const sentenceDelta = hasSentence
+      ? Math.max(0, duration.llm_first_sentence_ms - duration.llm_ttft_ms)
+      : 0;
+    const ttsMs = Number.isFinite(duration.tts_first_audio_ms) ? Math.max(0, duration.tts_first_audio_ms) : 0;
+    const playDelta =
+      Number.isFinite(duration.playback_start_ms) && Number.isFinite(duration.server_first_audio_ms)
+        ? Math.max(0, duration.playback_start_ms - duration.server_first_audio_ms)
+        : 0;
+
     elements.asrLatency.textContent = format(duration.asr_finalize_ms);
     elements.llmLatency.textContent = format(duration.llm_ttft_ms);
-    elements.ttsLatency.textContent = format(duration.tts_first_audio_ms);
-    elements.playbackLatency.textContent = format(duration.playback_start_ms);
-    const vals = [
-      Math.max(0, Number.isFinite(duration.asr_finalize_ms) ? duration.asr_finalize_ms : 0),
-      Math.max(0, Number.isFinite(duration.llm_ttft_ms) ? duration.llm_ttft_ms : 0),
-      Math.max(0, Number.isFinite(duration.tts_first_audio_ms) ? duration.tts_first_audio_ms : 0),
-      Math.max(0, Number.isFinite(duration.playback_start_ms) ? duration.playback_start_ms : 0),
-    ];
-    const total = vals.reduce((acc, v) => acc + v, 0);
-    if (elements.latencyTotal) {
-      elements.latencyTotal.textContent = total > 0 ? `总计 ${format(total)}` : "—";
+    if (elements.sentenceLatency) {
+      elements.sentenceLatency.textContent = hasSentence ? format(sentenceDelta) : "—";
     }
-    const segs = [elements.segAsr, elements.segLlm, elements.segTts, elements.segPlay];
+    elements.ttsLatency.textContent = format(duration.tts_first_audio_ms);
+    elements.playbackLatency.textContent = format(
+      Number.isFinite(duration.playback_start_ms) ? playDelta : duration.playback_start_ms
+    );
+
+    const vals = [asrMs, llmMs, sentenceDelta, ttsMs, playDelta];
+    const stageSum = vals.reduce((acc, v) => acc + v, 0);
+    const e2eTotal = Number.isFinite(duration.playback_start_ms)
+      ? duration.playback_start_ms
+      : Number.isFinite(duration.server_first_audio_ms)
+        ? duration.server_first_audio_ms
+        : stageSum;
+    if (elements.latencyTotal) {
+      elements.latencyTotal.textContent = e2eTotal > 0 ? `总计 ${format(e2eTotal)}` : "—";
+    }
+    if (elements.heroLatency && e2eTotal > 0) {
+      elements.heroLatency.textContent = format(e2eTotal);
+    }
+    const segs = [elements.segAsr, elements.segLlm, elements.segSentence, elements.segTts, elements.segPlay];
     let offset = 0;
     segs.forEach((seg, idx) => {
       if (!seg) return;
-      const w = total > 0 ? (vals[idx] / total) * 100 : 0;
+      const w = stageSum > 0 ? (vals[idx] / stageSum) * 100 : 0;
       seg.setAttribute("x", offset.toFixed(2));
       seg.setAttribute("width", w.toFixed(2));
       offset += w;
@@ -343,6 +662,7 @@ function connectSession(sampleRate) {
         sample_rate: sampleRate,
         channels: 1,
         sample_width: 2,
+        persona: activePersona.id,
       }));
     });
     socket.addEventListener("message", (event) => {
@@ -434,7 +754,7 @@ async function startAudioTest(file, label) {
   if (!fileSessionActive) resetMetrics();
   setConnection(fileSessionActive ? "继续输入音频" : "正在读取音频", fileSessionActive);
   setVoiceState("thinking", "准备测试音频");
-  elements.inputMode.textContent = `${label} · 仅用于软件回归，不计物理麦克风验收`;
+  elements.inputMode.textContent = `${label} · 真实 4 模型推理验证`;
   audioPumping = true;
   refreshInputControls();
   try {
@@ -479,6 +799,7 @@ function stopListening() {
 
 async function cleanup(label) {
   inputGeneration += 1;
+  turnLlmFinal = true;
   cancelAllPlayback();
   stream?.getTracks().forEach((track) => track.stop());
   capture?.disconnect();
@@ -493,6 +814,15 @@ async function cleanup(label) {
   audioPumping = false;
   setConnection(label);
   setVoiceState("idle", "安静等待");
+  if (elements.conversationTitle) {
+    elements.conversationTitle.textContent = `和 ${activePersona.name} 开始对话`;
+  }
+  if (elements.orbTag) {
+    elements.orbTag.textContent = "待连接 · 16 kHz 推理";
+  }
+  if (!demoMode) {
+    elements.inputMode.textContent = "麦克风模式 · 不保存原始音频";
+  }
   refreshInputControls();
 }
 
@@ -511,4 +841,10 @@ window.addEventListener("beforeunload", () => {
   cancelAllPlayback();
   stream?.getTracks().forEach((track) => track.stop());
 });
+
+bindPersonaButtons();
+void loadPersonas();
+
+// Expose deterministic protocol handler for headless/visual verification.
+window.__ovaHandleServerMessage = handleServerMessage;
 requestAnimationFrame(drawWaveform);

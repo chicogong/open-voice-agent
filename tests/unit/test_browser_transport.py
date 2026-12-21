@@ -676,16 +676,227 @@ def test_browser_rejects_tts_without_llm() -> None:
 def test_browser_server_runner_passes_disabled_providers(monkeypatch) -> None:
     from aiohttp import web
 
+    from open_voice_agent.transport.config import BrowserServerConfig
+
     app = object()
     calls = []
     monkeypatch.setattr(browser_module, "create_browser_app", lambda *args, **kwargs: app)
     monkeypatch.setattr(web, "run_app", lambda value, **kwargs: calls.append((value, kwargs)))
 
-    browser_module.run_browser_server("127.0.0.1", 9000)
+    browser_module.run_browser_server(BrowserServerConfig(host="127.0.0.1", port=9000))
 
     assert calls == [(app, {"host": "127.0.0.1", "port": 9000, "print": None})]
 
 
-def test_browser_server_rejects_tts_without_llm(monkeypatch) -> None:
+def test_browser_server_rejects_tts_without_llm() -> None:
+    from open_voice_agent.transport.config import BrowserServerConfig
+
     with pytest.raises(ValueError, match="requires --llm"):
-        browser_module.run_browser_server("127.0.0.1", 9000, enable_tts=True)
+        BrowserServerConfig(host="127.0.0.1", port=9000, enable_tts=True)
+
+
+def test_transport_lazy_getattr_and_unknown_attr() -> None:
+    import open_voice_agent.transport as transport_pkg
+
+    assert transport_pkg.BrowserVadSession is browser_module.BrowserVadSession
+    assert transport_pkg.create_browser_app is browser_module.create_browser_app
+    assert transport_pkg.run_browser_server is browser_module.run_browser_server
+    with pytest.raises(AttributeError, match="no attribute 'missing_symbol'"):
+        _ = transport_pkg.missing_symbol
+
+
+def test_browser_server_runner_wires_demo_openai_and_ollama_modes(monkeypatch) -> None:
+    from aiohttp import web
+
+    from open_voice_agent.llm import OllamaStreamingLlm, OpenAICompatibleLlm
+    from open_voice_agent.transport.config import BrowserServerConfig
+
+    recorded: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        browser_module,
+        "create_browser_app",
+        lambda *args, **kwargs: recorded.append(kwargs) or object(),
+    )
+    monkeypatch.setattr(web, "run_app", lambda *args, **kwargs: None)
+
+    browser_module.run_browser_server(BrowserServerConfig(demo_mode=True))
+    assert recorded[-1]["demo_mode"] is True
+    assert recorded[-1]["llm_provider"] is not None
+    assert recorded[-1]["tts_provider"] is not None
+
+    browser_module.run_browser_server(
+        BrowserServerConfig(enable_llm=True, llm_provider="openai", llm_api_key="sk-x")
+    )
+    assert isinstance(recorded[-1]["llm_provider"], OpenAICompatibleLlm)
+
+    browser_module.run_browser_server(BrowserServerConfig(enable_llm=True, llm_provider="ollama"))
+    assert isinstance(recorded[-1]["llm_provider"], OllamaStreamingLlm)
+
+
+def test_browser_websocket_protocol_error_branches_and_404() -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        app = create_browser_app(model_factory=EnergyModel)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            async with aiohttp.ClientSession() as client:
+                async with client.get(f"http://127.0.0.1:{port}/assets/nonexistent.js") as resp:
+                    assert resp.status == 404
+
+                ws1 = await client.ws_connect(f"ws://127.0.0.1:{port}/ws/vad")
+                await ws1.send_str("{bad")
+                err1 = await ws1.receive_json()
+                assert err1["code"] == "invalid_json"
+                await ws1.close()
+
+                ws2 = await client.ws_connect(f"ws://127.0.0.1:{port}/ws/vad")
+                await ws2.send_str("[1,2]")
+                err2 = await ws2.receive_json()
+                assert err2["code"] == "invalid_message"
+                await ws2.close()
+
+                ws3 = await client.ws_connect(f"ws://127.0.0.1:{port}/ws/vad")
+                await ws3.send_str(json.dumps(_hello()))
+                await ws3.receive_json()
+                await ws3.send_str(json.dumps({"type": "playback_ack", "turn_id": 1, "frame_id": "f1"}))
+                err3 = await ws3.receive_json()
+                assert err3["code"] == "feature_unavailable"
+                await ws3.close()
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())
+
+
+def test_browser_smart_turn_defers_short_speech_then_interrupts_on_sustained_barge_in() -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+    from open_voice_agent.runtime.turn_bridge import LocalRuleTurnConfig, LocalRuleTurnEngine
+
+    class SlowSpeakingLlm:
+        capabilities = FakeLLM.capabilities
+
+        async def stream(self, transcript: str):
+            yield f"第一句回复：{transcript}。"
+            await asyncio.sleep(60)
+
+    async def scenario() -> None:
+        from aiohttp import web
+
+        app = create_browser_app(
+            model_factory=EnergyModel,
+            asr_factory=RecordingAsr,
+            llm_provider=SlowSpeakingLlm(),
+            tts_provider=FakeTTS(duration_ms=200),
+            turn_engine_factory=lambda: LocalRuleTurnEngine(
+                LocalRuleTurnConfig(barge_in_grace_ms=120)
+            ),
+        )
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            async with aiohttp.ClientSession() as client:
+                ws = await client.ws_connect(f"ws://127.0.0.1:{port}/ws/vad")
+                await ws.send_str(json.dumps(_hello()))
+                await ws.receive_json()
+
+                # Turn 1: trigger assistant speech
+                speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 6
+                silence = bytes(PCM_FRAME_BYTES * 20)
+                await ws.send_bytes(speech + silence)
+                while True:
+                    msg = await asyncio.wait_for(ws.receive_json(), timeout=2)
+                    if msg.get("type") == "audio_frame":
+                        break
+
+                # Short burst while assistant speaking -> deferred, then ends without cancelling
+                short_speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 3
+                await ws.send_bytes(short_speech + silence)
+
+                # Sustained barge-in (>120ms) -> triggers interrupt + assistant_cancelled
+                long_speech = (10_000).to_bytes(2, "little", signed=True) * 512 * 10
+                await ws.send_bytes(long_speech)
+
+                seen_decisions = []
+                saw_cancel = False
+                for _ in range(40):
+                    msg = await asyncio.wait_for(ws.receive_json(), timeout=2)
+                    if msg.get("type") == "turn_decision":
+                        seen_decisions.append(msg["action"])
+                    if msg.get("type") == "assistant_cancelled":
+                        saw_cancel = True
+                        break
+                assert saw_cancel is True
+                assert "interrupt" in seen_decisions
+                await ws.close()
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())
+
+
+def test_local_rule_turn_engine_decisions_and_validation() -> None:
+    from open_voice_agent.runtime.turn_bridge import (
+        LocalRuleTurnConfig,
+        LocalRuleTurnEngine,
+        TurnAction,
+        TurnPilotBridgeAdapter,
+        _map_turnpilot_kind,
+    )
+
+    engine = LocalRuleTurnEngine(LocalRuleTurnConfig(min_pause_commit_ms=300, barge_in_grace_ms=150))
+    with pytest.raises(RuntimeError, match="begin_turn"):
+        engine.evaluate(0)
+    with pytest.raises(ValueError, match="non-empty"):
+        engine.begin_turn("", "r1", now_ms=0)
+    with pytest.raises(ValueError, match="non-negative"):
+        engine.begin_turn("s1", "r1", now_ms=-1)
+
+    engine.begin_turn("s1", "r1", now_ms=0)
+    assert engine.evaluate(10, input_backlogged=True).action is TurnAction.WAIT
+
+    # Assistant speaking: echo -> IGNORE, backchannel -> BACKCHANNEL, sustained -> INTERRUPT
+    engine.on_assistant_state(20, speaking=True)
+    engine.on_vad(20, speech_active=True, echo_likely=True)
+    assert engine.evaluate(50).action is TurnAction.IGNORE
+
+    engine.on_vad(60, speech_active=True, echo_likely=False)
+    engine.on_transcript(70, "嗯嗯", is_final=False)
+    assert engine.evaluate(80).action is TurnAction.BACKCHANNEL
+
+    engine.on_transcript(90, "换个话题", is_final=False)
+    assert engine.evaluate(100).action is TurnAction.WAIT
+    assert engine.evaluate(250).action is TurnAction.INTERRUPT
+
+    # Assistant silent: semantic fast commit and pause commit
+    engine.begin_turn("s1", "r2", now_ms=300)
+    engine.on_assistant_state(300, speaking=False)
+    engine.on_vad(300, speech_active=True)
+    assert engine.evaluate(350).action is TurnAction.WAIT
+    engine.on_transcript(360, "你好", is_final=True)
+    engine.on_semantic(360, complete_probability=0.9)
+    engine.on_vad(380, speech_active=False)
+    assert engine.evaluate(650).action is TurnAction.COMMIT
+
+    # TurnPilot action mapping
+    assert _map_turnpilot_kind("commit_turn") is TurnAction.COMMIT
+    assert _map_turnpilot_kind("yield_floor") is TurnAction.INTERRUPT
+    assert _map_turnpilot_kind("backchannel") is TurnAction.BACKCHANNEL
+    assert _map_turnpilot_kind("clarify") is TurnAction.CLARIFY
+    assert _map_turnpilot_kind("nudge") is TurnAction.NUDGE
+    assert _map_turnpilot_kind("suppress") is TurnAction.IGNORE
+    assert _map_turnpilot_kind("hold") is TurnAction.WAIT
+    assert isinstance(TurnPilotBridgeAdapter.is_available(), bool)
+
+

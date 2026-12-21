@@ -16,12 +16,15 @@ from urllib.parse import urlsplit
 
 from open_voice_agent import __version__
 from open_voice_agent.asr.model import (
+    AsyncStreamingAsrProvider,
     StreamingAsr,
     StreamingAsrFactoryAdapter,
     StreamingAsrProvider,
+    ThreadedAsyncAsrAdapter,
 )
 from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
-from open_voice_agent.llm import OllamaStreamingLlm
+from open_voice_agent.llm import OllamaStreamingLlm, OpenAICompatibleLlm
+from open_voice_agent.personas import DEFAULT_PERSONA_ID, VoicePersona, get_persona, list_personas
 from open_voice_agent.protocol import (
     PROTOCOL_VERSION,
     AudioFrameMessage,
@@ -36,6 +39,7 @@ from open_voice_agent.protocol import (
     PlaybackStartedMessage,
     ReadyMessage,
     ServerMessage,
+    SetPersonaMessage,
     StopMessage,
     StoppedMessage,
     TranscriptMessage,
@@ -59,7 +63,18 @@ from open_voice_agent.runtime.config import (
 from open_voice_agent.runtime.events import SessionEvent
 from open_voice_agent.runtime.playback import PlaybackInvariantError
 from open_voice_agent.runtime.provider_lifecycle import ProviderBinding, ProviderLifecycleManager
-from open_voice_agent.runtime.providers import LLMProvider, ProviderStage, TTSProvider
+from open_voice_agent.runtime.providers import (
+    LLMProvider,
+    ProviderStage,
+    StreamingInputTTSProvider,
+    TTSProvider,
+)
+from open_voice_agent.runtime.turn_bridge import (
+    LocalRuleTurnEngine,
+    TurnAction,
+    TurnDecisionEngine,
+)
+from open_voice_agent.transport.config import BrowserServerConfig
 from open_voice_agent.vad import SileroVadOnnx, VadProcessor, ensure_silero_model
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
@@ -70,6 +85,7 @@ LEVEL_REPORT_FRAMES = 5
 
 ModelFactory = Callable[[], VadProbabilityModel]
 AsrFactory = Callable[[], StreamingAsr]
+TurnEngineFactory = Callable[[], TurnDecisionEngine]
 Clock = Callable[[], int]
 
 
@@ -257,8 +273,10 @@ def create_browser_app(
     enable_asr: bool = False,
     model_factory: ModelFactory | None = None,
     asr_factory: AsrFactory | None = None,
+    asr_provider: StreamingAsrProvider | AsyncStreamingAsrProvider | None = None,
     llm_provider: LLMProvider | None = None,
-    tts_provider: TTSProvider | None = None,
+    tts_provider: TTSProvider | StreamingInputTTSProvider | None = None,
+    turn_engine_factory: TurnEngineFactory | None = None,
     own_providers: bool = False,
     demo_mode: bool = False,
 ) -> Any:
@@ -271,8 +289,8 @@ def create_browser_app(
     if tts_provider is not None and llm_provider is None:
         raise ValueError("TTS requires an LLM provider in the browser pipeline")
 
-    resolved_asr_provider: StreamingAsrProvider | None = None
-    if asr_factory is not None:
+    resolved_asr_provider: StreamingAsrProvider | AsyncStreamingAsrProvider | None = asr_provider
+    if resolved_asr_provider is None and asr_factory is not None:
         resolved_asr_provider = StreamingAsrFactoryAdapter(asr_factory)
 
     resolved_factory = model_factory
@@ -288,7 +306,7 @@ def create_browser_app(
 
         verified_asr_model = ensure_x_asr_model(asr_model_dir)
         asr_recognizer = SherpaOnnxRecognizer.from_model_dir(verified_asr_model)
-        resolved_asr_provider = asr_recognizer
+        resolved_asr_provider = ThreadedAsyncAsrAdapter(asr_recognizer)
 
     provider_lifecycle = None
     if resolved_asr_provider is not None or llm_provider is not None:
@@ -339,6 +357,14 @@ def create_browser_app(
         if demo_mode:
             payload["mode"] = "mock"
         return web.json_response(payload)
+
+    async def personas(_: Any) -> Any:
+        return web.json_response(
+            {
+                "default": DEFAULT_PERSONA_ID,
+                "personas": [persona.as_public_dict() for persona in list_personas()],
+            }
+        )
 
     async def websocket(request: Any) -> Any:
         origin = request.headers.get("Origin")
@@ -414,10 +440,12 @@ def create_browser_app(
                 emit_audio=emit_audio if tts_provider is not None else None,
                 provider_lifecycle=provider_lifecycle,
                 round_id_factory=lambda turn_id: f"browser-turn-{turn_id}",
+                turn_engine=turn_engine_factory() if turn_engine_factory is not None else None,
             )
             if resolved_asr_provider is not None or llm_provider is not None
             else None
         )
+        deferred_barge_in_frames: list[PcmFrame] | None = None
 
         async def emit_transcript(
             transcript: SessionTranscript,
@@ -453,12 +481,22 @@ def create_browser_app(
                 speech_end_ns = None
 
         async def send_responses(responses: list[BrowserOutput]) -> None:
-            nonlocal speech_start_ns, speech_end_ns
+            nonlocal speech_start_ns, speech_end_ns, deferred_barge_in_frames
             for response in responses:
                 if isinstance(response, SpeechStartAction):
                     speech_start_ns = response.observed_ns
                     speech_end_ns = None
                     if agent_session is not None:
+                        if turn_engine_factory is not None and agent_session.is_assistant_speaking:
+                            directive = await agent_session.evaluate_turn(
+                                now_ms=response.at_ms,
+                                speech_active=True,
+                            )
+                            if directive.action is not TurnAction.INTERRUPT:
+                                deferred_barge_in_frames = list(response.pre_roll)
+                                await emit(response.message)
+                                continue
+                        deferred_barge_in_frames = None
                         result = await agent_session.start_utterance(response.pre_roll)
                         # Preserve v1 cancellation-before-speech-start wire order.
                         # Provider cancellation has already completed; this is
@@ -476,7 +514,26 @@ def create_browser_app(
                     continue
                 if isinstance(response, SpeechFrameAction):
                     if agent_session is not None:
-                        frame_update = agent_session.accept_audio(response.frame)
+                        if deferred_barge_in_frames is not None:
+                            deferred_barge_in_frames.append(response.frame)
+                            if agent_session.is_assistant_speaking:
+                                directive = await agent_session.evaluate_turn(
+                                    now_ms=response.at_ms,
+                                    speech_active=True,
+                                )
+                                if directive.action is not TurnAction.INTERRUPT:
+                                    continue
+                            buffered = tuple(deferred_barge_in_frames)
+                            deferred_barge_in_frames = None
+                            result = await agent_session.start_utterance(buffered)
+                            for transcript_update in result.transcripts:
+                                await emit_transcript(
+                                    transcript_update,
+                                    at_ms=response.at_ms,
+                                    observed_ns=response.observed_ns,
+                                )
+                            continue
+                        frame_update = await agent_session.accept_audio_async(response.frame)
                         if frame_update is not None:
                             await emit_transcript(
                                 frame_update,
@@ -489,16 +546,30 @@ def create_browser_app(
                     if response.message is not None:
                         await emit(response.message)
                     if agent_session is not None:
+                        if deferred_barge_in_frames is not None:
+                            await agent_session.evaluate_turn(
+                                now_ms=response.at_ms,
+                                speech_active=False,
+                            )
+                            deferred_barge_in_frames = None
+                            continue
                         if response.frame is not None:
-                            frame_update = agent_session.accept_audio(response.frame)
+                            frame_update = await agent_session.accept_audio_async(response.frame)
                             if frame_update is not None:
                                 await emit_transcript(
                                     frame_update,
                                     at_ms=response.at_ms,
                                     observed_ns=response.observed_ns,
                                 )
-                        final_update = agent_session.finish_utterance()
+                        final_update = await agent_session.finish_utterance_async()
                         if final_update is not None:
+                            if turn_engine_factory is not None and final_update.text.strip():
+                                await agent_session.evaluate_turn(
+                                    now_ms=response.at_ms + 600,
+                                    speech_active=False,
+                                    transcript=final_update.text,
+                                    is_final=True,
+                                )
                             await emit_transcript(
                                 final_update,
                                 at_ms=response.at_ms,
@@ -506,6 +577,21 @@ def create_browser_app(
                             )
                     continue
                 await emit(response)
+
+        def apply_persona(persona_id: str, *, clear_history: bool = False) -> VoicePersona:
+            persona = get_persona(persona_id)
+            if llm_provider is not None and hasattr(llm_provider, "system_prompt"):
+                llm_provider.system_prompt = persona.system_prompt
+            if tts_provider is not None:
+                if hasattr(tts_provider, "speaker_id"):
+                    max_speakers = getattr(tts_provider, "num_speakers", None)
+                    if max_speakers is None or persona.tts_speaker < max_speakers:
+                        tts_provider.speaker_id = persona.tts_speaker
+                if hasattr(tts_provider, "speed"):
+                    tts_provider.speed = persona.tts_speed
+            if clear_history and agent_session is not None:
+                agent_session.clear_history()
+            return persona
 
         try:
             async for message in socket:
@@ -515,13 +601,23 @@ def create_browser_app(
                         if not isinstance(payload, dict):
                             raise BrowserProtocolError("invalid_message", "text message must be a JSON object")
                         if not session.started:
-                            await emit(session.start(parse_hello_message(payload)))
+                            hello = parse_hello_message(payload)
+                            if hello.persona is not None:
+                                apply_persona(hello.persona)
+                            await emit(session.start(hello))
                             continue
 
                         control = parse_control_message(payload)
                         if isinstance(control, StopMessage):
                             await send_responses(session.finish())
                             await socket.close(code=1000, message=b"stream complete")
+                        elif isinstance(control, SetPersonaMessage):
+                            updated = apply_persona(control.persona, clear_history=True)
+                            async with send_lock:
+                                if not socket.closed:
+                                    await socket.send_json(
+                                        {"type": "persona_updated", "persona": updated.as_public_dict()}
+                                    )
                         elif agent_session is None:
                             raise BrowserProtocolError(
                                 "feature_unavailable", "playback controls require an active LLM/TTS pipeline"
@@ -578,6 +674,7 @@ def create_browser_app(
     app.router.add_get("/", index)
     app.router.add_get("/assets/{name}", asset)
     app.router.add_get("/health", health)
+    app.router.add_get("/api/personas", personas)
     app.router.add_get("/ws/vad", websocket)
     return app
 
@@ -592,22 +689,7 @@ def _security_headers() -> dict[str, str]:
     }
 
 
-def run_browser_server(
-    host: str,
-    port: int,
-    model_path: Path | None = None,
-    asr_model_dir: Path | None = None,
-    *,
-    enable_asr: bool = False,
-    enable_llm: bool = False,
-    ollama_url: str = "http://127.0.0.1:11434",
-    llm_model: str = "qwen3:4b-instruct",
-    enable_tts: bool = False,
-    tts_model_dir: Path | None = None,
-    tts_speaker: int = 30,
-    tts_speed: float = 1.0,
-    demo_mode: bool = False,
-) -> None:
+def run_browser_server(config: BrowserServerConfig) -> None:
     """Run the local diagnostics server until interrupted."""
     try:
         from aiohttp import web
@@ -617,7 +699,7 @@ def run_browser_server(
     asr_factory: AsrFactory | None = None
     llm_provider: LLMProvider | None = None
     tts_provider: TTSProvider | None = None
-    if demo_mode:
+    if config.demo_mode:
         from open_voice_agent.demo import (
             DemoEnergyVad,
             DemoLlmProvider,
@@ -629,32 +711,40 @@ def run_browser_server(
         asr_factory = DemoStreamingAsr
         llm_provider = DemoLlmProvider()
         tts_provider = DemoTtsProvider()
-    elif enable_llm:
-        llm_provider = OllamaStreamingLlm(base_url=ollama_url, model=llm_model)
-    if enable_tts and not demo_mode:
+    elif config.enable_llm:
+        if config.llm_provider == "openai":
+            llm_provider = OpenAICompatibleLlm.from_env(
+                model=config.llm_model,
+                base_url=config.llm_base_url,
+                api_key=config.llm_api_key,
+            )
+        else:
+            llm_provider = OllamaStreamingLlm(base_url=config.ollama_url, model=config.llm_model)
+    if config.enable_tts and not config.demo_mode:
         if llm_provider is None:
             raise ValueError("--tts requires --llm")
         from open_voice_agent.tts import KokoroStreamingTts, ensure_kokoro_model
 
-        verified_tts_model = ensure_kokoro_model(tts_model_dir)
+        verified_tts_model = ensure_kokoro_model(config.tts_model_dir)
         tts_provider = KokoroStreamingTts.from_model_dir(
             verified_tts_model,
-            speaker_id=tts_speaker,
-            speed=tts_speed,
+            speaker_id=config.tts_speaker,
+            speed=config.tts_speed,
         )
     web.run_app(
         create_browser_app(
-            model_path,
-            asr_model_dir,
-            enable_asr=enable_asr and not demo_mode,
+            config.model_path,
+            config.asr_model_dir,
+            enable_asr=config.enable_asr and not config.demo_mode,
             model_factory=model_factory,
             asr_factory=asr_factory,
             llm_provider=llm_provider,
             tts_provider=tts_provider,
+            turn_engine_factory=LocalRuleTurnEngine if config.smart_turn else None,
             own_providers=True,
-            demo_mode=demo_mode,
+            demo_mode=config.demo_mode,
         ),
-        host=host,
-        port=port,
+        host=config.host,
+        port=config.port,
         print=None,
     )

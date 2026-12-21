@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
-    <title>Open Voice Agent · 本地语音对话</title>
+    <title>Open Voice Agent · 实时语音运行时工作台</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/assets/styles.css">
   </head>
@@ -13,9 +13,18 @@
       <header class="app-bar">
         <a class="brand" href="/" aria-label="Open Voice Agent 首页">
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span><strong>Open Voice Agent</strong><small>LOCAL VOICE RUNTIME</small></span>
+          <span>
+            <strong>Open Voice Agent</strong>
+            <small>ZERO-DEP VOICE RUNTIME · v0.2</small>
+          </span>
         </a>
-        <div class="local-badge"><span aria-hidden="true"></span>本机运行 · 音频不离端</div>
+        <div class="bar-badges">
+          <span class="pill-badge smart-turn-pill" id="smartTurnBadge" title="TurnDecisionEngine 实时话权闸门">
+            <span class="pill-dot" aria-hidden="true"></span>
+            <span id="smartTurnText">Smart Turn · 默认开启</span>
+          </span>
+          <div class="local-badge"><span aria-hidden="true"></span>本机运行 · 音频不离端</div>
+        </div>
       </header>
 
       <section class="conversation" aria-labelledby="conversationTitle">
@@ -25,9 +34,12 @@
               <path d="M4 10v0M7.5 6.5v7M11 4.5v11M14.5 7.5v5M17.5 10v0"/>
             </svg>
           </div>
-          <div class="agent-meta"><p>Nova</p><span>实时语音对话工作台</span></div>
+          <div class="agent-meta">
+            <p id="agentName">Nova</p>
+            <span id="agentTagline">实时可打断语音对话控制台</span>
+          </div>
           <div id="demoNotice" class="demo-notice" data-testid="mock-notice" hidden>
-            <strong>演示模式</strong><span>使用内置示例转写与合成音</span>
+            <strong>Mock 演示</strong><span>固定转写与合成音 · 不调用真实 Provider</span>
           </div>
           <div class="connection" aria-live="polite">
             <span class="connection-dot" aria-hidden="true"></span>
@@ -35,28 +47,77 @@
           </div>
         </div>
 
+        <div class="persona-bar" id="personaBar" role="tablist" aria-label="语音人设与场景预设">
+          <button type="button" class="persona-chip active" role="tab" aria-selected="true" data-persona-id="nova">
+            <strong>Nova</strong><span>极速全能助手</span>
+          </button>
+          <button type="button" class="persona-chip" role="tab" aria-selected="false" data-persona-id="interviewer">
+            <strong>林工</strong><span>技术面试官</span>
+          </button>
+          <button type="button" class="persona-chip" role="tab" aria-selected="false" data-persona-id="coach">
+            <strong>Alex</strong><span>英语口语陪练</span>
+          </button>
+          <button type="button" class="persona-chip" role="tab" aria-selected="false" data-persona-id="product">
+            <strong>苏总监</strong><span>产品拆解顾问</span>
+          </button>
+          <button type="button" class="persona-chip" role="tab" aria-selected="false" data-persona-id="support">
+            <strong>小安</strong><span>售后安抚专家</span>
+          </button>
+        </div>
+
         <div class="voice-stage">
           <div class="stage-heading">
             <p id="stateKicker" class="state-kicker">安静等待</p>
             <h1 id="conversationTitle">和 Nova 开始对话</h1>
-            <p id="instruction" class="conversation-hint">点击“开始对话”直接说话，连接保持期间支持随时打断与连续追问；也可用示例音频验证完整链路。</p>
+            <p id="instruction" class="conversation-hint">点击“开始对话”直接说话，连接保持期间支持随时打断、附和过滤与人设热切换；也可用示例音频一键验证真实 4 模型链路。</p>
           </div>
 
           <div class="voice-orb" aria-hidden="true">
             <div class="orbit orbit-one"></div>
             <div class="orbit orbit-two"></div>
             <span class="orb-core"></span>
+            <span class="orb-tag" id="orbTag">待连接 · 16 kHz 推理</span>
             <canvas id="waveform" width="720" height="220"></canvas>
+          </div>
+
+          <div class="truth-strip" aria-label="核心运行时指标">
+            <div class="truth-cell">
+              <span class="truth-label">端到端首帧</span>
+              <strong class="truth-value" id="heroLatency">—</strong>
+              <span class="truth-sub">VAD 结束 → 浏览器开播</span>
+            </div>
+            <div class="truth-cell">
+              <span class="truth-label">播放事实 (Playout Truth)</span>
+              <strong class="truth-value" id="heroPlayout">0.00 / 0.00 s</strong>
+              <div class="playout-track" aria-hidden="true">
+                <div class="playout-fill" id="playoutFill"></div>
+              </div>
+            </div>
+            <div class="truth-cell">
+              <span class="truth-label">话权决策</span>
+              <strong class="truth-value" id="heroTurnDecision">等待输入</strong>
+              <span class="truth-sub" id="heroTurnReason">附和忽略 · 真实插话放行</span>
+            </div>
+            <div class="truth-cell">
+              <span class="truth-label">打断统计</span>
+              <strong class="truth-value" id="heroBargeIn">0 次</strong>
+              <span class="truth-sub">Turn 级零脏帧取消</span>
+            </div>
           </div>
         </div>
 
         <div class="live-captions" aria-label="实时对话字幕">
           <div class="caption-line user-caption"><span>你</span><p id="liveTranscript" aria-live="polite">还没有听到你的声音</p></div>
-          <div class="caption-line agent-caption"><span>Nova</span><p id="liveAssistant" aria-live="polite">我在这里，随时可以开始。</p></div>
+          <div class="caption-line agent-caption"><span id="agentCaptionLabel">Nova</span><p id="liveAssistant" aria-live="polite">我在这里，随时可以开始。</p></div>
         </div>
 
         <div class="primary-controls" aria-label="对话控制">
-          <button id="startButton" class="primary-action" type="button"><svg class="mic-icon" viewBox="0 0 16 20" aria-hidden="true"><rect x="4" y="1" width="8" height="12" rx="4"></rect><path d="M2 9v1a6 6 0 0 0 12 0V9M8 16v3M5 19h6"></path></svg>开始对话</button>
+          <button id="startButton" class="primary-action" type="button">
+            <svg class="mic-icon" viewBox="0 0 16 20" aria-hidden="true">
+              <rect x="4" y="1" width="8" height="12" rx="4"></rect>
+              <path d="M2 9v1a6 6 0 0 0 12 0V9M8 16v3M5 19h6"></path>
+            </svg>开始对话
+          </button>
           <button id="sampleButton" class="quiet-action" data-testid="sample-audio" type="button">用示例音频测试</button>
           <label class="quiet-action file-action" for="audioInput" tabindex="0">选择音频</label>
           <input id="audioInput" data-testid="audio-input" type="file" accept="audio/*" hidden>
@@ -65,7 +126,7 @@
         <p id="inputMode" class="input-mode">麦克风模式 · 不保存原始音频</p>
         <p id="errorMessage" class="error" role="alert"></p>
 
-        <details class="conversation-history">
+        <details class="conversation-history" id="conversationHistory">
           <summary>查看本次对话记录</summary>
           <div class="history-grid">
             <section aria-labelledby="transcriptTitle"><h2 id="transcriptTitle">你说过</h2><div id="transcriptList" class="transcript-list" aria-label="最终转写记录"></div></section>
@@ -74,39 +135,68 @@
         </details>
       </section>
 
-      <details class="developer-lab" id="developerLab">
-        <summary><span><strong>Developer Lab</strong><small>VAD、ASR / LLM / TTS 状态与端到端延迟诊断</small></span><span class="lab-summary-state">按需展开</span></summary>
+      <details class="developer-lab" id="developerLab" open>
+        <summary>
+          <span>
+            <strong>Developer Lab</strong>
+            <small>VAD、ASR / LLM / TTS 状态、Smart Turn 决策与端到端延迟拆解</small>
+          </span>
+          <span class="lab-summary-state" id="labSummaryState">实时观测中</span>
+        </summary>
         <div class="lab-body">
           <div class="status-cluster" aria-label="本地能力状态">
-            <span id="asrStatus" class="asr-status">ASR 未连接</span><span id="llmStatus" class="asr-status">LLM 未连接</span><span id="ttsStatus" class="asr-status">TTS 未连接</span><span id="bargeInCount" class="asr-status bargein-pill">打断 0 次</span>
+            <span id="asrStatus" class="asr-status">ASR 待机</span>
+            <span id="llmStatus" class="asr-status">LLM 待机</span>
+            <span id="ttsStatus" class="asr-status">TTS 待机</span>
+            <span id="bargeInCount" class="asr-status bargein-pill">打断 0 次</span>
           </div>
           <section class="latency-card" aria-label="端到端延迟拆解">
             <div class="latency-head">
               <strong>端到端延迟拆解</strong>
               <span id="latencyTotal" class="latency-total">等待首轮对话</span>
             </div>
-            <svg class="latency-svg" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="ASR、LLM、TTS 与播放延迟占比条">
+            <svg class="latency-svg" viewBox="0 0 100 8" preserveAspectRatio="none" role="img" aria-label="ASR、LLM 首字、LLM 成句、TTS 首帧与浏览器开播延迟占比条">
               <rect class="seg-track" x="0" y="0" width="100" height="8" rx="4"></rect>
               <rect id="segAsr" class="seg-asr" x="0" y="0" width="0" height="8"></rect>
               <rect id="segLlm" class="seg-llm" x="0" y="0" width="0" height="8"></rect>
+              <rect id="segSentence" class="seg-sentence" x="0" y="0" width="0" height="8"></rect>
               <rect id="segTts" class="seg-tts" x="0" y="0" width="0" height="8"></rect>
               <rect id="segPlay" class="seg-play" x="0" y="0" width="0" height="8"></rect>
             </svg>
             <div class="latency-legend">
               <span><i class="dot-asr"></i>ASR 收尾</span>
               <span><i class="dot-llm"></i>LLM 首字</span>
+              <span><i class="dot-sentence"></i>LLM 成句</span>
               <span><i class="dot-tts"></i>TTS 首帧</span>
               <span><i class="dot-play"></i>浏览器开播</span>
             </div>
           </section>
           <dl class="metrics" aria-label="流式音频指标">
-            <div><dt>输入采样率</dt><dd id="sampleRate">—</dd></div><div><dt>已处理音频</dt><dd id="duration">0.00 s</dd></div><div><dt>声学状态</dt><dd id="vadState">idle</dd></div><div><dt>输入电平</dt><dd id="energy">— dBFS</dd></div><div><dt>语音概率</dt><dd id="probability">0.000</dd></div>
+            <div><dt>输入采样率</dt><dd id="sampleRate">—</dd></div>
+            <div><dt>已处理音频</dt><dd id="duration">0.00 s</dd></div>
+            <div><dt>声学状态</dt><dd id="vadState">idle</dd></div>
+            <div><dt>输入电平</dt><dd id="energy">— dBFS</dd></div>
+            <div><dt>语音概率</dt><dd id="probability">0.000</dd></div>
           </dl>
           <dl class="metrics playback-metrics" aria-label="播放与延迟指标">
-            <div><dt>已发送音频</dt><dd id="sentAudio">0.00 s</dd></div><div><dt>确认播放</dt><dd id="playedAudio">0.00 s</dd></div><div><dt>确认听到文本</dt><dd id="playedText">—</dd></div><div><dt>ASR 收尾</dt><dd id="asrLatency">—</dd></div><div><dt>LLM 首字</dt><dd id="llmLatency">—</dd></div><div><dt>TTS 首帧</dt><dd id="ttsLatency">—</dd></div><div><dt>浏览器开播</dt><dd id="playbackLatency">—</dd></div>
+            <div><dt>已发送音频</dt><dd id="sentAudio">0.00 s</dd></div>
+            <div><dt>确认播放</dt><dd id="playedAudio">0.00 s</dd></div>
+            <div><dt>ASR 收尾</dt><dd id="asrLatency">—</dd></div>
+            <div><dt>LLM 首字</dt><dd id="llmLatency">—</dd></div>
+            <div><dt>LLM 成句</dt><dd id="sentenceLatency">—</dd></div>
+            <div><dt>TTS 首帧</dt><dd id="ttsLatency">—</dd></div>
+            <div><dt>浏览器开播</dt><dd id="playbackLatency">—</dd></div>
+            <div><dt>当前人设</dt><dd id="activePersonaMetric">Nova · zh</dd></div>
+            <div class="metric-wide"><dt>确认听到文本 (Playout Truth)</dt><dd id="playedText">—</dd></div>
           </dl>
           <section class="event-tape" aria-labelledby="eventTitle">
-            <div class="event-heading"><div><p>事件记录</p><h2 id="eventTitle">开始、停顿与打断</h2></div><button id="clearButton" type="button" class="text-button">清空</button></div>
+            <div class="event-heading">
+              <div>
+                <p>事件时间线</p>
+                <h2 id="eventTitle">语音起止、Smart Turn 决策与打断</h2>
+              </div>
+              <button id="clearButton" type="button" class="text-button">清空</button>
+            </div>
             <ol id="eventList" aria-live="polite"><li class="empty-event">开始对话后，事件会出现在这里。</li></ol>
           </section>
         </div>
