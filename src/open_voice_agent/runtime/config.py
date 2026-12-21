@@ -20,10 +20,16 @@ class TurnPolicy:
     allow_turn_replacement: bool = True
     tts_sentence_max_chars: int = 80
     record_interrupted_played_history: bool = True
+    max_tool_rounds: int = 3
+    max_response_chars: int | None = None
 
     def __post_init__(self) -> None:
         if self.tts_sentence_max_chars <= 0:
             raise ValueError("tts_sentence_max_chars must be positive")
+        if self.max_tool_rounds <= 0:
+            raise ValueError("max_tool_rounds must be positive")
+        if self.max_response_chars is not None and self.max_response_chars <= 0:
+            raise ValueError("max_response_chars must be positive")
 
 
 @dataclass(frozen=True, slots=True)

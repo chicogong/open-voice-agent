@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+import inspect
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from open_voice_agent.asr.model import (
@@ -28,6 +29,8 @@ from open_voice_agent.runtime.events import (
     SessionEvent,
     SessionLifecycleEvent,
     SessionLifecycleState,
+    ToolCallEvent,
+    ToolResultEvent,
     TurnCancelledEvent,
     TurnDecisionEvent,
     TurnPolicyAction,
@@ -47,6 +50,11 @@ from open_voice_agent.runtime.providers import (
     ProviderStage,
     StreamingInputTTSProvider,
     StreamingTtsStream,
+    ToolCall,
+    ToolCallingLLMProvider,
+    ToolDefinition,
+    ToolExchange,
+    ToolResult,
     TTSProvider,
 )
 from open_voice_agent.runtime.round_controller import RoundController
@@ -190,6 +198,7 @@ class AgentSession:
         turn_engine: TurnDecisionEngine | None = None,
         event_privacy: SessionEventPrivacy | None = None,
         conversation_history_turns: int = 6,
+        tools: Sequence[ToolDefinition] = (),
     ) -> None:
         if (tts is None) != (emit_audio is None):
             raise ValueError("tts and emit_audio must be configured together")
@@ -199,12 +208,20 @@ class AgentSession:
             raise ValueError("own_providers cannot be combined with a shared provider_lifecycle")
         if conversation_history_turns < 0:
             raise ValueError("conversation_history_turns must not be negative")
+        tool_tuple = tuple(tools)
+        tool_map: dict[str, ToolDefinition] = {}
+        for tool in tool_tuple:
+            if tool.name in tool_map:
+                raise ValueError(f"duplicate tool name: {tool.name}")
+            tool_map[tool.name] = tool
 
         self.session_id = session_id
         self.controller = RoundController(session_id)
         self.playback = PlaybackLedger()
         self._asr = asr
         self._llm = llm
+        self._tools = tool_tuple
+        self._tool_map = tool_map
         self._event_delivery = _SessionEventDelivery(emit, event_privacy or SessionEventPrivacy())
         self._emit = self._event_delivery.publish
         self._tts = tts
@@ -233,6 +250,8 @@ class AgentSession:
         self._active_asr: StreamingAsr | None = None
         self._active_async_asr: AsyncStreamingAsr | None = None
         self._active_tts_stream: StreamingTtsStream | None = None
+        self._active_tool_task: asyncio.Task[str] | None = None
+        self._tool_running = False
         self._pending_utterance_turn_id: int | None = None
         self._round_ids: dict[int, str] = {}
         self._turn_tasks: dict[int, asyncio.Task[None]] = {}
@@ -259,6 +278,7 @@ class AgentSession:
         latency: TurnLatencyTracker | None = None,
         round_id_factory: RoundIdFactory | None = None,
         turn_engine: TurnDecisionEngine | None = None,
+        tools: Sequence[ToolDefinition] = (),
     ) -> AgentSession:
         """Construct a session without transport-specific provider arguments."""
         return cls(
@@ -277,6 +297,7 @@ class AgentSession:
             turn_engine=turn_engine,
             event_privacy=config.event_privacy,
             conversation_history_turns=config.conversation_history_turns,
+            tools=tools,
         )
 
     @property
@@ -289,6 +310,14 @@ class AgentSession:
     def is_assistant_speaking(self) -> bool:
         active = self.controller.active_round
         return active is not None and active.state is RoundState.SPEAKING
+
+    @property
+    def is_tool_running(self) -> bool:
+        return self._tool_running
+
+    @property
+    def tools(self) -> tuple[ToolDefinition, ...]:
+        return self._tools
 
     @property
     def conversation_history(self) -> tuple[ConversationTurn, ...]:
@@ -358,7 +387,11 @@ class AgentSession:
             engine.begin_turn(self.session_id, active_round_id, now_ms=now_ms)
             self._turn_engine_round_id = active_round_id
 
-        engine.on_assistant_state(now_ms, speaking=self.is_assistant_speaking, tool_running=tool_running)
+        engine.on_assistant_state(
+            now_ms,
+            speaking=self.is_assistant_speaking,
+            tool_running=tool_running or self._tool_running,
+        )
         engine.on_vad(now_ms, speech_active=speech_active, echo_likely=echo_likely)
         if transcript is not None:
             engine.on_transcript(now_ms, transcript, is_final=is_final, revision=revision)
@@ -679,6 +712,9 @@ class AgentSession:
                 await tts_stream.cancel()
             except Exception:
                 pass
+        tool_task = self._active_tool_task
+        if tool_task is not None and not tool_task.done():
+            tool_task.cancel()
         task.cancel()
         try:
             await task
@@ -769,13 +805,20 @@ class AgentSession:
             if self._llm is None:  # pragma: no cover - start_turn enforces this
                 raise RuntimeError("session has no llm provider")
             history = tuple(self._conversation_history)
-            if isinstance(self._llm, ConversationalLLMProvider):
-                response_stream = self._llm.stream_conversation(history, transcript)
-            else:
-                response_stream = self._llm.stream(self._contextual_prompt(history, transcript))
-            async for chunk in response_stream:
-                if not self._accepts(generation, round_id, ProviderStage.LLM):
-                    return
+            max_chars = self.turn_policy.max_response_chars
+            length_capped = False
+
+            async def emit_text_chunk(raw_chunk: str) -> bool:
+                nonlocal text, length_capped
+                chunk = raw_chunk
+                if max_chars is not None:
+                    remaining = max_chars - len(text)
+                    if remaining <= 0:
+                        length_capped = True
+                        return False
+                    if len(chunk) > remaining:
+                        chunk = chunk[:remaining]
+                        length_capped = True
                 text += chunk
                 self._response_text[turn_id] = text
                 if chunk:
@@ -790,6 +833,70 @@ class AgentSession:
                         for sentence in sentence_buffer.push(chunk):
                             await self._mark_latency(turn_id, "llm_first_sentence")
                             await sentence_queue.put(sentence)
+                return not length_capped
+
+            if self._tools and isinstance(self._llm, ToolCallingLLMProvider):
+                tool_exchanges: list[ToolExchange] = []
+                for tool_round in range(self.turn_policy.max_tool_rounds + 1):
+                    pending_calls: list[ToolCall] = []
+                    tool_stream = self._llm.stream_with_tools(
+                        history,
+                        transcript,
+                        self._tools,
+                        tuple(tool_exchanges),
+                    )
+                    async for item in tool_stream:
+                        if not self._accepts(generation, round_id, ProviderStage.LLM):
+                            return
+                        if isinstance(item, ToolCall):
+                            pending_calls.append(item)
+                        else:
+                            should_continue = await emit_text_chunk(item)
+                            if not should_continue:
+                                break
+                    if length_capped or not pending_calls:
+                        break
+                    if tool_round >= self.turn_policy.max_tool_rounds:
+                        break
+                    for call in pending_calls:
+                        if not self._accepts(generation, round_id, ProviderStage.LLM):
+                            return
+                        await self._emit(
+                            ToolCallEvent(
+                                session_id=self.session_id,
+                                turn_id=turn_id,
+                                round_id=round_id,
+                                call_id=call.call_id,
+                                name=call.name,
+                                arguments=call.arguments,
+                            )
+                        )
+                        result = await self._execute_tool(call)
+                        if not self._accepts(generation, round_id, ProviderStage.LLM):
+                            return
+                        await self._emit(
+                            ToolResultEvent(
+                                session_id=self.session_id,
+                                turn_id=turn_id,
+                                round_id=round_id,
+                                call_id=result.call_id,
+                                name=result.name,
+                                output=result.output,
+                                is_error=result.is_error,
+                            )
+                        )
+                        tool_exchanges.append(ToolExchange(call=call, result=result))
+            else:
+                if isinstance(self._llm, ConversationalLLMProvider):
+                    response_stream = self._llm.stream_conversation(history, transcript)
+                else:
+                    response_stream = self._llm.stream(self._contextual_prompt(history, transcript))
+                async for chunk in response_stream:
+                    if not self._accepts(generation, round_id, ProviderStage.LLM):
+                        return
+                    should_continue = await emit_text_chunk(chunk)
+                    if not should_continue:
+                        break
 
             if not self._accepts(generation, round_id, ProviderStage.LLM):
                 return
@@ -821,6 +928,14 @@ class AgentSession:
         except Exception as error:
             await self._fail_turn(round_id, ProviderStage.LLM, error)
         finally:
+            self._tool_running = False
+            if self._active_tool_task is not None and not self._active_tool_task.done():
+                self._active_tool_task.cancel()
+                try:
+                    await self._active_tool_task
+                except BaseException:
+                    pass
+            self._active_tool_task = None
             if tts_task is not None:
                 if not tts_task.done():
                     tts_task.cancel()
@@ -832,6 +947,44 @@ class AgentSession:
             if generation == self._generation and self._task is current:
                 self._task = None
                 self._active_turn_id = None
+
+    async def _execute_tool(self, call: ToolCall) -> ToolResult:
+        tool = self._tool_map.get(call.name)
+        if tool is None:
+            return ToolResult(
+                call_id=call.call_id,
+                name=call.name,
+                output=f"Unknown tool: {call.name}",
+                is_error=True,
+            )
+
+        async def _invoke() -> str:
+            raw = tool.handler(call.arguments)
+            if inspect.isawaitable(raw):
+                return str(await raw)
+            return str(raw)
+
+        self._tool_running = True
+        task = asyncio.create_task(_invoke(), name=f"agent-session-tool:{call.name}")
+        self._active_tool_task = task
+        try:
+            output = await task
+            return ToolResult(call_id=call.call_id, name=call.name, output=output, is_error=False)
+        except asyncio.CancelledError:
+            if not task.done():
+                task.cancel()
+            raise
+        except Exception as error:
+            return ToolResult(
+                call_id=call.call_id,
+                name=call.name,
+                output=f"Tool error: {error}",
+                is_error=True,
+            )
+        finally:
+            self._tool_running = False
+            if self._active_tool_task is task:
+                self._active_tool_task = None
 
     @staticmethod
     def _contextual_prompt(history: tuple[ConversationTurn, ...], transcript: str) -> str:

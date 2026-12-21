@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +17,7 @@ from open_voice_agent.runtime.providers import (
     ConversationTurn,
     LLMProvider,
     StreamingInputTTSProvider,
+    ToolDefinition,
     TTSProvider,
 )
 from open_voice_agent.runtime.turn_bridge import (
@@ -59,6 +60,7 @@ class VoiceAgent:
         turn_engine: TurnDecisionEngine | None = None,
         own_providers: bool = False,
         conversation_history_turns: int = 6,
+        tools: Sequence[ToolDefinition] = (),
         on_event: EventCallback | None = None,
         on_audio: AudioCallback | None = None,
     ) -> None:
@@ -98,6 +100,7 @@ class VoiceAgent:
             emit=_handle_event,
             emit_audio=_handle_audio if tts is not None else None,
             turn_engine=self._turn_engine,
+            tools=tools,
         )
 
     @classmethod
@@ -106,6 +109,7 @@ class VoiceAgent:
         *,
         session_id: str = "voice-agent-mock",
         smart_turn: bool = True,
+        tools: Sequence[ToolDefinition] = (),
         on_event: EventCallback | None = None,
         on_audio: AudioCallback | None = None,
     ) -> VoiceAgent:
@@ -120,6 +124,7 @@ class VoiceAgent:
             session_id=session_id,
             smart_turn=smart_turn,
             own_providers=True,
+            tools=tools,
             on_event=on_event,
             on_audio=on_audio,
         )
@@ -135,6 +140,7 @@ class VoiceAgent:
         asr: StreamingAsrProvider | AsyncStreamingAsrProvider | None = None,
         tts: TTSProvider | StreamingInputTTSProvider | None = None,
         smart_turn: bool = True,
+        tools: Sequence[ToolDefinition] = (),
         on_event: EventCallback | None = None,
         on_audio: AudioCallback | None = None,
     ) -> VoiceAgent:
@@ -155,6 +161,7 @@ class VoiceAgent:
             session_id=session_id,
             smart_turn=smart_turn,
             own_providers=True,
+            tools=tools,
             on_event=on_event,
             on_audio=on_audio,
         )

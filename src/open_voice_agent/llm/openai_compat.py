@@ -24,6 +24,9 @@ from open_voice_agent.runtime.providers import (
     ConversationTurn,
     ProviderCapabilities,
     ProviderStage,
+    ToolCall,
+    ToolDefinition,
+    ToolExchange,
 )
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
@@ -74,26 +77,34 @@ def parse_sse_data_line(raw_line: bytes | str) -> tuple[bool, dict[str, Any] | N
     return False, payload
 
 
-def _extract_delta_content(payload: dict[str, Any]) -> str:
+def _extract_delta(payload: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
     if payload.get("error"):
         error_obj = payload["error"]
         message = error_obj.get("message", error_obj) if isinstance(error_obj, dict) else error_obj
         raise RuntimeError(f"OpenAI-compatible stream error: {message}")
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices:
-        return ""
+        return "", []
     first = choices[0]
     if not isinstance(first, dict):
-        return ""
+        return "", []
     delta = first.get("delta")
     if not isinstance(delta, dict):
-        return ""
+        return "", []
     content = delta.get("content")
     if content is None:
-        return ""
-    if not isinstance(content, str):
+        text = ""
+    elif isinstance(content, str):
+        text = content
+    else:
         raise RuntimeError("OpenAI-compatible delta.content must be text")
-    return content
+    raw_tool_calls = delta.get("tool_calls")
+    tool_deltas = [tc for tc in raw_tool_calls if isinstance(tc, dict)] if isinstance(raw_tool_calls, list) else []
+    return text, tool_deltas
+
+
+def _extract_delta_content(payload: dict[str, Any]) -> str:
+    return _extract_delta(payload)[0]
 
 
 async def _aiohttp_line_transport(
@@ -181,7 +192,7 @@ class OpenAICompatibleLlm:
         api_key: str | None = None,
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
         timeout_s: float = 60.0,
-        max_tokens: int = 256,
+        max_tokens: int = 160,
         temperature: float = 0.2,
         extra_headers: Mapping[str, str] | None = None,
         line_transport: LineTransport | None = None,
@@ -215,7 +226,7 @@ class OpenAICompatibleLlm:
         api_key: str | None = None,
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
         timeout_s: float = 60.0,
-        max_tokens: int = 256,
+        max_tokens: int = 160,
         temperature: float = 0.2,
     ) -> OpenAICompatibleLlm:
         """Construct from ``OVA_LLM_*`` or ``OPENAI_*`` environment variables."""
@@ -263,12 +274,28 @@ class OpenAICompatibleLlm:
         transcript: str,
     ) -> AsyncGenerator[str, None]:
         """Yield content deltas using native OpenAI chat roles for prior turns."""
+        inner = self.stream_with_tools(history, transcript, ())
+        try:
+            async for item in inner:
+                if isinstance(item, str):
+                    yield item
+        finally:
+            await inner.aclose()
+
+    async def stream_with_tools(
+        self,
+        history: tuple[ConversationTurn, ...],
+        transcript: str,
+        tools: tuple[ToolDefinition, ...],
+        tool_exchanges: tuple[ToolExchange, ...] = (),
+    ) -> AsyncGenerator[str | ToolCall, None]:
+        """Yield content deltas and/or accumulated OpenAI SSE ToolCalls."""
         prompt = transcript.strip()
         if not prompt:
             raise ValueError("transcript must not be empty")
         self.last_metrics = None
 
-        messages: list[dict[str, str]] = [{"role": "system", "content": self.system_prompt}]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
         for turn in history:
             messages.extend(
                 (
@@ -277,6 +304,30 @@ class OpenAICompatibleLlm:
                 )
             )
         messages.append({"role": "user", "content": prompt})
+        for exchange in tool_exchanges:
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": exchange.call.call_id,
+                            "type": "function",
+                            "function": {
+                                "name": exchange.call.name,
+                                "arguments": json.dumps(dict(exchange.call.arguments), ensure_ascii=False),
+                            },
+                        }
+                    ],
+                }
+            )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": exchange.call.call_id,
+                    "content": exchange.result.output,
+                }
+            )
 
         body: dict[str, Any] = {
             "model": self.model,
@@ -285,6 +336,8 @@ class OpenAICompatibleLlm:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
         }
+        if tools:
+            body["tools"] = [tool.to_openai_schema() for tool in tools]
         headers: dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
@@ -298,6 +351,7 @@ class OpenAICompatibleLlm:
         first_token_ms: float | None = None
         prompt_tokens = 0
         completion_tokens = 0
+        accumulated_calls: dict[int, dict[str, str]] = {}
 
         try:
             async for raw_line in transport(self.completions_url, headers, body, self.timeout_s):
@@ -314,11 +368,44 @@ class OpenAICompatibleLlm:
                         prompt_tokens = p_tok
                     if isinstance(c_tok, int) and not isinstance(c_tok, bool):
                         completion_tokens = c_tok
-                content = _extract_delta_content(payload)
+                content, tool_deltas = _extract_delta(payload)
                 if content:
                     if first_token_ms is None:
                         first_token_ms = (time.perf_counter() - started) * 1000.0
                     yield content
+                for tc in tool_deltas:
+                    idx_raw = tc.get("index", 0)
+                    idx = idx_raw if isinstance(idx_raw, int) else 0
+                    entry = accumulated_calls.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                    tc_id = tc.get("id")
+                    if isinstance(tc_id, str) and tc_id:
+                        entry["id"] = tc_id
+                    fn = tc.get("function")
+                    if isinstance(fn, dict):
+                        fn_name = fn.get("name")
+                        if isinstance(fn_name, str) and fn_name:
+                            entry["name"] += fn_name
+                        fn_args = fn.get("arguments")
+                        if isinstance(fn_args, str) and fn_args:
+                            entry["arguments"] += fn_args
+            for idx in sorted(accumulated_calls):
+                entry = accumulated_calls[idx]
+                name = entry["name"].strip()
+                if not name:
+                    continue
+                raw_args = entry["arguments"].strip()
+                if raw_args:
+                    try:
+                        decoded = json.loads(raw_args)
+                    except json.JSONDecodeError as err:
+                        raise RuntimeError(
+                            f"OpenAI-compatible tool call arguments are not valid JSON: {raw_args[:120]}"
+                        ) from err
+                    args: dict[str, Any] = decoded if isinstance(decoded, dict) else {}
+                else:
+                    args = {}
+                call_id = entry["id"].strip() or f"openai-call-{idx + 1}"
+                yield ToolCall(call_id=call_id, name=name, arguments=args)
         finally:
             total_duration_ms = (time.perf_counter() - started) * 1000.0
             self.last_metrics = OpenAICompatMetrics(

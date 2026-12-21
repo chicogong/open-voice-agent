@@ -8,10 +8,19 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from open_voice_agent.runtime.providers import CancellationMode, ConversationTurn, ProviderCapabilities, ProviderStage
+from open_voice_agent.runtime.providers import (
+    CancellationMode,
+    ConversationTurn,
+    ProviderCapabilities,
+    ProviderStage,
+    ToolCall,
+    ToolDefinition,
+    ToolExchange,
+)
 
 DEFAULT_SYSTEM_PROMPT = (
-    "你是一个低延迟语音助手。直接给出最终答案，口语化，不使用 Markdown；除非用户要求详细解释，否则最多回答三句话。"
+    "你是一个低延迟语音助手。直接给出最终答案，纯口语表达，不使用 Markdown 或列表；"
+    "除非用户明确要求详细展开，否则严格控制在 2 句话、60 字以内。"
 )
 
 
@@ -50,7 +59,7 @@ class OllamaStreamingLlm:
         base_url: str = "http://127.0.0.1:11434",
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
         timeout_s: float = 60.0,
-        max_tokens: int = 160,
+        max_tokens: int = 110,
     ) -> None:
         parsed = urlsplit(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -104,6 +113,18 @@ class OllamaStreamingLlm:
         transcript: str,
     ) -> AsyncIterator[str]:
         """Yield content using native Ollama chat roles for prior completed turns."""
+        async for item in self.stream_with_tools(history, transcript, ()):
+            if isinstance(item, str):
+                yield item
+
+    async def stream_with_tools(
+        self,
+        history: tuple[ConversationTurn, ...],
+        transcript: str,
+        tools: tuple[ToolDefinition, ...],
+        tool_exchanges: tuple[ToolExchange, ...] = (),
+    ) -> AsyncIterator[str | ToolCall]:
+        """Yield streamed text deltas and/or structured ToolCalls from Ollama /api/chat."""
         try:
             import aiohttp
         except ImportError as error:
@@ -113,7 +134,7 @@ class OllamaStreamingLlm:
         if not prompt:
             raise ValueError("transcript must not be empty")
         self.last_metrics = None
-        messages = [{"role": "system", "content": self.system_prompt}]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": self.system_prompt}]
         for turn in history:
             messages.extend(
                 (
@@ -122,13 +143,32 @@ class OllamaStreamingLlm:
                 )
             )
         messages.append({"role": "user", "content": prompt})
-        body = {
+        for exchange in tool_exchanges:
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "function": {
+                                "name": exchange.call.name,
+                                "arguments": dict(exchange.call.arguments),
+                            }
+                        }
+                    ],
+                }
+            )
+            messages.append({"role": "tool", "content": exchange.result.output})
+        body: dict[str, Any] = {
             "model": self.model,
             "stream": True,
             "messages": messages,
             "options": {"temperature": 0.2, "num_predict": self.max_tokens},
         }
+        if tools:
+            body["tools"] = [tool.to_openai_schema() for tool in tools]
         timeout = aiohttp.ClientTimeout(total=self.timeout_s)
+        call_counter = 0
         async with aiohttp.ClientSession(timeout=timeout) as client:
             async with client.post(f"{self.base_url}/api/chat", json=body) as response:
                 if response.status >= 400:
@@ -144,14 +184,54 @@ class OllamaStreamingLlm:
                     if not isinstance(message, dict):
                         raise RuntimeError("Ollama stream chunk is missing message")
                     content = message.get("content", "")
+                    if content is None:
+                        content = ""
                     if not isinstance(content, str):
                         raise RuntimeError("Ollama stream message content must be text")
                     if content:
                         yield content
+                    for tool_call in self._parse_tool_calls(message, start_index=call_counter):
+                        call_counter += 1
+                        yield tool_call
                     if payload.get("done") is True:
                         self.last_metrics = self._metrics(payload)
                         return
         raise RuntimeError("Ollama stream ended without a final chunk")
+
+    @staticmethod
+    def _parse_tool_calls(message: dict[str, Any], *, start_index: int = 0) -> list[ToolCall]:
+        raw_calls = message.get("tool_calls")
+        if not isinstance(raw_calls, list) or not raw_calls:
+            return []
+        parsed: list[ToolCall] = []
+        for offset, item in enumerate(raw_calls):
+            if not isinstance(item, dict):
+                continue
+            function = item.get("function")
+            if not isinstance(function, dict):
+                continue
+            name = function.get("name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            raw_args = function.get("arguments", {})
+            if isinstance(raw_args, str):
+                try:
+                    decoded = json.loads(raw_args)
+                except json.JSONDecodeError as err:
+                    raise RuntimeError(f"Ollama tool call arguments are not valid JSON: {raw_args[:120]}") from err
+                args: dict[str, Any] = decoded if isinstance(decoded, dict) else {}
+            elif isinstance(raw_args, dict):
+                args = raw_args
+            else:
+                args = {}
+            raw_id = item.get("id")
+            call_id = (
+                raw_id
+                if isinstance(raw_id, str) and raw_id.strip()
+                else f"ollama-call-{start_index + offset + 1}"
+            )
+            parsed.append(ToolCall(call_id=call_id, name=name.strip(), arguments=args))
+        return parsed
 
     @staticmethod
     def _decode_line(raw_line: bytes) -> dict[str, Any]:

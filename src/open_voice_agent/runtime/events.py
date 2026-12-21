@@ -173,6 +173,38 @@ class TurnLatencyEvent:
         object.__setattr__(self, "durations_ms", MappingProxyType(dict(self.durations_ms)))
 
 
+@dataclass(frozen=True, slots=True)
+class ToolCallEvent:
+    """Observable event emitted when an LLM invokes a registered tool."""
+
+    session_id: str
+    turn_id: int
+    round_id: str
+    call_id: str
+    name: str
+    arguments: Mapping[str, Any]
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "arguments", MappingProxyType(dict(self.arguments)))
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResultEvent:
+    """Observable event emitted after a tool handler finishes or fails."""
+
+    session_id: str
+    turn_id: int
+    round_id: str
+    call_id: str
+    name: str
+    output: str
+    is_error: bool = False
+    timestamp_ns: int = field(default_factory=monotonic_ns)
+    sequence: int = 0
+
+
 SessionEvent = (
     SessionLifecycleEvent
     | TurnStateEvent
@@ -183,4 +215,6 @@ SessionEvent = (
     | TurnPolicyRejectedEvent
     | TurnDecisionEvent
     | TurnLatencyEvent
+    | ToolCallEvent
+    | ToolResultEvent
 )

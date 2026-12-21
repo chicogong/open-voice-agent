@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol, runtime_checkable
+from types import MappingProxyType
+from typing import Any, Protocol, runtime_checkable
 
 from open_voice_agent.runtime.audio import AudioFrame
 
@@ -95,6 +96,84 @@ class ConversationalLLMProvider(LLMProvider, Protocol):
         transcript: str,
     ) -> AsyncIterator[str]:
         """Yield a response using bounded, session-owned conversation history."""
+
+
+ToolHandler = Callable[[Mapping[str, Any]], Awaitable[str] | str]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolDefinition:
+    """Zero-dependency declaration of a callable tool exposed to an LLM."""
+
+    name: str
+    description: str
+    parameters: Mapping[str, Any]
+    handler: ToolHandler
+
+    def __post_init__(self) -> None:
+        if not self.name.strip():
+            raise ValueError("tool name must not be empty")
+        if not self.description.strip():
+            raise ValueError("tool description must not be empty")
+        object.__setattr__(self, "name", self.name.strip())
+        object.__setattr__(self, "parameters", MappingProxyType(dict(self.parameters)))
+
+    def to_openai_schema(self) -> dict[str, Any]:
+        """Return an OpenAI/Ollama-compatible function tool schema dict."""
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": dict(self.parameters),
+            },
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """One structured tool invocation requested by an LLM."""
+
+    call_id: str
+    name: str
+    arguments: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        if not self.call_id.strip():
+            raise ValueError("call_id must not be empty")
+        if not self.name.strip():
+            raise ValueError("tool name must not be empty")
+        object.__setattr__(self, "arguments", MappingProxyType(dict(self.arguments)))
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResult:
+    """Stringified output (or isolated error) returned by a tool handler."""
+
+    call_id: str
+    name: str
+    output: str
+    is_error: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ToolExchange:
+    """One completed tool call and its corresponding result within a turn."""
+
+    call: ToolCall
+    result: ToolResult
+
+
+@runtime_checkable
+class ToolCallingLLMProvider(LLMProvider, Protocol):
+    def stream_with_tools(
+        self,
+        history: tuple[ConversationTurn, ...],
+        transcript: str,
+        tools: tuple[ToolDefinition, ...],
+        tool_exchanges: tuple[ToolExchange, ...] = (),
+    ) -> AsyncIterator[str | ToolCall]:
+        """Yield streamed text deltas and/or structured ToolCall requests."""
 
 
 @runtime_checkable
