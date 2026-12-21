@@ -26,6 +26,7 @@ Agent. Pick the layer that matches what you need.
 
 ### 1. Strategy and roadmap
 
+- [Local browser measurements (2026)](benchmarks-and-comparison.md) — real 4-model local browser benchmark (`1,574 ms` E2E on Apple Silicon), a single historical measurement.
 - [Open-source landscape (2026)](open-source-landscape.md) — comparison with LiveKit Agents, Pipecat, FastRTC, HF speech-to-speech, TEN, and evaluation suites.
 - [Roadmap](roadmap.md) — M0–M5 milestones, current status, and release gates.
 - [30-day decision memo](30-day-decision-memo.md) — historical investment framing.

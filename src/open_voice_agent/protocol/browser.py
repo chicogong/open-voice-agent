@@ -38,6 +38,7 @@ class HelloMessage:
     sample_rate: int
     channels: int
     sample_width: int
+    persona: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +58,12 @@ class PlaybackAckMessage:
     frame_id: str
 
 
-ControlMessage: TypeAlias = StopMessage | PlaybackStartedMessage | PlaybackAckMessage
+@dataclass(frozen=True, slots=True)
+class SetPersonaMessage:
+    persona: str
+
+
+ControlMessage: TypeAlias = StopMessage | PlaybackStartedMessage | PlaybackAckMessage | SetPersonaMessage
 
 
 def parse_hello_message(payload: Mapping[str, object]) -> HelloMessage:
@@ -85,7 +91,13 @@ def parse_hello_message(payload: Mapping[str, object]) -> HelloMessage:
         raise BrowserProtocolError("invalid_audio_format", "channels must be 1 or 2")
     if sample_width != 2:
         raise BrowserProtocolError("invalid_audio_format", "only little-endian PCM16 is supported")
-    return HelloMessage(version, sample_rate, channels, sample_width)
+    raw_persona = payload.get("persona")
+    persona: str | None = None
+    if raw_persona is not None:
+        if not isinstance(raw_persona, str) or not raw_persona.strip():
+            raise BrowserProtocolError("invalid_field", "persona must be non-empty text")
+        persona = raw_persona.strip()
+    return HelloMessage(version, sample_rate, channels, sample_width, persona=persona)
 
 
 def parse_control_message(payload: Mapping[str, object]) -> ControlMessage:
@@ -103,6 +115,8 @@ def parse_control_message(payload: Mapping[str, object]) -> ControlMessage:
             turn_id=_required_int(payload, "turn_id"),
             frame_id=_required_text(payload, "frame_id"),
         )
+    if message_type == "set_persona":
+        return SetPersonaMessage(persona=_required_text(payload, "persona"))
     raise BrowserProtocolError("unsupported_control", "unsupported control message after initialization")
 
 

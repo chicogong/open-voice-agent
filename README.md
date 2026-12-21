@@ -19,7 +19,8 @@ and what audio the user actually heard.
 | Default-on Smart Turn | `TurnDecisionEngine` (`LocalRuleTurnEngine` / `TurnPilotBridgeAdapter`) gates backchannel, echo, and deliberate barge-in out of the box with no vendor license lock-in |
 | Local + Cloud LLMs | Runs local Ollama (`qwen3:4b-instruct`) or any OpenAI-compatible SSE endpoint (OpenAI, DeepSeek, Qwen, Groq, SiliconFlow, vLLM) with zero extra dependencies |
 | 10-line DX + deep control | Start with `VoiceAgent.mock()` / `VoiceAgent.from_env()`, or drop down to `AgentSession.from_config(...)` for full event/lifecycle control |
-| Production-loop benchmarks | `ova bench` runs multi-turn `default`, `barge-in-stress`, and `fault-injection` suites with P50/P95/P99 latency, cancel latency, and false-interrupt rate |
+| 5 Real Studio Personas | Live hot-switching across 5 real personas (`Nova`, `林工`, `Alex`, `苏总监`, `小安`) updating real LLM prompts and Kokoro TTS voice/speed via `/api/personas` & WebSocket |
+| Production-loop benchmarks | `ova bench` runs multi-turn `default`, `barge-in-stress`, and `fault-injection` suites; a historical four-model browser measurement in [Benchmarks](docs/benchmarks-and-comparison.md) |
 
 ## Architecture
 
@@ -171,6 +172,7 @@ executable adapter using only public imports.
 ```text
 src/open_voice_agent/
 ├── agent.py       # high-level VoiceAgent facade (10-line DX)
+├── personas.py    # 5 built-in real voice personas (LLM prompt + TTS speaker/speed)
 ├── runtime/       # AgentSession, RoundController, PlaybackLedger, TurnDecisionEngine, events, contracts
 ├── audio/         # transport-independent stateful PCM normalization
 ├── vad/           # Silero VAD, adaptive endpoint policy, profiles, evaluation
@@ -187,7 +189,7 @@ src/open_voice_agent/
 
 Start with the [Documentation map](docs/README.md):
 
-- **Strategy**: [Open-source landscape (2026)](docs/open-source-landscape.md), [Roadmap](docs/roadmap.md)
+- **Strategy & Benchmarks**: [Local browser measurements (2026)](docs/benchmarks-and-comparison.md), [Open-source landscape (2026)](docs/open-source-landscape.md), [Roadmap](docs/roadmap.md)
 - **Architecture & API**: [Architecture](docs/architecture.md), [API design](docs/api-design.md), [API compatibility](docs/api-compatibility.md), [Provider contracts](docs/providers.md), [WebSocket protocol](docs/protocol.md)
 - **Verification**: [Testing](docs/testing.md), [15-minute physical conversation](docs/first-conversation.md), [TurnPilot integration & benchmarks](docs/turnpilot-integration-and-benchmarks.md), [Replay](docs/replay.md)
 - **Governance**: [Contributing](CONTRIBUTING.md), [Security](SECURITY.md)

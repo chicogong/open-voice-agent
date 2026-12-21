@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,13 @@ from open_voice_agent.asr.model import TranscriptUpdate
 from open_voice_agent.asr.model_store import XAsrModelFiles
 from open_voice_agent.runtime.providers import CancellationMode, ProviderCapabilities, ProviderStage
 from open_voice_agent.vad.frame import PCM_SAMPLE_RATE, PcmFrame
+
+_CJK_PUNCT_SPACE_RE = re.compile(r"([，。！？；：、])\s+")
+_TAIL_PADDING_SECONDS = 0.32
+
+
+def _normalize_transcript(text: str) -> str:
+    return _CJK_PUNCT_SPACE_RE.sub(r"\1", text.strip())
 
 
 class SherpaOnnxRecognizer:
@@ -70,7 +78,7 @@ class SherpaOnnxStreamingAsr:
         samples = self._np.frombuffer(frame.data, dtype="<i2").astype(self._np.float32) / 32768.0
         self._stream.accept_waveform(PCM_SAMPLE_RATE, samples)
         self._decode_ready()
-        text = str(self._recognizer.get_result(self._stream)).strip()
+        text = _normalize_transcript(str(self._recognizer.get_result(self._stream)))
         if not text or text == self._last_text:
             return None
         self._last_text = text
@@ -80,9 +88,11 @@ class SherpaOnnxStreamingAsr:
         if self._ended:
             return None
         self._ended = True
+        tail_samples = self._np.zeros(int(PCM_SAMPLE_RATE * _TAIL_PADDING_SECONDS), dtype=self._np.float32)
+        self._stream.accept_waveform(PCM_SAMPLE_RATE, tail_samples)
         self._stream.input_finished()
         self._decode_ready()
-        text = str(self._recognizer.get_result(self._stream)).strip()
+        text = _normalize_transcript(str(self._recognizer.get_result(self._stream)))
         self._last_text = text
         return TranscriptUpdate(text=text, is_final=True)
 

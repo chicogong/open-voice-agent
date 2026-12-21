@@ -35,7 +35,7 @@ sequenceDiagram
 ```
 
 The first client message must be `hello`. Afterwards, only bounded binary audio,
-`playback_started`, `playback_ack`, and `stop` are accepted.
+`set_persona`, `playback_started`, `playback_ack`, and `stop` are accepted.
 
 ## Client messages
 
@@ -50,6 +50,23 @@ The first client message must be `hello`. Afterwards, only bounded binary audio,
 - The declared format is immutable for the connection.
 - Unsupported or missing versions return `unsupported_protocol_version`, the
   server's `supported_versions`, and close code `1003`.
+
+### Persona selection
+
+`GET /api/personas` lists the available IDs and the default ID. System prompts
+stay on the server. The optional `persona` field in `hello` selects an initial
+role. Omitting it preserves the configured provider settings.
+
+After the handshake, change the role without reconnecting.
+
+```json
+{"type":"set_persona","persona":"coach"}
+```
+
+The server replies with `persona_updated` and a public `persona` object.
+The selected prompt, voice and speed apply to this connection only, where
+supported by the provider. Changing roles clears the session's conversation
+history. Use one of the IDs returned by the server.
 
 ### Binary audio
 

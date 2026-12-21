@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 from collections.abc import AsyncIterator, Callable
+from copy import copy
 from dataclasses import dataclass
 from importlib.resources import files
 from itertools import count
@@ -24,6 +25,7 @@ from open_voice_agent.asr.model import (
 )
 from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
 from open_voice_agent.llm import OllamaStreamingLlm, OpenAICompatibleLlm
+from open_voice_agent.personas import DEFAULT_PERSONA_ID, VoicePersona, get_persona, list_personas
 from open_voice_agent.protocol import (
     PROTOCOL_VERSION,
     AudioFrameMessage,
@@ -38,6 +40,7 @@ from open_voice_agent.protocol import (
     PlaybackStartedMessage,
     ReadyMessage,
     ServerMessage,
+    SetPersonaMessage,
     StopMessage,
     StoppedMessage,
     TranscriptMessage,
@@ -356,17 +359,33 @@ def create_browser_app(
             payload["mode"] = "mock"
         return web.json_response(payload)
 
+    async def personas(_: Any) -> Any:
+        return web.json_response(
+            {
+                "default": DEFAULT_PERSONA_ID,
+                "personas": [persona.as_public_dict() for persona in list_personas()],
+            }
+        )
+
     async def websocket(request: Any) -> Any:
         origin = request.headers.get("Origin")
         if origin is not None and urlsplit(origin).netloc.lower() != request.host.lower():
             raise web.HTTPForbidden(text="WebSocket origin must match the diagnostics server")
         socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_AUDIO_CHUNK_BYTES)
         await socket.prepare(request)
+        # Keep persona settings local to this socket. Share the underlying
+        # inference engines and their application-owned lifecycle.
+        session_llm = copy(llm_provider) if hasattr(llm_provider, "system_prompt") else llm_provider
+        session_tts = (
+            copy(tts_provider)
+            if hasattr(tts_provider, "speaker_id") or hasattr(tts_provider, "speed")
+            else tts_provider
+        )
         session = BrowserVadSession(
             resolved_factory,
             asr_enabled=resolved_asr_provider is not None,
-            llm_enabled=llm_provider is not None,
-            tts_enabled=tts_provider is not None,
+            llm_enabled=session_llm is not None,
+            tts_enabled=session_tts is not None,
         )
         send_lock = asyncio.Lock()
         speech_start_ns: int | None = None
@@ -423,16 +442,16 @@ def create_browser_app(
                 ),
                 AgentProviders(
                     asr=resolved_asr_provider,
-                    llm=llm_provider,
-                    tts=tts_provider,
+                    llm=session_llm,
+                    tts=session_tts,
                 ),
                 emit=emit_session,
-                emit_audio=emit_audio if tts_provider is not None else None,
+                emit_audio=emit_audio if session_tts is not None else None,
                 provider_lifecycle=provider_lifecycle,
                 round_id_factory=lambda turn_id: f"browser-turn-{turn_id}",
                 turn_engine=turn_engine_factory() if turn_engine_factory is not None else None,
             )
-            if resolved_asr_provider is not None or llm_provider is not None
+            if resolved_asr_provider is not None or session_llm is not None
             else None
         )
         deferred_barge_in_frames: list[PcmFrame] | None = None
@@ -454,7 +473,7 @@ def create_browser_app(
             )
             if (
                 agent_session is not None
-                and llm_provider is not None
+                and session_llm is not None
                 and transcript.is_final
                 and transcript.text.strip()
             ):
@@ -553,6 +572,13 @@ def create_browser_app(
                                 )
                         final_update = await agent_session.finish_utterance_async()
                         if final_update is not None:
+                            if turn_engine_factory is not None and final_update.text.strip():
+                                await agent_session.evaluate_turn(
+                                    now_ms=response.at_ms + 600,
+                                    speech_active=False,
+                                    transcript=final_update.text,
+                                    is_final=True,
+                                )
                             await emit_transcript(
                                 final_update,
                                 at_ms=response.at_ms,
@@ -560,6 +586,21 @@ def create_browser_app(
                             )
                     continue
                 await emit(response)
+
+        def apply_persona(persona_id: str, *, clear_history: bool = False) -> VoicePersona:
+            persona = get_persona(persona_id)
+            if session_llm is not None and hasattr(session_llm, "system_prompt"):
+                session_llm.system_prompt = persona.system_prompt
+            if session_tts is not None:
+                if hasattr(session_tts, "speaker_id"):
+                    max_speakers = getattr(session_tts, "num_speakers", None)
+                    if max_speakers is None or persona.tts_speaker < max_speakers:
+                        session_tts.speaker_id = persona.tts_speaker
+                if hasattr(session_tts, "speed"):
+                    session_tts.speed = persona.tts_speed
+            if clear_history and agent_session is not None:
+                agent_session.clear_history()
+            return persona
 
         try:
             async for message in socket:
@@ -569,13 +610,23 @@ def create_browser_app(
                         if not isinstance(payload, dict):
                             raise BrowserProtocolError("invalid_message", "text message must be a JSON object")
                         if not session.started:
-                            await emit(session.start(parse_hello_message(payload)))
+                            hello = parse_hello_message(payload)
+                            if hello.persona is not None:
+                                apply_persona(hello.persona)
+                            await emit(session.start(hello))
                             continue
 
                         control = parse_control_message(payload)
                         if isinstance(control, StopMessage):
                             await send_responses(session.finish())
                             await socket.close(code=1000, message=b"stream complete")
+                        elif isinstance(control, SetPersonaMessage):
+                            updated = apply_persona(control.persona, clear_history=True)
+                            async with send_lock:
+                                if not socket.closed:
+                                    await socket.send_json(
+                                        {"type": "persona_updated", "persona": updated.as_public_dict()}
+                                    )
                         elif agent_session is None:
                             raise BrowserProtocolError(
                                 "feature_unavailable", "playback controls require an active LLM/TTS pipeline"
@@ -632,6 +683,7 @@ def create_browser_app(
     app.router.add_get("/", index)
     app.router.add_get("/assets/{name}", asset)
     app.router.add_get("/health", health)
+    app.router.add_get("/api/personas", personas)
     app.router.add_get("/ws/vad", websocket)
     return app
 

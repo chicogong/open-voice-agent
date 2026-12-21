@@ -37,7 +37,7 @@ def test_browser_audio_reaches_real_pipeline_and_renders_events() -> None:
 
         page.goto(base_url)
         page.wait_for_load_state("networkidle")
-        playwright.expect(page.get_by_role("heading", name="和 Nova 说句话")).to_be_visible()
+        playwright.expect(page.get_by_role("heading", name="和 Nova 开始对话")).to_be_visible()
         if mock_mode:
             playwright.expect(page.get_by_test_id("mock-notice")).to_be_visible()
             playwright.expect(page.get_by_test_id("mock-notice")).to_contain_text("不调用真实 Provider")
@@ -45,7 +45,8 @@ def test_browser_audio_reaches_real_pipeline_and_renders_events() -> None:
         playwright.expect(page.locator("#connectionStatus")).to_have_text("正在监听", timeout=15_000)
         playwright.expect(page.locator("#sampleRate")).to_contain_text("Hz")
         playwright.expect(page.locator("#liveTranscript")).not_to_have_text("还没有听到你的声音", timeout=20_000)
-        page.locator("#developerLab > summary").click()
+        if not page.locator("#developerLab").evaluate("el => el.open"):
+            page.locator("#developerLab > summary").click()
         playwright.expect(page.locator("#eventList li:not(.empty-event)").first).to_be_visible(timeout=20_000)
         playwright.expect(page.locator("#eventList .event-end").first).to_be_visible(timeout=20_000)
         if os.environ.get("OVA_EXPECT_ASR"):
