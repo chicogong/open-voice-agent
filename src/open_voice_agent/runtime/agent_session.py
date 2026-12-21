@@ -295,6 +295,10 @@ class AgentSession:
         """Confirmed conversation turns (including playout-reconciled interrupted turns)."""
         return tuple(self._conversation_history)
 
+    def clear_history(self) -> None:
+        """Reset multi-turn conversation history (e.g., after switching voice persona)."""
+        self._conversation_history.clear()
+
     @property
     def is_closed(self) -> bool:
         return self._closed

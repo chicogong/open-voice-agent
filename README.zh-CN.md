@@ -15,7 +15,8 @@ Open Voice Agent 专注解决语音 Demo 与可信对话运行时之间最难的
 | 默认开启 Smart Turn | `TurnDecisionEngine`（`LocalRuleTurnEngine` / `TurnPilotBridgeAdapter`）开箱支持附和忽略、回声抑制和真实打断，无商业许可证绑定 |
 | 本地 + 云端双 LLM | 原生支持本地 Ollama（`qwen3:4b-instruct`）以及任意 OpenAI-compatible SSE 接口（OpenAI、DeepSeek、通义千问、Groq、SiliconFlow、vLLM），零额外依赖 |
 | 10 行上手 + 底层可控 | 上层用 `VoiceAgent.mock()` / `VoiceAgent.from_env()` 快速接入，底层用 `AgentSession.from_config(...)` 精细控制事件流与生命周期 |
-| 生产链路基准测试 | `ova bench` 在真实 `AgentSession` 循环中运行 `default`、`barge-in-stress`、`fault-injection` 套件，输出 P50/P95/P99 延迟、取消延迟与误打断率 |
+| 5 套真实人设热切换 | 内置 Nova（全能助手）、林工（技术面试官）、Alex（英语陪练）、苏总监（产品顾问）、小安（售后专家），通过 `/api/personas` 与 WebSocket 实时切换真实 LLM 提示词与 Kokoro 音色/语速 |
+| 生产链路基准测试 | `ova bench` 覆盖多轮打断与故障注入；本机 4 模型真实浏览器实测（`1,574 ms`）见 [本机浏览器实测](docs/benchmarks-and-comparison.md) |
 
 ## 架构概览
 
@@ -158,6 +159,7 @@ run_browser_server(
 ```text
 src/open_voice_agent/
 ├── agent.py       # 高层 VoiceAgent 外观（10 行接入）
+├── personas.py    # 5 套内置真实语音人设（LLM System Prompt + TTS 音色/语速）
 ├── runtime/       # AgentSession、RoundController、PlaybackLedger、TurnDecisionEngine、事件与契约
 ├── audio/         # 与 Transport 无关的有状态 PCM 标准化
 ├── vad/           # Silero VAD、自适应端点策略、Profile 与评测
@@ -174,7 +176,7 @@ src/open_voice_agent/
 
 建议从 [文档总览](docs/README.md) 进入：
 
-- **战略与路线图**：[开源生态调研 (2026)](docs/open-source-landscape.md)、[路线图](docs/roadmap.md)
+- **基准测试与战略**：[本机浏览器实测 (2026)](docs/benchmarks-and-comparison.md)、[开源生态调研 (2026)](docs/open-source-landscape.md)、[路线图](docs/roadmap.md)
 - **架构与接口**：[架构说明](docs/architecture.md)、[API 与包结构设计](docs/api-design.md)、[API 兼容策略](docs/api-compatibility.md)、[Provider 契约](docs/providers.md)、[WebSocket 协议](docs/protocol.md)
 - **测试与验证**：[测试策略](docs/testing.md)、[15 分钟首次物理语音对话](docs/first-conversation.md)、[TurnPilot 集成与基准设计](docs/turnpilot-integration-and-benchmarks.md)、[确定性 Replay](docs/replay.md)
 - **工程规范**：[贡献指南](CONTRIBUTING.md)、[安全策略](SECURITY.md)
