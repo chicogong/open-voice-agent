@@ -139,6 +139,7 @@ let fileSessionActive = false;
 let audioPumping = false;
 let bargeInTotal = 0;
 let turnLlmFinal = true;
+let turnHasAudio = false;
 let playbackFinishTimer = null;
 let waveform = new Float32Array(512);
 let wavePhase = 0;
@@ -407,6 +408,7 @@ function cancelAllPlayback() {
 
 function scheduleAudio(message) {
   if (!context || context.state === "closed") return;
+  turnHasAudio = true;
   clearPlaybackFinishTimer();
   const binary = atob(message.payload);
   const bytes = new Uint8Array(binary.length);
@@ -507,6 +509,8 @@ function handleServerMessage(message) {
   } else if (message.type === "transcript") {
     if (message.is_final) {
       turnLlmFinal = false;
+      turnHasAudio = false;
+      clearPlaybackFinishTimer();
       const paragraph = document.createElement("p");
       const timestamp = document.createElement("small");
       timestamp.textContent = `${(message.at_ms / 1000).toFixed(2)}s`;
@@ -522,7 +526,11 @@ function handleServerMessage(message) {
     turnLlmFinal = Boolean(message.is_final);
     elements.llmStatus.textContent = message.is_final ? "回答完成" : message.text ? "正在回答" : "正在思考";
     elements.liveAssistant.textContent = message.text || "正在生成第一段文字…";
-    setVoiceState(message.text ? "speaking" : "thinking", message.text ? `${activePersona.name} 正在回答` : "正在思考");
+    if (turnHasAudio || playbackSources.size > 0) {
+      setVoiceState("speaking", `${activePersona.name} 正在说`);
+    } else {
+      setVoiceState(message.text ? "speaking" : "thinking", message.text ? `${activePersona.name} 正在回答` : "正在思考");
+    }
     if (message.is_final) {
       const paragraph = document.createElement("p");
       const timestamp = document.createElement("small");
@@ -533,7 +541,13 @@ function handleServerMessage(message) {
       if (elements.conversationHistory) elements.conversationHistory.open = true;
       if (playbackSources.size === 0) {
         if (elements.ttsStatus.classList.contains("enabled")) {
-          schedulePlaybackCompletionCheck(520);
+          if (turnHasAudio || !message.text) {
+            schedulePlaybackCompletionCheck(420);
+          } else {
+            elements.ttsStatus.textContent = "正在合成首帧";
+            setVoiceState("thinking", `${activePersona.name} 正在合成语音`);
+            schedulePlaybackCompletionCheck(15000);
+          }
         } else {
           setVoiceState("listening", "继续听你说");
         }
@@ -541,6 +555,7 @@ function handleServerMessage(message) {
     }
   } else if (message.type === "assistant_cancelled") {
     turnLlmFinal = true;
+    turnHasAudio = false;
     cancelPlayback(message.turn_id);
     bargeInTotal += 1;
     if (elements.bargeInCount) {
@@ -800,6 +815,7 @@ function stopListening() {
 async function cleanup(label) {
   inputGeneration += 1;
   turnLlmFinal = true;
+  turnHasAudio = false;
   cancelAllPlayback();
   stream?.getTracks().forEach((track) => track.stop());
   capture?.disconnect();
