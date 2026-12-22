@@ -434,3 +434,115 @@ def test_turn_policy_validation_new_fields() -> None:
         TurnPolicy(knowledge_timeout_s=0)
     with pytest.raises(ValueError, match="memory_recall_limit"):
         TurnPolicy(memory_recall_limit=-1)
+
+
+def test_cli_parser_and_browser_server_config_agent_flags(tmp_path: Path) -> None:
+    from open_voice_agent.cli_parser import build_parser
+    from open_voice_agent.transport.config import BrowserServerConfig
+
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "browser",
+            "--kb-dir",
+            str(tmp_path),
+            "--memory-db",
+            str(tmp_path / "mem.sqlite3"),
+            "--mcp-url",
+            f"{_SCHEME}127.0.0.1:9001/mcp",
+            "--mcp-url",
+            f"{_SCHEME}127.0.0.1:9002/mcp",
+            "--tool-filler",
+            "请稍等",
+            "--tool-filler-delay",
+            "0.2",
+            "--tool-timeout",
+            "8.5",
+        ]
+    )
+    assert args.kb_dir == tmp_path
+    assert args.memory_db == tmp_path / "mem.sqlite3"
+    assert args.mcp_urls == [f"{_SCHEME}127.0.0.1:9001/mcp", f"{_SCHEME}127.0.0.1:9002/mcp"]
+    assert args.tool_filler == "请稍等"
+    assert args.tool_filler_delay == 0.2
+    assert args.tool_timeout == 8.5
+
+    with pytest.raises(ValueError, match="--kb-dir and --kb-url"):
+        BrowserServerConfig(kb_dir=tmp_path, kb_url=f"{_SCHEME}127.0.0.1:8080/search")
+    with pytest.raises(ValueError, match="tool_filler_delay_s"):
+        BrowserServerConfig(tool_filler_delay_s=-0.5)
+    with pytest.raises(ValueError, match="tool_timeout_s"):
+        BrowserServerConfig(tool_timeout_s=0)
+
+
+def test_browser_app_health_and_mcp_discovery_real_tcp(tmp_path: Path) -> None:
+    aiohttp = pytest.importorskip("aiohttp")
+    from aiohttp import web
+
+    from open_voice_agent.demo import DemoEnergyVad, DemoLlmProvider, DemoStreamingAsr, DemoTtsProvider
+    from open_voice_agent.transport.browser import create_browser_app
+
+    class _McpHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            req = json.loads(self.rfile.read(length).decode("utf-8"))
+            req_id = req.get("id", 1)
+            result = {
+                "tools": [
+                    {
+                        "name": "get_weather",
+                        "description": "查询天气",
+                        "inputSchema": {"type": "object", "properties": {"city": {"type": "string"}}},
+                    }
+                ]
+            }
+            encoded = json.dumps({"jsonrpc": "2.0", "id": req_id, "result": result}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    async def _run() -> None:
+        mcp_srv, mcp_base = _start_http_server(_McpHandler)
+        kb = SqliteKnowledgeBase(":memory:")
+        mem = SqliteMemoryStore(tmp_path / "browser_mem.sqlite3")
+        runner = None
+        try:
+            app = create_browser_app(
+                model_factory=DemoEnergyVad,
+                asr_factory=DemoStreamingAsr,
+                llm_provider=DemoLlmProvider(),
+                tts_provider=DemoTtsProvider(),
+                own_providers=True,
+                knowledge=kb,
+                memory=mem,
+                mcp_urls=(f"{mcp_base}/mcp",),
+                turn_policy=TurnPolicy(tool_filler_text="请稍等"),
+            )
+            runner = web.AppRunner(app)
+            await runner.setup()
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            await site.start()
+            sockets = site._server.sockets
+            assert sockets
+            port = sockets[0].getsockname()[1]
+
+            async with aiohttp.ClientSession() as client:
+                async with client.get(f"{_SCHEME}127.0.0.1:{port}/health") as resp:
+                    assert resp.status == 200
+                    data = await resp.json()
+                    assert data["status"] == "ok"
+                    assert data["knowledge"] is True
+                    assert data["memory"] is True
+                    assert data["tools"] == ["get_weather"]
+        finally:
+            if runner is not None:
+                await runner.cleanup()
+            mcp_srv.shutdown()
+            mcp_srv.server_close()
+
+    asyncio.run(_run())
