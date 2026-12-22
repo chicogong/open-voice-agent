@@ -27,6 +27,14 @@ const elements = {
   transcriptList: document.querySelector("#transcriptList"),
   llmStatus: document.querySelector("#llmStatus"),
   ttsStatus: document.querySelector("#ttsStatus"),
+  knowledgeStatus: document.querySelector("#knowledgeStatus"),
+  memoryStatus: document.querySelector("#memoryStatus"),
+  mcpStatus: document.querySelector("#mcpStatus"),
+  toolActivity: document.querySelector("#toolActivity"),
+  toolActivityTitle: document.querySelector("#toolActivityTitle"),
+  toolActivityState: document.querySelector("#toolActivityState"),
+  toolActivityDetail: document.querySelector("#toolActivityDetail"),
+  toolFiller: document.querySelector("#toolFiller"),
   liveAssistant: document.querySelector("#liveAssistant"),
   assistantList: document.querySelector("#assistantList"),
   sentAudio: document.querySelector("#sentAudio"),
@@ -156,6 +164,77 @@ const TURN_ACTION_LABELS = {
   commit: "语义完句",
   none: "安静观测",
 };
+
+const activeToolCalls = new Map();
+
+function clipText(value, maxLen = 140) {
+  const str = String(value ?? "");
+  return str.length > maxLen ? `${str.slice(0, maxLen)}…` : str;
+}
+
+function updateCapabilityStatuses({ knowledge, memory, tools }) {
+  if (elements.knowledgeStatus && typeof knowledge === "boolean") {
+    elements.knowledgeStatus.textContent = knowledge ? "RAG 已启用" : "RAG 未启用";
+    elements.knowledgeStatus.classList.toggle("enabled", knowledge);
+  }
+  if (elements.memoryStatus && typeof memory === "boolean") {
+    elements.memoryStatus.textContent = memory ? "记忆已启用" : "记忆未启用";
+    elements.memoryStatus.classList.toggle("enabled", memory);
+  }
+  if (elements.mcpStatus && Array.isArray(tools)) {
+    const count = tools.length;
+    elements.mcpStatus.textContent = count > 0 ? `MCP 工具 ${count}` : "MCP 未启用";
+    elements.mcpStatus.title = count > 0 ? tools.join(", ") : "";
+    elements.mcpStatus.classList.toggle("enabled", count > 0);
+  }
+}
+
+async function loadHealth() {
+  try {
+    const response = await fetch("/health");
+    if (!response.ok) return;
+    const data = await response.json();
+    updateCapabilityStatuses({
+      knowledge: Boolean(data.knowledge),
+      memory: Boolean(data.memory),
+      tools: Array.isArray(data.tools) ? data.tools : [],
+    });
+  } catch (_) {
+    // Non-fatal; ready message will also update capability pills.
+  }
+}
+
+function appendSafeEvent(className, timeText, titleText, detailText) {
+  elements.events.querySelector(".empty-event")?.remove();
+  const item = document.createElement("li");
+  item.className = className;
+  const timeEl = document.createElement("time");
+  timeEl.textContent = timeText;
+  const strongEl = document.createElement("strong");
+  strongEl.textContent = titleText;
+  const spanEl = document.createElement("span");
+  spanEl.textContent = detailText;
+  item.append(timeEl, strongEl, spanEl);
+  elements.events.prepend(item);
+}
+
+function setToolCard({ state, title, detail, filler = "" }) {
+  if (!elements.toolActivity) return;
+  elements.toolActivity.hidden = false;
+  elements.toolActivity.classList.toggle("is-running", state === "running");
+  elements.toolActivity.classList.toggle("is-error", state === "error");
+  elements.toolActivity.classList.toggle("is-done", state === "done");
+  if (elements.toolActivityTitle) elements.toolActivityTitle.textContent = title;
+  if (elements.toolActivityState) {
+    elements.toolActivityState.textContent =
+      state === "running" ? "调用中" : state === "error" ? "失败" : state === "cancelled" ? "已取消" : "已完成";
+  }
+  if (elements.toolActivityDetail) elements.toolActivityDetail.textContent = detail;
+  if (elements.toolFiller) {
+    elements.toolFiller.hidden = !filler;
+    elements.toolFiller.textContent = filler ? `垫话：${filler}` : "";
+  }
+}
 
 function setConnection(label, live = false) {
   elements.connectionStatus.textContent = label;
@@ -486,6 +565,11 @@ function handleServerMessage(message) {
     elements.llmStatus.classList.toggle("enabled", message.llm.enabled);
     elements.ttsStatus.textContent = message.tts.enabled ? "TTS 在线" : "TTS 未启用";
     elements.ttsStatus.classList.toggle("enabled", message.tts.enabled);
+    updateCapabilityStatuses({
+      knowledge: message.knowledge ? Boolean(message.knowledge.enabled) : undefined,
+      memory: message.memory ? Boolean(message.memory.enabled) : undefined,
+      tools: Array.isArray(message.tools) ? message.tools : undefined,
+    });
     elements.liveAssistant.textContent = message.llm.enabled
       ? activePersona.greeting
       : "使用 --llm 启动服务后，回答会逐字出现在这里。";
@@ -517,6 +601,17 @@ function handleServerMessage(message) {
     }
   } else if (message.type === "assistant") {
     turnLlmFinal = Boolean(message.is_final);
+    if (activeToolCalls.size > 0 && message.delta && !message.is_final) {
+      const latest = Array.from(activeToolCalls.values()).pop();
+      if (latest) {
+        setToolCard({
+          state: "running",
+          title: `正在调用 ${latest.name}`,
+          detail: latest.argsSummary,
+          filler: clipText(message.delta, 80),
+        });
+      }
+    }
     elements.llmStatus.textContent = message.is_final ? "回答完成" : message.text ? "正在回答" : "正在思考";
     elements.liveAssistant.textContent = message.text || "正在生成第一段文字…";
     if (turnHasAudio || playbackSources.size > 0) {
@@ -550,6 +645,15 @@ function handleServerMessage(message) {
     turnLlmFinal = true;
     turnHasAudio = false;
     cancelPlayback(message.turn_id);
+    if (activeToolCalls.size > 0) {
+      const names = Array.from(activeToolCalls.values()).map((entry) => entry.name).join(", ");
+      activeToolCalls.clear();
+      setToolCard({
+        state: "cancelled",
+        title: `工具调用已取消`,
+        detail: `因用户打断中止：${names}`,
+      });
+    }
     bargeInTotal += 1;
     if (elements.bargeInCount) {
       elements.bargeInCount.textContent = `打断 ${bargeInTotal} 次`;
@@ -585,6 +689,30 @@ function handleServerMessage(message) {
       elements.smartTurnBadge.classList.toggle("decision-bargein", isInterrupt);
       elements.smartTurnBadge.classList.toggle("decision-backchannel", isBackchannel);
     }
+  } else if (message.type === "tool_call") {
+    const argsSummary = clipText(JSON.stringify(message.arguments || {}), 160);
+    activeToolCalls.set(message.call_id, { name: message.name, argsSummary });
+    setToolCard({
+      state: "running",
+      title: `正在调用 ${message.name}`,
+      detail: argsSummary,
+    });
+    appendSafeEvent("event-tool", `TURN ${message.turn_id}`, `工具调用 · ${message.name}`, argsSummary);
+  } else if (message.type === "tool_result") {
+    activeToolCalls.delete(message.call_id);
+    const outSummary = clipText(message.output || "", 160);
+    const isErr = Boolean(message.is_error);
+    setToolCard({
+      state: isErr ? "error" : "done",
+      title: `${message.name} ${isErr ? "执行失败" : "返回结果"}`,
+      detail: outSummary || "（空返回）",
+    });
+    appendSafeEvent(
+      isErr ? "event-bargein" : "event-tool-done",
+      `TURN ${message.turn_id}`,
+      `工具${isErr ? "失败" : "返回"} · ${message.name}`,
+      outSummary || "（空返回）",
+    );
   } else if (message.type === "audio_frame") {
     scheduleAudio(message);
   } else if (message.type === "playback_state") {
@@ -853,6 +981,7 @@ window.addEventListener("beforeunload", () => {
 
 bindPersonaButtons();
 void loadPersonas();
+void loadHealth();
 
 // Expose deterministic protocol handler for headless/visual verification.
 window.__ovaHandleServerMessage = handleServerMessage;

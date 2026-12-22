@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from copy import copy
 from itertools import count
 from pathlib import Path
@@ -19,7 +19,14 @@ from open_voice_agent.asr.model import (
     StreamingAsrProvider,
     ThreadedAsyncAsrAdapter,
 )
+from open_voice_agent.knowledge import (
+    HttpKnowledgeRetriever,
+    KnowledgeRetriever,
+    SqliteKnowledgeBase,
+)
 from open_voice_agent.llm import OllamaStreamingLlm, OpenAICompatibleLlm
+from open_voice_agent.mcp import McpHttpToolBridge, McpServerConfig
+from open_voice_agent.memory import MemoryStore, SqliteMemoryStore
 from open_voice_agent.personas import DEFAULT_PERSONA_ID, VoicePersona, get_persona, list_personas
 from open_voice_agent.protocol import (
     PROTOCOL_VERSION,
@@ -46,6 +53,7 @@ from open_voice_agent.runtime.config import (
     AgentProviders,
     AgentSessionConfig,
     SessionEventPrivacy,
+    TurnPolicy,
 )
 from open_voice_agent.runtime.events import SessionEvent
 from open_voice_agent.runtime.playback import PlaybackInvariantError
@@ -54,6 +62,7 @@ from open_voice_agent.runtime.providers import (
     LLMProvider,
     ProviderStage,
     StreamingInputTTSProvider,
+    ToolDefinition,
     TTSProvider,
 )
 from open_voice_agent.runtime.turn_bridge import (
@@ -124,6 +133,11 @@ def create_browser_app(
     turn_engine_factory: TurnEngineFactory | None = None,
     own_providers: bool = False,
     demo_mode: bool = False,
+    knowledge: KnowledgeRetriever | None = None,
+    memory: MemoryStore | None = None,
+    tools: Sequence[ToolDefinition] = (),
+    mcp_urls: Sequence[str] = (),
+    turn_policy: TurnPolicy | None = None,
 ) -> Any:
     """Create an aiohttp app without importing aiohttp in base installations."""
     try:
@@ -166,6 +180,8 @@ def create_browser_app(
             bindings.append(ProviderBinding(ProviderStage.TTS, tts_provider, owned=own_providers))
         provider_lifecycle = ProviderLifecycleManager(tuple(bindings))
     session_ids = count(1)
+    active_tools: list[ToolDefinition] = list(tools)
+    resolved_turn_policy = turn_policy or TurnPolicy()
 
     async def index(_: Any) -> Any:
         page = _browser_asset("index.html").replace(
@@ -198,6 +214,12 @@ def create_browser_app(
         }
         if demo_mode:
             payload["mode"] = "mock"
+        if knowledge is not None:
+            payload["knowledge"] = True
+        if memory is not None:
+            payload["memory"] = True
+        if active_tools:
+            payload["tools"] = [t.name for t in active_tools]
         return web.json_response(payload)
 
     async def personas(_: Any) -> Any:
@@ -226,6 +248,9 @@ def create_browser_app(
             asr_enabled=resolved_asr_provider is not None,
             llm_enabled=session_llm is not None,
             tts_enabled=session_tts is not None,
+            knowledge_enabled=knowledge is not None,
+            memory_enabled=memory is not None,
+            tool_names=tuple(t.name for t in active_tools),
         )
         send_lock = asyncio.Lock()
         speech_start_ns: int | None = None
@@ -279,6 +304,7 @@ def create_browser_app(
                         include_played_text=True,
                         include_provider_error_message=True,
                     ),
+                    turn_policy=resolved_turn_policy,
                 ),
                 AgentProviders(
                     asr=resolved_asr_provider,
@@ -290,6 +316,9 @@ def create_browser_app(
                 provider_lifecycle=provider_lifecycle,
                 round_id_factory=lambda turn_id: f"browser-turn-{turn_id}",
                 turn_engine=turn_engine_factory() if turn_engine_factory is not None else None,
+                tools=tuple(active_tools),
+                knowledge=knowledge,
+                memory=memory,
             )
             if resolved_asr_provider is not None or session_llm is not None
             else None
@@ -520,6 +549,28 @@ def create_browser_app(
             await provider_lifecycle.aclose()
 
         app.cleanup_ctx.append(provider_lifecycle_context)
+    if mcp_urls or knowledge is not None or memory is not None:
+
+        async def agent_extensions_context(_: Any) -> AsyncIterator[None]:
+            for mcp_url in mcp_urls:
+                try:
+                    bridge = McpHttpToolBridge(McpServerConfig(url=mcp_url))
+                    discovered = await bridge.discover_tools()
+                    existing_names = {t.name for t in active_tools}
+                    for tool in discovered:
+                        if tool.name not in existing_names:
+                            active_tools.append(tool)
+                            existing_names.add(tool.name)
+                except Exception:
+                    pass
+            yield
+            if own_providers:
+                if knowledge is not None and hasattr(knowledge, "aclose"):
+                    await knowledge.aclose()
+                if memory is not None and hasattr(memory, "aclose"):
+                    await memory.aclose()
+
+        app.cleanup_ctx.append(agent_extensions_context)
     app.router.add_get("/", index)
     app.router.add_get("/assets/{name}", asset)
     app.router.add_get("/health", health)
@@ -612,6 +663,19 @@ def run_browser_server(config: BrowserServerConfig) -> None:
                 speaker_id=config.tts_speaker,
                 speed=config.tts_speed,
             )
+    knowledge: KnowledgeRetriever | None = None
+    if config.kb_dir is not None:
+        kb = SqliteKnowledgeBase(":memory:")
+        kb.add_directory(config.kb_dir)
+        knowledge = kb
+    elif config.kb_url is not None:
+        knowledge = HttpKnowledgeRetriever(config.kb_url, api_key=config.kb_api_key)
+    memory: MemoryStore | None = SqliteMemoryStore(config.memory_db) if config.memory_db is not None else None
+    turn_policy = TurnPolicy(
+        tool_timeout_s=config.tool_timeout_s,
+        tool_filler_delay_s=config.tool_filler_delay_s,
+        tool_filler_text=config.tool_filler_text,
+    )
     web.run_app(
         create_browser_app(
             config.model_path,
@@ -625,6 +689,10 @@ def run_browser_server(config: BrowserServerConfig) -> None:
             turn_engine_factory=LocalRuleTurnEngine if config.smart_turn else None,
             own_providers=True,
             demo_mode=config.demo_mode,
+            knowledge=knowledge,
+            memory=memory,
+            mcp_urls=config.mcp_urls,
+            turn_policy=turn_policy,
         ),
         host=config.host,
         port=config.port,

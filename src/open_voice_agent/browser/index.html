@@ -111,6 +111,16 @@
           <div class="caption-line agent-caption"><span id="agentCaptionLabel">Nova</span><p id="liveAssistant" aria-live="polite">我在这里，随时可以开始。</p></div>
         </div>
 
+        <div id="toolActivity" class="tool-activity" data-testid="tool-activity" aria-live="polite" hidden>
+          <div class="tool-activity-head">
+            <span class="tool-led" aria-hidden="true"></span>
+            <strong id="toolActivityTitle">工具调用</strong>
+            <span id="toolActivityState" class="tool-state">待命</span>
+          </div>
+          <p id="toolActivityDetail" class="tool-detail"></p>
+          <p id="toolFiller" class="tool-filler" hidden></p>
+        </div>
+
         <div class="primary-controls" aria-label="对话控制">
           <button id="startButton" class="primary-action" type="button">
             <svg class="mic-icon" viewBox="0 0 16 20" aria-hidden="true">
@@ -148,6 +158,9 @@
             <span id="asrStatus" class="asr-status">ASR 待机</span>
             <span id="llmStatus" class="asr-status">LLM 待机</span>
             <span id="ttsStatus" class="asr-status">TTS 待机</span>
+            <span id="knowledgeStatus" class="asr-status">RAG 待机</span>
+            <span id="memoryStatus" class="asr-status">记忆待机</span>
+            <span id="mcpStatus" class="asr-status">MCP 待机</span>
             <span id="bargeInCount" class="asr-status bargein-pill">打断 0 次</span>
           </div>
           <section class="latency-card" aria-label="端到端延迟拆解">

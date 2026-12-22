@@ -832,7 +832,64 @@ h2 {
 .event-tape .event-bargein strong { color: var(--signal); }
 .event-tape .event-backchannel { background: var(--amber-tint); }
 .event-tape .event-backchannel strong { color: var(--amber); }
+.event-tape .event-tool { background: var(--ready-tint); }
+.event-tape .event-tool strong { color: var(--ready); }
+.event-tape .event-tool-done strong { color: var(--ink); }
 .event-tape .empty-event { display: block; color: var(--muted); }
+
+/* Live tool-call & filler telemetry card */
+.tool-activity {
+  margin: 0 20px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel-recess);
+  font-family: var(--font-mono);
+}
+.tool-activity.is-running {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+.tool-activity.is-error {
+  border-color: #fca5a5;
+  background: var(--signal-tint);
+}
+.tool-activity.is-done {
+  border-color: #86efac;
+  background: var(--ready-tint);
+}
+.tool-activity-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.tool-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--muted);
+  flex: none;
+}
+.tool-activity.is-running .tool-led { background: #2563eb; }
+.tool-activity.is-error .tool-led { background: var(--signal); }
+.tool-activity.is-done .tool-led { background: var(--ready); }
+.tool-state {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+.tool-detail,
+.tool-filler {
+  margin: 5px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  word-break: break-word;
+}
+.tool-filler {
+  color: var(--amber);
+}
 
 /* Hardware Voice State LEDs */
 body[data-voice-state="listening"] .orb-core {
@@ -878,6 +935,7 @@ body[data-voice-state="speaking"] .state-kicker {
   .voice-stage { padding: 16px 14px 14px; }
   .voice-orb { height: 112px; }
   .live-captions, .conversation-history { margin-inline: 14px; }
+  .tool-activity { margin-inline: 14px; }
   .caption-line { grid-template-columns: 44px minmax(0, 1fr); padding: 11px 12px; }
   .primary-controls { padding-inline: 14px; }
   button, .file-action { flex: 1 1 120px; }

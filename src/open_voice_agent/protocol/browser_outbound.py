@@ -13,6 +13,8 @@ from open_voice_agent.runtime.events import (
     SessionErrorEvent,
     SessionEvent,
     SessionLifecycleEvent,
+    ToolCallEvent,
+    ToolResultEvent,
     TurnCancelledEvent,
     TurnDecisionEvent,
     TurnLatencyEvent,
@@ -58,9 +60,12 @@ class ReadyMessage:
     asr: FeatureStatus
     llm: FeatureStatus
     tts: FeatureStatus
+    knowledge: FeatureStatus | None = None
+    memory: FeatureStatus | None = None
+    tools: tuple[str, ...] | None = None
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "type": "ready",
             "protocol_version": PROTOCOL_VERSION,
             "input": asdict(self.input),
@@ -69,6 +74,13 @@ class ReadyMessage:
             "llm": asdict(self.llm),
             "tts": asdict(self.tts),
         }
+        if self.knowledge is not None:
+            payload["knowledge"] = asdict(self.knowledge)
+        if self.memory is not None:
+            payload["memory"] = asdict(self.memory)
+        if self.tools is not None:
+            payload["tools"] = list(self.tools)
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +241,42 @@ class StoppedMessage:
         return {"type": "stopped", **asdict(self)}
 
 
+@dataclass(frozen=True, slots=True)
+class ToolCallMessage:
+    turn_id: int
+    call_id: str
+    name: str
+    arguments: Mapping[str, object]
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "type": "tool_call",
+            "turn_id": self.turn_id,
+            "call_id": self.call_id,
+            "name": self.name,
+            "arguments": dict(self.arguments),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResultMessage:
+    turn_id: int
+    call_id: str
+    name: str
+    output: str
+    is_error: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "type": "tool_result",
+            "turn_id": self.turn_id,
+            "call_id": self.call_id,
+            "name": self.name,
+            "output": self.output,
+            "is_error": self.is_error,
+        }
+
+
 ServerMessage: TypeAlias = (
     ReadyMessage
     | LevelMessage
@@ -240,6 +288,8 @@ ServerMessage: TypeAlias = (
     | PlaybackStateMessage
     | LatencyMessage
     | TurnDecisionMessage
+    | ToolCallMessage
+    | ToolResultMessage
     | ErrorMessage
     | StoppedMessage
 )
@@ -280,6 +330,21 @@ def session_event_to_browser_message(event: SessionEvent) -> ServerMessage | Non
             decided_at_ms=event.decided_at_ms,
             is_current=event.is_current,
             turn_id=event.turn_id,
+        )
+    if isinstance(event, ToolCallEvent):
+        return ToolCallMessage(
+            turn_id=event.turn_id,
+            call_id=event.call_id,
+            name=event.name,
+            arguments=event.arguments,
+        )
+    if isinstance(event, ToolResultEvent):
+        return ToolResultMessage(
+            turn_id=event.turn_id,
+            call_id=event.call_id,
+            name=event.name,
+            output=event.output,
+            is_error=event.is_error,
         )
     if isinstance(
         event,

@@ -97,6 +97,44 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="disable TurnDecisionEngine backchannel/barge-in gating during assistant playback",
     )
+    browser_parser.add_argument(
+        "--kb-dir",
+        type=Path,
+        help="directory of Markdown/text files to index into local SQLite FTS5 knowledge base",
+    )
+    browser_parser.add_argument(
+        "--kb-url",
+        help="remote HTTP knowledge base search endpoint URL (e.g. kb-gateway)",
+    )
+    browser_parser.add_argument("--kb-api-key", help="optional API key for --kb-url")
+    browser_parser.add_argument(
+        "--memory-db",
+        type=Path,
+        help="SQLite database path for persistent long-term memory across turns",
+    )
+    browser_parser.add_argument(
+        "--mcp-url",
+        action="append",
+        dest="mcp_urls",
+        default=[],
+        help="remote HTTP JSON-RPC 2.0 MCP server URL (repeatable)",
+    )
+    browser_parser.add_argument(
+        "--tool-filler",
+        help="spoken filler phrase emitted while a slow tool call is running",
+    )
+    browser_parser.add_argument(
+        "--tool-filler-delay",
+        type=float,
+        default=0.25,
+        help="seconds to wait before emitting --tool-filler",
+    )
+    browser_parser.add_argument(
+        "--tool-timeout",
+        type=float,
+        default=10.0,
+        help="maximum seconds allowed per tool call",
+    )
     asr_parser = subparsers.add_parser("asr", help="download and validate a streaming ASR model")
     asr_commands = asr_parser.add_subparsers(dest="asr_command", required=True)
     asr_download = asr_commands.add_parser("download", help="download the pinned X-ASR model")

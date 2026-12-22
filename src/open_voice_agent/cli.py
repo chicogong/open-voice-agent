@@ -185,6 +185,14 @@ def main() -> None:
                 tts_sample_rate=args.tts_sample_rate,
                 smart_turn=args.smart_turn,
                 demo_mode=args.mock,
+                kb_dir=args.kb_dir,
+                kb_url=args.kb_url,
+                kb_api_key=args.kb_api_key,
+                memory_db=args.memory_db,
+                mcp_urls=tuple(args.mcp_urls),
+                tool_filler_text=args.tool_filler,
+                tool_filler_delay_s=args.tool_filler_delay,
+                tool_timeout_s=args.tool_timeout,
             )
         )
     elif args.command == "asr" and args.asr_command == "download":

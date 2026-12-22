@@ -40,6 +40,14 @@ class BrowserServerConfig:
     tts_sample_rate: int = 24_000
     smart_turn: bool = True
     demo_mode: bool = False
+    kb_dir: Path | None = None
+    kb_url: str | None = None
+    kb_api_key: str | None = None
+    memory_db: Path | None = None
+    mcp_urls: tuple[str, ...] = ()
+    tool_filler_text: str | None = None
+    tool_filler_delay_s: float = 0.25
+    tool_timeout_s: float = 10.0
 
     def __post_init__(self) -> None:
         if self.port <= 0 or self.port > 65535:
@@ -64,6 +72,12 @@ class BrowserServerConfig:
             raise ValueError("--tts requires --llm")
         if self.enable_tts and self.tts_provider == "streaming" and not self.tts_url:
             raise ValueError("--tts-provider streaming requires --tts-url")
+        if self.kb_dir is not None and self.kb_url is not None:
+            raise ValueError("--kb-dir and --kb-url cannot be combined")
+        if self.tool_filler_delay_s < 0:
+            raise ValueError("tool_filler_delay_s must not be negative")
+        if self.tool_timeout_s <= 0:
+            raise ValueError("tool_timeout_s must be positive")
         if self.demo_mode and any(
             (
                 self.model_path is not None,

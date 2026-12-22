@@ -12,6 +12,14 @@ from open_voice_agent.evaluation import (
     load_replay_manifest,
     verify_replay_audio,
 )
+from open_voice_agent.knowledge import (
+    HttpKnowledgeRetriever,
+    KnowledgeChunk,
+    KnowledgeRetriever,
+    SqliteKnowledgeBase,
+)
+from open_voice_agent.mcp import McpHttpToolBridge, McpServerConfig
+from open_voice_agent.memory import MemoryFact, MemoryStore, SqliteMemoryStore
 from open_voice_agent.runtime import (
     AgentProviders,
     AgentSession,
@@ -102,10 +110,17 @@ __all__ = [
     "EotObservation",
     "EotPrediction",
     "FaultProfile",
+    "HttpKnowledgeRetriever",
     "InvalidTransitionError",
+    "KnowledgeChunk",
+    "KnowledgeRetriever",
     "LinguisticEotPredictor",
     "LocalRuleTurnConfig",
     "LocalRuleTurnEngine",
+    "McpHttpToolBridge",
+    "McpServerConfig",
+    "MemoryFact",
+    "MemoryStore",
     "OnnxEotPredictor",
     "PlaybackInvariantError",
     "PlaybackLedger",
@@ -143,6 +158,8 @@ __all__ = [
     "SessionScenarioRunner",
     "SmartTurnConfig",
     "SmartTurnEngine",
+    "SqliteKnowledgeBase",
+    "SqliteMemoryStore",
     "StreamingInputTTSProvider",
     "StreamingTtsStream",
     "ToolCall",

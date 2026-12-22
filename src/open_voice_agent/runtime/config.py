@@ -22,6 +22,12 @@ class TurnPolicy:
     record_interrupted_played_history: bool = True
     max_tool_rounds: int = 3
     max_response_chars: int | None = None
+    tool_timeout_s: float = 10.0
+    tool_filler_delay_s: float = 0.25
+    tool_filler_text: str | None = None
+    knowledge_top_k: int = 3
+    knowledge_timeout_s: float = 0.25
+    memory_recall_limit: int = 5
 
     def __post_init__(self) -> None:
         if self.tts_sentence_max_chars <= 0:
@@ -30,6 +36,16 @@ class TurnPolicy:
             raise ValueError("max_tool_rounds must be positive")
         if self.max_response_chars is not None and self.max_response_chars <= 0:
             raise ValueError("max_response_chars must be positive")
+        if self.tool_timeout_s <= 0:
+            raise ValueError("tool_timeout_s must be positive")
+        if self.tool_filler_delay_s < 0:
+            raise ValueError("tool_filler_delay_s must not be negative")
+        if self.knowledge_top_k < 0:
+            raise ValueError("knowledge_top_k must not be negative")
+        if self.knowledge_timeout_s <= 0:
+            raise ValueError("knowledge_timeout_s must be positive")
+        if self.memory_recall_limit < 0:
+            raise ValueError("memory_recall_limit must not be negative")
 
 
 @dataclass(frozen=True, slots=True)

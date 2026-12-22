@@ -6,6 +6,7 @@ import asyncio
 import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from open_voice_agent.asr.model import (
     AsyncStreamingAsr,
@@ -66,6 +67,10 @@ from open_voice_agent.runtime.turn_bridge import (
 )
 from open_voice_agent.tts.sentences import SentenceBuffer
 from open_voice_agent.vad.frame import PcmFrame
+
+if TYPE_CHECKING:
+    from open_voice_agent.knowledge import KnowledgeChunk, KnowledgeRetriever
+    from open_voice_agent.memory import MemoryFact, MemoryStore
 
 SessionEventSink = Callable[[SessionEvent], Awaitable[None]]
 AudioEmitter = Callable[[AudioFrame], Awaitable[None]]
@@ -199,6 +204,8 @@ class AgentSession:
         event_privacy: SessionEventPrivacy | None = None,
         conversation_history_turns: int = 6,
         tools: Sequence[ToolDefinition] = (),
+        knowledge: KnowledgeRetriever | None = None,
+        memory: MemoryStore | None = None,
     ) -> None:
         if (tts is None) != (emit_audio is None):
             raise ValueError("tts and emit_audio must be configured together")
@@ -222,6 +229,9 @@ class AgentSession:
         self._llm = llm
         self._tools = tool_tuple
         self._tool_map = tool_map
+        self._knowledge = knowledge
+        self._memory = memory
+        self._background_tasks: set[asyncio.Task[None]] = set()
         self._event_delivery = _SessionEventDelivery(emit, event_privacy or SessionEventPrivacy())
         self._emit = self._event_delivery.publish
         self._tts = tts
@@ -279,6 +289,8 @@ class AgentSession:
         round_id_factory: RoundIdFactory | None = None,
         turn_engine: TurnDecisionEngine | None = None,
         tools: Sequence[ToolDefinition] = (),
+        knowledge: KnowledgeRetriever | None = None,
+        memory: MemoryStore | None = None,
     ) -> AgentSession:
         """Construct a session without transport-specific provider arguments."""
         return cls(
@@ -298,6 +310,8 @@ class AgentSession:
             event_privacy=config.event_privacy,
             conversation_history_turns=config.conversation_history_turns,
             tools=tools,
+            knowledge=knowledge,
+            memory=memory,
         )
 
     @property
@@ -755,6 +769,13 @@ class AgentSession:
             except Exception:
                 pass
             self._active_async_asr = None
+        if self._background_tasks:
+            pending = tuple(self._background_tasks)
+            for bg_task in pending:
+                if not bg_task.done():
+                    bg_task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            self._background_tasks.clear()
         if self._close_provider_lifecycle:
             await self.provider_lifecycle.aclose()
         await self._emit(SessionLifecycleEvent(self.session_id, SessionLifecycleState.CLOSED))
@@ -805,6 +826,9 @@ class AgentSession:
             if self._llm is None:  # pragma: no cover - start_turn enforces this
                 raise RuntimeError("session has no llm provider")
             history = tuple(self._conversation_history)
+            llm_transcript = await self._augment_transcript(transcript)
+            if not self._accepts(generation, round_id, ProviderStage.LLM):
+                return
             max_chars = self.turn_policy.max_response_chars
             length_capped = False
 
@@ -841,7 +865,7 @@ class AgentSession:
                     pending_calls: list[ToolCall] = []
                     tool_stream = self._llm.stream_with_tools(
                         history,
-                        transcript,
+                        llm_transcript,
                         self._tools,
                         tuple(tool_exchanges),
                     )
@@ -871,7 +895,17 @@ class AgentSession:
                                 arguments=call.arguments,
                             )
                         )
-                        result = await self._execute_tool(call)
+                        async def emit_filler(filler: str) -> None:
+                            if not self._accepts(generation, round_id, ProviderStage.LLM):
+                                return
+                            if sentence_queue is not None:
+                                await self._mark_latency(turn_id, "llm_first_sentence")
+                                await sentence_queue.put(filler)
+                            await self._emit(
+                                AssistantTextEvent(self.session_id, turn_id, round_id, filler, text, False)
+                            )
+
+                        result = await self._execute_tool(call, on_slow_tool=emit_filler)
                         if not self._accepts(generation, round_id, ProviderStage.LLM):
                             return
                         await self._emit(
@@ -888,9 +922,9 @@ class AgentSession:
                         tool_exchanges.append(ToolExchange(call=call, result=result))
             else:
                 if isinstance(self._llm, ConversationalLLMProvider):
-                    response_stream = self._llm.stream_conversation(history, transcript)
+                    response_stream = self._llm.stream_conversation(history, llm_transcript)
                 else:
-                    response_stream = self._llm.stream(self._contextual_prompt(history, transcript))
+                    response_stream = self._llm.stream(self._contextual_prompt(history, llm_transcript))
                 async for chunk in response_stream:
                     if not self._accepts(generation, round_id, ProviderStage.LLM):
                         return
@@ -911,9 +945,11 @@ class AgentSession:
             await self._mark_latency(turn_id, "llm_final")
             if tts_task is not None:
                 await tts_task
-            if text.strip() and self._conversation_history_turns:
-                self._conversation_history.append(ConversationTurn(transcript, text))
-                del self._conversation_history[: -self._conversation_history_turns]
+            if text.strip():
+                if self._conversation_history_turns:
+                    self._conversation_history.append(ConversationTurn(transcript, text))
+                    del self._conversation_history[: -self._conversation_history_turns]
+                self._schedule_memory_record(transcript, text)
             if self.controller.active_round is not None:
                 self.controller.transition(round_id, RoundState.COMPLETED)
                 await self._emit_turn_state(turn_id, round_id, RoundState.COMPLETED)
@@ -948,7 +984,69 @@ class AgentSession:
                 self._task = None
                 self._active_turn_id = None
 
-    async def _execute_tool(self, call: ToolCall) -> ToolResult:
+    async def _augment_transcript(self, transcript: str) -> str:
+        if self._knowledge is None and self._memory is None:
+            return transcript
+
+        timeout_s = self.turn_policy.knowledge_timeout_s
+
+        async def _fetch_knowledge() -> tuple[KnowledgeChunk, ...]:
+            if self._knowledge is None:
+                return ()
+            try:
+                return await asyncio.wait_for(
+                    self._knowledge.retrieve(transcript, top_k=self.turn_policy.knowledge_top_k),
+                    timeout=timeout_s,
+                )
+            except Exception:
+                return ()
+
+        async def _fetch_memory() -> tuple[MemoryFact, ...]:
+            if self._memory is None:
+                return ()
+            try:
+                return await asyncio.wait_for(
+                    self._memory.recall(transcript, limit=self.turn_policy.memory_recall_limit),
+                    timeout=timeout_s,
+                )
+            except Exception:
+                return ()
+
+        chunks, facts = await asyncio.gather(_fetch_knowledge(), _fetch_memory())
+        if not chunks and not facts:
+            return transcript
+
+        sections: list[str] = []
+        if facts:
+            fact_lines = [f"- {f.key}: {f.value}" for f in facts]
+            sections.append("[用户长期记忆]\n" + "\n".join(fact_lines))
+        if chunks:
+            chunk_lines = [f"- {c.title} ({c.source}): {c.content}" for c in chunks]
+            sections.append("[参考知识]\n" + "\n".join(chunk_lines))
+        sections.append(f"[用户当前输入]\n{transcript}")
+        return "\n\n".join(sections)
+
+    def _schedule_memory_record(self, user_text: str, assistant_text: str) -> None:
+        if self._memory is None:
+            return
+        memory = self._memory
+
+        async def _record() -> None:
+            try:
+                await memory.record_turn(user_text, assistant_text)
+            except Exception:
+                pass
+
+        bg_task = asyncio.create_task(_record(), name="agent-session-memory-record")
+        self._background_tasks.add(bg_task)
+        bg_task.add_done_callback(self._background_tasks.discard)
+
+    async def _execute_tool(
+        self,
+        call: ToolCall,
+        *,
+        on_slow_tool: Callable[[str], Awaitable[None]] | None = None,
+    ) -> ToolResult:
         tool = self._tool_map.get(call.name)
         if tool is None:
             return ToolResult(
@@ -967,9 +1065,36 @@ class AgentSession:
         self._tool_running = True
         task = asyncio.create_task(_invoke(), name=f"agent-session-tool:{call.name}")
         self._active_tool_task = task
+        filler_task: asyncio.Task[None] | None = None
+        filler_text = self.turn_policy.tool_filler_text
+        if filler_text and on_slow_tool is not None:
+            delay_s = self.turn_policy.tool_filler_delay_s
+
+            async def _emit_filler_later() -> None:
+                await asyncio.sleep(delay_s)
+                if not task.done():
+                    await on_slow_tool(filler_text)
+
+            filler_task = asyncio.create_task(
+                _emit_filler_later(),
+                name=f"agent-session-tool-filler:{call.name}",
+            )
         try:
-            output = await task
+            output = await asyncio.wait_for(task, timeout=self.turn_policy.tool_timeout_s)
             return ToolResult(call_id=call.call_id, name=call.name, output=output, is_error=False)
+        except (TimeoutError, asyncio.TimeoutError):
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except BaseException:
+                    pass
+            return ToolResult(
+                call_id=call.call_id,
+                name=call.name,
+                output=f"Tool timed out after {self.turn_policy.tool_timeout_s:.1f}s",
+                is_error=True,
+            )
         except asyncio.CancelledError:
             if not task.done():
                 task.cancel()
@@ -982,6 +1107,12 @@ class AgentSession:
                 is_error=True,
             )
         finally:
+            if filler_task is not None and not filler_task.done():
+                filler_task.cancel()
+                try:
+                    await filler_task
+                except BaseException:
+                    pass
             self._tool_running = False
             if self._active_tool_task is task:
                 self._active_tool_task = None
