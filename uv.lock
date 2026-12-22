@@ -1329,7 +1329,7 @@ wheels = [
 
 [[package]]
 name = "open-voice-agent"
-version = "0.1.0.dev0"
+version = "0.2.0"
 source = { editable = "." }
 
 [package.optional-dependencies]

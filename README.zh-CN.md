@@ -20,10 +20,10 @@ Open Voice Agent 专注解决语音 Demo 与可信对话运行时之间最难的
 | 播放事实级打断 | 分开记账“已生成、已发送、浏览器确认播放”；被打断的轮次严格按用户实际听到的文本回写对话历史 |
 | 默认开启 Smart Turn | `TurnDecisionEngine`（`LocalRuleTurnEngine`、`SmartTurnEngine` 含 `LinguisticEotPredictor` / 可选 `OnnxEotPredictor`、`TurnPilotBridgeAdapter`）开箱支持附和忽略、回声抑制、思考停顿等待与真实打断 |
 | 流式工具调用 | `ToolCallingLLMProvider` 支持流式 Function Calling、工具执行中实时打断取消（`0` 脏事件）与 `TurnPolicy.max_response_chars` 口语长度护栏 |
-| 双流式 WebSocket TTS | 零核心依赖 `WebSocketStreamingTTSProvider`（支持 `json-pcm`、`cosyvoice`、`cartesia`、`elevenlabs`），消除攒整句等待（`506.4 ms → 147.2 ms`，`-70.9%`）并支持原生远端取消 |
-| 本地 + 云端双 LLM | 原生支持本地 Ollama（`qwen3:4b-instruct`）以及任意 OpenAI-compatible SSE 接口（OpenAI、DeepSeek、通义千问、Groq、SiliconFlow、vLLM），零额外依赖 |
+| 双流式 WebSocket TTS | 零核心依赖 `WebSocketStreamingTTSProvider`（`cosyvoice`、`json-pcm`、`cartesia`、`elevenlabs`），Ollama + L20 CosyVoice-Turbo 真实端到端首音压至 **692.0 ms P50**（较 Kokoro CPU `1,574.2 ms` 降 `56.0%`），取消延迟 `0.82 ms` |
+| 原生 S2S 与本地/云端 LLM | 原生支持本地 Ollama（`qwen3:4b-instruct`）、任意 OpenAI-compatible SSE（OpenAI、DeepSeek、通义千问、Groq、SiliconFlow、vLLM）及零依赖 `WebSocketRealtimeSpeechProvider`（OpenAI Realtime / Gemini Live） |
 | 5 套真实人设热切换 | 内置 Nova（全能助手）、林工（技术面试官）、Alex（英语陪练）、苏总监（产品顾问）、小安（售后专家），通过 `/api/personas` 与 WebSocket 实时切换真实 LLM 提示词与 Kokoro 音色/语速 |
-| 生产链路基准测试 | `ova bench --turn-engine rule\|smart-turn` 覆盖多轮打断与故障注入；本机 4 模型实测与 2026 主流框架横向对比见 [行业基准测试与框架对比](docs/benchmarks-and-comparison.md) |
+| 中立四路基准横评 | `ova bench --four-way --suite barge-in-800ms --turn-engine smart-turn` 一键横评本地零成本、海外级联、国内云端与原生 S2S 及 `+800 ms` 动态打断；详见 [行业基准测试与框架对比](docs/benchmarks-and-comparison.md) |
 
 ## 架构与播放事实级打断
 

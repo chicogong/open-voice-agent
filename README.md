@@ -24,10 +24,10 @@ and what audio the user actually heard.
 | Playout-truth interruption | Generated, sent, and browser-acknowledged-played audio are tracked separately; interrupted turns reconcile conversation history strictly from what the user actually heard |
 | Default-on Smart Turn | `TurnDecisionEngine` (`LocalRuleTurnEngine`, `SmartTurnEngine` with `LinguisticEotPredictor` / optional `OnnxEotPredictor`, `TurnPilotBridgeAdapter`) gates backchannel, echo, thinking pauses, and deliberate barge-in with no vendor lock-in |
 | Streaming Function Calling | `ToolCallingLLMProvider` executes streaming tool calls with mid-tool barge-in cancellation (`0` stale events) and `TurnPolicy.max_response_chars` spoken brevity guardrails |
-| Dual-Stream WebSocket TTS | Zero-core-dep `WebSocketStreamingTTSProvider` (`json-pcm`, `cosyvoice`, `cartesia`, `elevenlabs`) eliminates sentence-buffering wait (`506.4 ms → 147.2 ms`, `-70.9%`) with native remote cancel |
-| Local + Cloud LLMs | Runs local Ollama (`qwen3:4b-instruct`) or any OpenAI-compatible SSE endpoint (OpenAI, DeepSeek, Qwen, Groq, SiliconFlow, vLLM) with zero extra dependencies |
+| Dual-Stream WebSocket TTS | Zero-core-dep `WebSocketStreamingTTSProvider` (`cosyvoice`, `json-pcm`, `cartesia`, `elevenlabs`) cuts live Ollama + L20 CosyVoice-Turbo E2E first-audio to **692.0 ms P50** (`-56.0%` vs Kokoro CPU `1,574.2 ms`) with `0.82 ms` cancel |
+| Native S2S & Local/Cloud LLMs | Runs local Ollama (`qwen3:4b-instruct`), any OpenAI-compatible SSE endpoint (OpenAI, DeepSeek, Qwen, Groq, SiliconFlow, vLLM), or zero-dep `WebSocketRealtimeSpeechProvider` (OpenAI Realtime & Gemini Live) |
 | 5 Real Studio Personas | Live hot-switching across 5 real personas (`Nova`, `林工`, `Alex`, `苏总监`, `小安`) updating real LLM prompts and Kokoro TTS voice/speed via `/api/personas` & WebSocket |
-| Production-loop benchmarks | `ova bench --turn-engine rule\|smart-turn` runs multi-turn `default`, `barge-in-stress`, and `fault-injection` suites; see [Benchmarks & Framework Comparison](docs/benchmarks-and-comparison.md) |
+| Neutral 4-Way Benchmarks | `ova bench --four-way --suite barge-in-800ms --turn-engine smart-turn` compares local `$0`, overseas cascaded, CN cloud, and native S2S under `+800 ms` dynamic barge-in; see [Benchmarks & Framework Comparison](docs/benchmarks-and-comparison.md) |
 
 ## Architecture & Playout-Truth Barge-in
 
