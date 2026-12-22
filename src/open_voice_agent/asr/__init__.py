@@ -20,6 +20,12 @@ from open_voice_agent.asr.model_store import (
     ensure_x_asr_model,
 )
 from open_voice_agent.asr.sherpa import SherpaOnnxRecognizer, SherpaOnnxStreamingAsr
+from open_voice_agent.asr.websocket import (
+    StreamingAsrConfig,
+    StreamingAsrProtocol,
+    WebSocketStreamingAsrProvider,
+    WebSocketStreamingAsrStream,
+)
 
 if TYPE_CHECKING:
     from open_voice_agent.asr.evaluation import AsrValidationReport, RealtimeAsrValidationReport
@@ -51,10 +57,14 @@ __all__ = [
     "SherpaOnnxRecognizer",
     "SherpaOnnxStreamingAsr",
     "StreamingAsr",
+    "StreamingAsrConfig",
     "StreamingAsrFactoryAdapter",
+    "StreamingAsrProtocol",
     "StreamingAsrProvider",
     "ThreadedAsyncAsrAdapter",
     "TranscriptUpdate",
+    "WebSocketStreamingAsrProvider",
+    "WebSocketStreamingAsrStream",
     "XAsrModelFiles",
     "ensure_x_asr_model",
     "validate_asr_wave",

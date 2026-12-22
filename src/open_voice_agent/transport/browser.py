@@ -536,6 +536,7 @@ def run_browser_server(config: BrowserServerConfig) -> None:
         raise RuntimeError("install the 'browser' extra to run the browser demo") from error
     model_factory: ModelFactory | None = None
     asr_factory: AsrFactory | None = None
+    asr_provider: StreamingAsrProvider | AsyncStreamingAsrProvider | None = None
     llm_provider: LLMProvider | None = None
     tts_provider: TTSProvider | StreamingInputTTSProvider | None = None
     if config.demo_mode:
@@ -550,15 +551,35 @@ def run_browser_server(config: BrowserServerConfig) -> None:
         asr_factory = DemoStreamingAsr
         llm_provider = DemoLlmProvider()
         tts_provider = DemoTtsProvider()
-    elif config.enable_llm:
-        if config.llm_provider == "openai":
-            llm_provider = OpenAICompatibleLlm.from_env(
-                model=config.llm_model,
-                base_url=config.llm_base_url,
-                api_key=config.llm_api_key,
+    else:
+        if config.enable_asr and config.asr_provider == "streaming":
+            from typing import cast
+
+            from open_voice_agent.asr import (
+                StreamingAsrConfig,
+                StreamingAsrProtocol,
+                WebSocketStreamingAsrProvider,
             )
-        else:
-            llm_provider = OllamaStreamingLlm(base_url=config.ollama_url, model=config.llm_model)
+
+            assert config.asr_url is not None
+            asr_provider = WebSocketStreamingAsrProvider(
+                StreamingAsrConfig(
+                    url=config.asr_url,
+                    protocol=cast(StreamingAsrProtocol, config.asr_protocol),
+                    model=config.asr_model,
+                    language=config.asr_language,
+                    api_key=config.asr_api_key,
+                )
+            )
+        if config.enable_llm:
+            if config.llm_provider == "openai":
+                llm_provider = OpenAICompatibleLlm.from_env(
+                    model=config.llm_model,
+                    base_url=config.llm_base_url,
+                    api_key=config.llm_api_key,
+                )
+            else:
+                llm_provider = OllamaStreamingLlm(base_url=config.ollama_url, model=config.llm_model)
     if config.enable_tts and not config.demo_mode:
         if llm_provider is None:
             raise ValueError("--tts requires --llm")
@@ -595,9 +616,10 @@ def run_browser_server(config: BrowserServerConfig) -> None:
         create_browser_app(
             config.model_path,
             config.asr_model_dir,
-            enable_asr=config.enable_asr and not config.demo_mode,
+            enable_asr=config.enable_asr and not config.demo_mode and asr_provider is None,
             model_factory=model_factory,
             asr_factory=asr_factory,
+            asr_provider=asr_provider,
             llm_provider=llm_provider,
             tts_provider=tts_provider,
             turn_engine_factory=LocalRuleTurnEngine if config.smart_turn else None,

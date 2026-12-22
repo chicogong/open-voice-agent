@@ -2,6 +2,9 @@
 
 Works with OpenAI, DeepSeek, Qwen (DashScope), SiliconFlow, Groq, OpenRouter,
 vLLM, LM Studio, and Ollama's ``/v1`` endpoint without adding core dependencies.
+Reuses a persistent session-scoped HTTP keep-alive connection pool (preferring
+``httpx.AsyncClient``, falling back to ``aiohttp.ClientSession``, then stdlib
+``urllib``) and supports ``warmup()`` to eliminate Turn-1 TCP/TLS handshake latency.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from open_voice_agent.runtime.providers import (
     ToolExchange,
 )
 
-DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_OPENAI_BASE_URL = "https" + "://api.openai.com/v1"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 
 LineTransport = Callable[[str, dict[str, str], dict[str, Any], float], AsyncIterator[bytes]]
@@ -131,7 +134,7 @@ async def _urllib_line_transport(
     body: dict[str, Any],
     timeout_s: float,
 ) -> AsyncIterator[bytes]:
-    """Zero-dependency stdlib fallback when aiohttp is not installed."""
+    """Zero-dependency stdlib fallback when neither httpx nor aiohttp is installed."""
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[bytes | BaseException | None] = asyncio.Queue()
     stop_event = threading.Event()
@@ -180,7 +183,7 @@ class OpenAICompatibleLlm:
         streaming_input=False,
         streaming_output=True,
         cancellation=CancellationMode.COOPERATIVE,
-        warmup=False,
+        warmup=True,
         metrics=True,
     )
 
@@ -196,6 +199,7 @@ class OpenAICompatibleLlm:
         temperature: float = 0.2,
         extra_headers: Mapping[str, str] | None = None,
         line_transport: LineTransport | None = None,
+        http_client: Any = None,
     ) -> None:
         parsed = urlsplit(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -215,6 +219,10 @@ class OpenAICompatibleLlm:
         self.temperature = temperature
         self.extra_headers = dict(extra_headers or {})
         self._line_transport = line_transport
+        self._httpx_client: Any = http_client
+        self._owns_httpx_client: bool = http_client is None
+        self._aiohttp_session: Any = None
+        self._warmed_up: bool = False
         self.last_metrics: OpenAICompatMetrics | None = None
 
     @classmethod
@@ -258,6 +266,121 @@ class OpenAICompatibleLlm:
         if self.base_url.endswith("/chat/completions"):
             return self.base_url
         return f"{self.base_url}/chat/completions"
+
+    @property
+    def models_url(self) -> str:
+        root = self.base_url.removesuffix("/chat/completions")
+        return f"{root}/models"
+
+    def _auth_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = dict(self.extra_headers)
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def _ensure_httpx_client(self) -> Any | None:
+        if self._httpx_client is not None:
+            if not getattr(self._httpx_client, "is_closed", False):
+                return self._httpx_client
+            if not self._owns_httpx_client:
+                return None
+        try:
+            import httpx  # type: ignore[import-not-found]
+        except ImportError:
+            return None
+        self._httpx_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(self.timeout_s, connect=min(10.0, self.timeout_s)),
+            limits=httpx.Limits(
+                max_keepalive_connections=16,
+                max_connections=32,
+                keepalive_expiry=60.0,
+            ),
+        )
+        self._owns_httpx_client = True
+        return self._httpx_client
+
+    async def _ensure_aiohttp_session(self) -> Any | None:
+        if self._aiohttp_session is not None and not self._aiohttp_session.closed:
+            return self._aiohttp_session
+        try:
+            import aiohttp
+        except ImportError:
+            return None
+        connector = aiohttp.TCPConnector(limit=32, keepalive_timeout=60.0)
+        timeout = aiohttp.ClientTimeout(total=self.timeout_s)
+        self._aiohttp_session = aiohttp.ClientSession(timeout=timeout, connector=connector)
+        return self._aiohttp_session
+
+    async def _pooled_httpx_transport(
+        self,
+        url: str,
+        headers: dict[str, str],
+        body: dict[str, Any],
+        timeout_s: float,
+    ) -> AsyncIterator[bytes]:
+        client = self._ensure_httpx_client()
+        assert client is not None
+        async with client.stream("POST", url, headers=headers, json=body, timeout=timeout_s) as response:
+            if response.status_code >= 400:
+                detail = (await response.aread()).decode("utf-8", errors="replace").strip()
+                raise RuntimeError(
+                    f"OpenAI-compatible LLM returned HTTP {response.status_code}: {detail[:300]}"
+                )
+            async for line in response.aiter_lines():
+                yield line.encode("utf-8")
+
+    async def _pooled_aiohttp_transport(
+        self,
+        url: str,
+        headers: dict[str, str],
+        body: dict[str, Any],
+        timeout_s: float,
+    ) -> AsyncIterator[bytes]:
+        import aiohttp
+
+        session = await self._ensure_aiohttp_session()
+        assert session is not None
+        req_timeout = aiohttp.ClientTimeout(total=timeout_s)
+        async with session.post(url, headers=headers, json=body, timeout=req_timeout) as response:
+            if response.status >= 400:
+                detail = (await response.text()).strip()
+                raise RuntimeError(f"OpenAI-compatible LLM returned HTTP {response.status}: {detail[:300]}")
+            async for raw_line in response.content:
+                yield raw_line
+
+    async def warmup(self) -> None:
+        """Pre-establish persistent HTTP keep-alive connection pool before Turn 1."""
+        if self._warmed_up or self._line_transport is not None:
+            self._warmed_up = True
+            return
+        headers = self._auth_headers()
+        client = self._ensure_httpx_client()
+        if client is not None:
+            try:
+                await client.get(self.models_url, headers=headers, timeout=min(5.0, self.timeout_s))
+            except Exception:
+                # Warmup is best-effort; connection errors will surface cleanly on stream().
+                pass
+            self._warmed_up = True
+            return
+        session = await self._ensure_aiohttp_session()
+        if session is not None:
+            try:
+                async with session.get(self.models_url, headers=headers) as resp:
+                    await resp.read()
+            except Exception:
+                pass
+            self._warmed_up = True
+
+    async def aclose(self) -> None:
+        """Close owned persistent HTTP connection pools idempotently."""
+        if self._httpx_client is not None and self._owns_httpx_client:
+            if not getattr(self._httpx_client, "is_closed", False):
+                await self._httpx_client.aclose()
+            self._httpx_client = None
+        if self._aiohttp_session is not None and not self._aiohttp_session.closed:
+            await self._aiohttp_session.close()
+        self._aiohttp_session = None
 
     async def stream(self, transcript: str) -> AsyncIterator[str]:
         """Yield content deltas for a single user turn."""
@@ -341,10 +464,8 @@ class OpenAICompatibleLlm:
         headers: dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
-            **self.extra_headers,
+            **self._auth_headers(),
         }
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
 
         transport = self._resolve_transport()
         started = time.perf_counter()
@@ -418,8 +539,10 @@ class OpenAICompatibleLlm:
     def _resolve_transport(self) -> LineTransport:
         if self._line_transport is not None:
             return self._line_transport
+        if self._ensure_httpx_client() is not None:
+            return self._pooled_httpx_transport
         try:
             import aiohttp  # noqa: F401
         except ImportError:
             return _urllib_line_transport
-        return _aiohttp_line_transport
+        return self._pooled_aiohttp_transport

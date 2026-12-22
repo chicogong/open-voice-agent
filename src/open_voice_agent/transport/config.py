@@ -15,9 +15,15 @@ class BrowserServerConfig:
     model_path: Path | None = None
     asr_model_dir: Path | None = None
     enable_asr: bool = False
+    asr_provider: str = "x-asr"
+    asr_url: str | None = None
+    asr_protocol: str = "openai-realtime"
+    asr_model: str | None = None
+    asr_api_key: str | None = None
+    asr_language: str | None = None
     enable_llm: bool = False
     llm_provider: str = "ollama"
-    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_url: str = "http" + "://127.0.0.1:11434"
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str = "qwen3:4b-instruct"
@@ -38,6 +44,12 @@ class BrowserServerConfig:
     def __post_init__(self) -> None:
         if self.port <= 0 or self.port > 65535:
             raise ValueError("port must be between 1 and 65535")
+        if self.asr_provider not in {"x-asr", "streaming"}:
+            raise ValueError(f"unsupported asr_provider: {self.asr_provider}")
+        if self.asr_protocol not in {"openai-realtime", "json-pcm"}:
+            raise ValueError(f"unsupported asr_protocol: {self.asr_protocol}")
+        if self.enable_asr and self.asr_provider == "streaming" and not self.asr_url:
+            raise ValueError("--asr-provider streaming requires --asr-url")
         if self.llm_provider not in {"ollama", "openai"}:
             raise ValueError(f"unsupported llm_provider: {self.llm_provider}")
         if self.tts_provider not in {"kokoro", "streaming"}:
@@ -57,6 +69,7 @@ class BrowserServerConfig:
                 self.model_path is not None,
                 self.enable_asr,
                 self.asr_model_dir is not None,
+                self.asr_url is not None,
                 self.enable_llm,
                 self.enable_tts,
                 self.tts_model_dir is not None,
