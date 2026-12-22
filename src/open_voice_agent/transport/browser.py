@@ -5,25 +5,20 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from copy import copy
-from dataclasses import dataclass
-from importlib.resources import files
 from itertools import count
 from pathlib import Path
 from time import monotonic_ns
 from typing import Any
-from urllib.parse import urlsplit
 
 from open_voice_agent import __version__
 from open_voice_agent.asr.model import (
     AsyncStreamingAsrProvider,
-    StreamingAsr,
     StreamingAsrFactoryAdapter,
     StreamingAsrProvider,
     ThreadedAsyncAsrAdapter,
 )
-from open_voice_agent.audio import PcmInputFormat, StreamingPcmNormalizer
 from open_voice_agent.llm import OllamaStreamingLlm, OpenAICompatibleLlm
 from open_voice_agent.personas import DEFAULT_PERSONA_ID, VoicePersona, get_persona, list_personas
 from open_voice_agent.protocol import (
@@ -32,20 +27,11 @@ from open_voice_agent.protocol import (
     BrowserProtocolError,
     BrowserServerMessage,
     ErrorMessage,
-    FeatureStatus,
-    HelloMessage,
-    LevelMessage,
-    PcmFormat,
     PlaybackAckMessage,
     PlaybackStartedMessage,
-    ReadyMessage,
-    ServerMessage,
     SetPersonaMessage,
     StopMessage,
-    StoppedMessage,
     TranscriptMessage,
-    VadEventMessage,
-    VadFormat,
     parse_control_message,
     parse_hello_message,
     session_event_to_browser_message,
@@ -73,198 +59,56 @@ from open_voice_agent.runtime.providers import (
 from open_voice_agent.runtime.turn_bridge import (
     LocalRuleTurnEngine,
     TurnAction,
-    TurnDecisionEngine,
+)
+from open_voice_agent.transport.browser_security import (
+    ALLOWED_BROWSER_ASSETS,
+    is_valid_ws_origin,
+)
+from open_voice_agent.transport.browser_security import (
+    browser_asset as _browser_asset,
+)
+from open_voice_agent.transport.browser_security import (
+    browser_asset_bytes as _browser_asset_bytes,
+)
+from open_voice_agent.transport.browser_security import (
+    security_headers as _security_headers,
+)
+from open_voice_agent.transport.browser_vad import (
+    LEVEL_REPORT_FRAMES,
+    MAX_AUDIO_CHUNK_BYTES,
+    AsrFactory,
+    BrowserOutput,
+    BrowserVadSession,
+    Clock,
+    ModelFactory,
+    SpeechEndAction,
+    SpeechFrameAction,
+    SpeechStartAction,
+    TurnEngineFactory,
 )
 from open_voice_agent.transport.config import BrowserServerConfig
-from open_voice_agent.vad import SileroVadOnnx, VadProcessor, ensure_silero_model
+from open_voice_agent.vad import SileroVadOnnx, ensure_silero_model
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
-from open_voice_agent.vad.policy import VadEvent, VadEventType
 
-MAX_AUDIO_CHUNK_BYTES = 256 * 1024
-LEVEL_REPORT_FRAMES = 5
-
-ModelFactory = Callable[[], VadProbabilityModel]
-AsrFactory = Callable[[], StreamingAsr]
-TurnEngineFactory = Callable[[], TurnDecisionEngine]
-Clock = Callable[[], int]
-
-
-@dataclass(frozen=True, slots=True)
-class SpeechStartAction:
-    message: VadEventMessage
-    pre_roll: tuple[PcmFrame, ...]
-    at_ms: int
-    observed_ns: int
-
-
-@dataclass(frozen=True, slots=True)
-class SpeechFrameAction:
-    frame: PcmFrame
-    at_ms: int
-    observed_ns: int
-
-
-@dataclass(frozen=True, slots=True)
-class SpeechEndAction:
-    message: VadEventMessage | None
-    frame: PcmFrame | None
-    at_ms: int
-    observed_ns: int
-
-
-BrowserOutput = ServerMessage | SpeechStartAction | SpeechFrameAction | SpeechEndAction
-
-
-class BrowserVadSession:
-    """Own normalization and recurrent VAD state for one browser connection."""
-
-    def __init__(
-        self,
-        model_factory: ModelFactory,
-        *,
-        asr_enabled: bool = False,
-        llm_enabled: bool = False,
-        tts_enabled: bool = False,
-        clock: Clock = monotonic_ns,
-    ) -> None:
-        self._model_factory = model_factory
-        self._asr_enabled = asr_enabled
-        self._llm_enabled = llm_enabled
-        self._tts_enabled = tts_enabled
-        self._clock = clock
-        self._normalizer: StreamingPcmNormalizer | None = None
-        self._processor: VadProcessor | None = None
-        self._speech_active = False
-        self._processed_frames = 0
-        self._last_reported_frame = 0
-        self._peak_probability = 0.0
-        self._ended = False
-
-    @property
-    def started(self) -> bool:
-        return self._normalizer is not None
-
-    def start(self, message: HelloMessage) -> ReadyMessage:
-        if self.started:
-            raise ValueError("audio stream is already initialized")
-        input_format = PcmInputFormat(message.sample_rate, message.channels, message.sample_width)
-        self._normalizer = StreamingPcmNormalizer(input_format)
-        self._processor = VadProcessor(self._model_factory())
-        return ReadyMessage(
-            input=PcmFormat(message.sample_rate, message.channels, message.sample_width),
-            vad=VadFormat(sample_rate=16_000, channels=1, frame_samples=512, frame_ms=32),
-            asr=FeatureStatus(self._asr_enabled),
-            llm=FeatureStatus(self._llm_enabled),
-            tts=FeatureStatus(self._tts_enabled),
-        )
-
-    def push(self, data: bytes) -> list[BrowserOutput]:
-        if not self.started or self._normalizer is None:
-            raise ValueError("audio stream is not initialized")
-        if self._ended:
-            raise ValueError("audio stream has ended")
-        if not data:
-            return []
-        if len(data) > MAX_AUDIO_CHUNK_BYTES:
-            raise ValueError(f"audio chunk exceeds {MAX_AUDIO_CHUNK_BYTES} bytes")
-        return self._process_frames(self._normalizer.push(data))
-
-    def finish(self) -> list[BrowserOutput]:
-        if not self.started or self._normalizer is None:
-            raise ValueError("audio stream is not initialized")
-        if self._ended:
-            return []
-        self._ended = True
-        messages = self._process_frames(self._normalizer.flush(pad=True))
-        if self._speech_active:
-            messages.append(
-                SpeechEndAction(
-                    message=None,
-                    frame=None,
-                    at_ms=self._processed_frames * 32,
-                    observed_ns=self._clock(),
-                )
-            )
-            self._speech_active = False
-        messages.append(
-            StoppedMessage(
-                processed_frames=self._processed_frames,
-                audio_duration_ms=self._processed_frames * 32,
-                peak_probability=round(self._peak_probability, 6),
-            )
-        )
-        return messages
-
-    def _process_frames(self, frames: tuple[PcmFrame, ...]) -> list[BrowserOutput]:
-        if self._processor is None:
-            raise ValueError("audio stream is not initialized")
-        messages: list[BrowserOutput] = []
-        latest_probability = 0.0
-        latest_energy = -120.0
-        for frame in frames:
-            probability, event = self._processor.process(frame)
-            latest_probability = probability
-            latest_energy = frame.rms_dbfs
-            self._peak_probability = max(self._peak_probability, probability)
-            self._processed_frames += 1
-            observed_ns = self._clock()
-            at_ms = self._processed_frames * 32
-            if event is not None and event.type is VadEventType.SPEECH_START:
-                self._speech_active = True
-                messages.append(
-                    SpeechStartAction(
-                        message=self._vad_message(event),
-                        pre_roll=event.pre_roll,
-                        at_ms=at_ms,
-                        observed_ns=observed_ns,
-                    )
-                )
-            elif event is not None and event.type is VadEventType.SPEECH_END:
-                messages.append(
-                    SpeechEndAction(
-                        message=self._vad_message(event),
-                        frame=frame if self._speech_active else None,
-                        at_ms=at_ms,
-                        observed_ns=observed_ns,
-                    )
-                )
-                self._speech_active = False
-            elif self._speech_active:
-                messages.append(SpeechFrameAction(frame, at_ms, observed_ns))
-            elif event is not None:
-                messages.append(self._vad_message(event))
-
-        if self._processed_frames - self._last_reported_frame >= LEVEL_REPORT_FRAMES:
-            self._last_reported_frame = self._processed_frames
-            messages.append(
-                LevelMessage(
-                    processed_frames=self._processed_frames,
-                    audio_duration_ms=self._processed_frames * 32,
-                    probability=round(latest_probability, 6),
-                    peak_probability=round(self._peak_probability, 6),
-                    energy_dbfs=round(latest_energy, 2),
-                    state=self._processor.policy.state.value,
-                )
-            )
-        return messages
-
-    def _vad_message(self, event: VadEvent) -> VadEventMessage:
-        return VadEventMessage(
-            event=event.type.value,
-            at_ms=event.frame_sequence * 32,
-            probability=round(event.probability, 6),
-            energy_dbfs=round(event.energy_dbfs, 2),
-            noise_floor_dbfs=round(event.noise_floor_dbfs, 2),
-            speech_duration_ms=event.speech_duration_ms,
-        )
-
-def _browser_asset(name: str) -> str:
-    return files("open_voice_agent.browser").joinpath(name).read_text(encoding="utf-8")
-
-
-def _browser_asset_bytes(name: str) -> bytes:
-    return files("open_voice_agent.browser").joinpath(name).read_bytes()
+__all__ = [
+    "LEVEL_REPORT_FRAMES",
+    "MAX_AUDIO_CHUNK_BYTES",
+    "AsrFactory",
+    "BrowserOutput",
+    "BrowserVadSession",
+    "Clock",
+    "ModelFactory",
+    "SpeechEndAction",
+    "SpeechFrameAction",
+    "SpeechStartAction",
+    "TurnEngineFactory",
+    "_browser_asset",
+    "_browser_asset_bytes",
+    "_security_headers",
+    "create_browser_app",
+    "run_browser_server",
+]
 
 
 def create_browser_app(
@@ -332,22 +176,19 @@ def create_browser_app(
 
     async def asset(request: Any) -> Any:
         name = request.match_info["name"]
-        allowed = {
-            "app.js": "application/javascript",
-            "audio-worklet.js": "application/javascript",
-            "styles.css": "text/css",
-            "favicon.svg": "image/svg+xml",
-            "sample-question.wav": "audio/wav",
-        }
-        if name not in allowed:
+        if name not in ALLOWED_BROWSER_ASSETS:
             raise web.HTTPNotFound()
         if name == "sample-question.wav":
             return web.Response(
                 body=_browser_asset_bytes(name),
-                content_type=allowed[name],
+                content_type=ALLOWED_BROWSER_ASSETS[name],
                 headers=_security_headers(),
             )
-        return web.Response(text=_browser_asset(name), content_type=allowed[name], headers=_security_headers())
+        return web.Response(
+            text=_browser_asset(name),
+            content_type=ALLOWED_BROWSER_ASSETS[name],
+            headers=_security_headers(),
+        )
 
     async def health(_: Any) -> Any:
         payload: dict[str, object] = {
@@ -368,8 +209,7 @@ def create_browser_app(
         )
 
     async def websocket(request: Any) -> Any:
-        origin = request.headers.get("Origin")
-        if origin is not None and urlsplit(origin).netloc.lower() != request.host.lower():
+        if not is_valid_ws_origin(request.headers.get("Origin"), request.host):
             raise web.HTTPForbidden(text="WebSocket origin must match the diagnostics server")
         socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_AUDIO_CHUNK_BYTES)
         await socket.prepare(request)
@@ -686,16 +526,6 @@ def create_browser_app(
     app.router.add_get("/api/personas", personas)
     app.router.add_get("/ws/vad", websocket)
     return app
-
-
-def _security_headers() -> dict[str, str]:
-    return {
-        "Content-Security-Policy": (
-            "default-src 'self'; connect-src 'self' ws: wss:; media-src 'self' blob:; style-src 'self'"
-        ),
-        "Referrer-Policy": "no-referrer",
-        "X-Content-Type-Options": "nosniff",
-    }
 
 
 def run_browser_server(config: BrowserServerConfig) -> None:

@@ -1,0 +1,38 @@
+"""Security headers, origin checks, and static asset helpers for browser transport."""
+
+from __future__ import annotations
+
+from importlib.resources import files
+from urllib.parse import urlsplit
+
+ALLOWED_BROWSER_ASSETS: dict[str, str] = {
+    "app.js": "application/javascript",
+    "audio-worklet.js": "application/javascript",
+    "styles.css": "text/css",
+    "favicon.svg": "image/svg+xml",
+    "sample-question.wav": "audio/wav",
+}
+
+
+def browser_asset(name: str) -> str:
+    return files("open_voice_agent.browser").joinpath(name).read_text(encoding="utf-8")
+
+
+def browser_asset_bytes(name: str) -> bytes:
+    return files("open_voice_agent.browser").joinpath(name).read_bytes()
+
+
+def security_headers() -> dict[str, str]:
+    return {
+        "Content-Security-Policy": (
+            "default-src 'self'; connect-src 'self' ws: wss:; media-src 'self' blob:; style-src 'self'"
+        ),
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+    }
+
+
+def is_valid_ws_origin(origin: str | None, host: str) -> bool:
+    if origin is None:
+        return True
+    return urlsplit(origin).netloc.lower() == host.lower()
