@@ -617,3 +617,65 @@ def test_mcp_config_and_rpc_error_and_filtering() -> None:
         srv.shutdown()
         srv.server_close()
 
+
+def test_knowledge_base_and_http_retriever_edge_cases(tmp_path: Any) -> None:
+    import json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    from open_voice_agent.knowledge import HttpKnowledgeRetriever, SqliteKnowledgeBase
+
+    kb = SqliteKnowledgeBase(":memory:")
+    try:
+        with pytest.raises(ValueError, match="chunk_id"):
+            kb.add_document(chunk_id="   ", title="t", content="c")
+        (tmp_path / "ignore.bin").write_text("binary", encoding="utf-8")
+        (tmp_path / "empty.md").write_text("   ", encoding="utf-8")
+        (tmp_path / "doc.md").write_text("实时语音延迟优化方案", encoding="utf-8")
+        assert kb.add_directory(tmp_path, chunk_chars=100) == 1
+        assert kb.search_sync("", top_k=3) == ()
+        assert kb.search_sync("语音", top_k=0) == ()
+        assert kb.search_sync("!!!", top_k=3) == ()
+        hits = kb.search_sync("实时语音", top_k=3)
+        assert len(hits) == 1 and hits[0].source == "doc.md"
+    finally:
+        kb.close()
+
+    with pytest.raises(ValueError, match="endpoint_url"):
+        HttpKnowledgeRetriever("   ")
+
+    class _KbHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            body = json.dumps(
+                {
+                    "results": [
+                        "bad",
+                        {"content": "   "},
+                        {"id": "k1", "title": "指南", "content": "低延迟要点", "score": 0.9},
+                    ]
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    srv = HTTPServer(("127.0.0.1", 0), _KbHandler)
+    port = srv.server_address[1]
+    t = Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        r = HttpKnowledgeRetriever(f"{_SCHEME}127.0.0.1:{port}/search", api_key="k-tok")
+        assert asyncio.run(r.retrieve("", top_k=3)) == ()
+        chunks = asyncio.run(r.retrieve("低延迟", top_k=3))
+        assert len(chunks) == 1 and chunks[0].chunk_id == "k1"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+

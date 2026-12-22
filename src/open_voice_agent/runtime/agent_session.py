@@ -1082,7 +1082,7 @@ class AgentSession:
         try:
             output = await asyncio.wait_for(task, timeout=self.turn_policy.tool_timeout_s)
             return ToolResult(call_id=call.call_id, name=call.name, output=output, is_error=False)
-        except TimeoutError:
+        except (TimeoutError, asyncio.TimeoutError):
             if not task.done():
                 task.cancel()
                 try:
