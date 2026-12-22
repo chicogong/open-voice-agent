@@ -546,3 +546,74 @@ def test_browser_app_health_and_mcp_discovery_real_tcp(tmp_path: Path) -> None:
             mcp_srv.server_close()
 
     asyncio.run(_run())
+
+
+def test_mcp_config_and_rpc_error_and_filtering() -> None:
+    import json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    from open_voice_agent.mcp import McpHttpToolBridge, McpServerConfig
+
+    with pytest.raises(ValueError, match="url must not be empty"):
+        McpServerConfig(url="   ")
+    with pytest.raises(ValueError, match="timeout_s must be positive"):
+        McpServerConfig(url=f"{_SCHEME}127.0.0.1:9999/mcp", timeout_s=0)
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            req = json.loads(self.rfile.read(length).decode("utf-8"))
+            method = req.get("method")
+            if method == "tools/list":
+                resp = {
+                    "jsonrpc": "2.0",
+                    "id": req["id"],
+                    "result": {
+                        "tools": [
+                            "not-a-dict",
+                            {"name": "   "},
+                            {"name": "skip_me", "description": "filtered"},
+                            {"name": "keep_me", "description": "kept", "inputSchema": {"type": "object"}},
+                        ]
+                    },
+                }
+            elif req.get("params", {}).get("name") == "fail_tool":
+                resp = {"jsonrpc": "2.0", "id": req["id"], "error": {"message": "tool boom"}}
+            else:
+                resp = {"jsonrpc": "2.0", "id": req["id"], "result": {"ok": True}}
+            body = json.dumps(resp).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    srv = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = srv.server_address[1]
+    t = Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+
+    async def _run() -> None:
+        bridge = McpHttpToolBridge(
+            McpServerConfig(
+                url=f"{_SCHEME}127.0.0.1:{port}/mcp",
+                api_key="secret",
+                allowed_tools=("keep_me",),
+            )
+        )
+        tools = await bridge.discover_tools()
+        assert [tool.name for tool in tools] == ["keep_me"]
+        assert json.loads(await tools[0].handler({})) == {"ok": True}
+        with pytest.raises(RuntimeError, match="tool boom"):
+            await bridge.call_tool("fail_tool", {})
+
+    try:
+        asyncio.run(_run())
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
