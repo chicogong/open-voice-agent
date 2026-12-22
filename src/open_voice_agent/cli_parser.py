@@ -40,8 +40,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="run an explicit zero-download demo without credentials or external APIs",
     )
     browser_parser.add_argument("--model", type=Path)
-    browser_parser.add_argument("--asr", action="store_true", help="enable the pinned local streaming ASR model")
+    browser_parser.add_argument("--asr", action="store_true", help="enable streaming ASR")
+    browser_parser.add_argument(
+        "--asr-provider",
+        choices=("x-asr", "streaming"),
+        default="x-asr",
+        help="ASR backend: local X-ASR or WebSocket streaming ASR",
+    )
     browser_parser.add_argument("--asr-model-dir", type=Path)
+    browser_parser.add_argument("--asr-url", help="WebSocket URL for --asr-provider streaming")
+    browser_parser.add_argument(
+        "--asr-protocol",
+        choices=("openai-realtime", "json-pcm"),
+        default="openai-realtime",
+        help="Wire protocol for --asr-provider streaming",
+    )
+    browser_parser.add_argument("--asr-model", help="Model ID for --asr-provider streaming")
+    browser_parser.add_argument("--asr-api-key", help="API key for --asr-provider streaming")
+    browser_parser.add_argument("--asr-language", help="Language hint for --asr-provider streaming")
     browser_parser.add_argument("--llm", action="store_true", help="enable streaming LLM responses")
     browser_parser.add_argument(
         "--llm-provider",
