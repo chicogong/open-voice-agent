@@ -941,6 +941,7 @@ h2 {
   grid-template-columns: 98px minmax(0, 1fr);
   background: #f8fafc;
 }
+.caption-line[hidden] { display: none; }
 .translation-badge {
   display: inline-block;
   white-space: nowrap;
