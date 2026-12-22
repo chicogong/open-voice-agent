@@ -301,9 +301,10 @@ function schedulePlaybackCompletionCheck(delayMs = 420) {
 function activeAccentColor() {
   const styles = getComputedStyle(document.documentElement);
   const state = document.body.dataset.voiceState;
-  if (state === "speaking") return styles.getPropertyValue("--coral").trim() || "#b9380c";
-  if (state === "thinking") return styles.getPropertyValue("--amber").trim() || "#b4690e";
-  return styles.getPropertyValue("--aqua").trim() || "#0d6e5d";
+  if (state === "speaking") return styles.getPropertyValue("--signal").trim() || "#e5481a";
+  if (state === "thinking") return styles.getPropertyValue("--trace-think").trim() || "#fbbf24";
+  if (state === "listening") return styles.getPropertyValue("--trace-listen").trim() || "#34d399";
+  return styles.getPropertyValue("--trace-idle").trim() || "#e4e4e7";
 }
 
 function drawWaveform() {
@@ -328,14 +329,9 @@ function drawWaveform() {
     const abs = Math.abs(waveform[i]);
     if (abs > energyPeak) energyPeak = abs;
   }
-  wavePhase += 0.035;
+  wavePhase += 0.032;
   const accent = activeAccentColor();
   const midY = height / 2;
-
-  const grad = drawing.createLinearGradient(0, 0, 0, height);
-  grad.addColorStop(0, `${accent}24`);
-  grad.addColorStop(0.5, `${accent}0a`);
-  grad.addColorStop(1, `${accent}24`);
 
   drawing.beginPath();
   for (let index = 0; index < waveform.length; index += 1) {
@@ -343,21 +339,18 @@ function drawWaveform() {
     const x = t * width;
     const sample = energyPeak > 0.003
       ? waveform[index]
-      : Math.sin(t * Math.PI * 5 + wavePhase) * Math.sin(t * Math.PI) * 0.065;
-    const y = midY - sample * height * 0.42;
+      : Math.sin(t * Math.PI * 6 + wavePhase) * Math.sin(t * Math.PI) * 0.045;
+    const y = midY - sample * height * 0.44;
     if (index === 0) drawing.moveTo(x, y);
     else drawing.lineTo(x, y);
   }
   drawing.strokeStyle = accent;
-  drawing.lineWidth = 2 * ratio;
+  drawing.lineWidth = 1.8 * ratio;
   drawing.lineJoin = "round";
+  drawing.shadowColor = accent;
+  drawing.shadowBlur = 6 * ratio;
   drawing.stroke();
-
-  drawing.lineTo(width, midY);
-  drawing.lineTo(0, midY);
-  drawing.closePath();
-  drawing.fillStyle = grad;
-  drawing.fill();
+  drawing.shadowBlur = 0;
 
   requestAnimationFrame(drawWaveform);
 }
