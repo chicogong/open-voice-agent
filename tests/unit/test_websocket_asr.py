@@ -240,3 +240,166 @@ def test_openai_compatible_llm_reuses_httpx_pool_and_warms_up() -> None:
         assert fake_client.is_closed is False
 
     asyncio.run(_run())
+
+
+def test_streaming_asr_config_validation_and_session_update() -> None:
+    from open_voice_agent.asr.websocket import build_openai_session_update
+
+    with pytest.raises(ValueError, match="ws:// or wss://"):
+        StreamingAsrConfig(url="http" + "://127.0.0.1:18302/ws/asr")
+    with pytest.raises(ValueError, match="unsupported streaming ASR protocol"):
+        StreamingAsrConfig(url="ws" + "://127.0.0.1:18302/ws/asr", protocol="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="sample_rate"):
+        StreamingAsrConfig(url="ws" + "://127.0.0.1:18302/ws/asr", sample_rate=0)
+    with pytest.raises(ValueError, match="timeouts"):
+        StreamingAsrConfig(url="ws" + "://127.0.0.1:18302/ws/asr", connect_timeout_s=0)
+    with pytest.raises(ValueError, match="timeouts"):
+        StreamingAsrConfig(url="ws" + "://127.0.0.1:18302/ws/asr", finish_timeout_s=-1)
+
+    minimal = build_openai_session_update(StreamingAsrConfig(url="wss" + "://example.com/v1/realtime"))
+    assert "input_audio_transcription" not in minimal["session"]
+    with_lang = build_openai_session_update(
+        StreamingAsrConfig(url="wss" + "://example.com/v1/realtime", language="en")
+    )
+    assert with_lang["session"]["input_audio_transcription"] == {"language": "en"}
+
+
+def test_parse_ws_asr_event_edge_cases() -> None:
+    from open_voice_agent.asr.websocket import parse_ws_asr_event
+
+    assert parse_ws_asr_event("openai-realtime", {"type": 123}) == (None, False, None)
+    assert parse_ws_asr_event("openai-realtime", {"type": "error", "error": {"message": "boom"}}) == (
+        None,
+        False,
+        "boom",
+    )
+    assert parse_ws_asr_event("openai-realtime", {"type": "error", "message": "oops"}) == (
+        None,
+        False,
+        "oops",
+    )
+    assert parse_ws_asr_event("openai-realtime", {"type": "error"}) == (
+        None,
+        False,
+        "streaming ASR error",
+    )
+    assert parse_ws_asr_event(
+        "openai-realtime",
+        {"type": "conversation.item.input_audio_transcription.delta", "delta": ""},
+    ) == (None, False, None)
+    assert parse_ws_asr_event(
+        "openai-realtime",
+        {"type": "conversation.item.input_audio_transcription.failed", "error": {"message": "asr fail"}},
+    ) == (None, False, "asr fail")
+    assert parse_ws_asr_event(
+        "openai-realtime",
+        {"type": "conversation.item.input_audio_transcription.failed"},
+    ) == (None, False, "transcription failed")
+    assert parse_ws_asr_event("openai-realtime", {"type": "session.created"}) == (None, False, None)
+    assert parse_ws_asr_event("json-pcm", {"type": "partial", "text": "   "}) == (None, False, None)
+    assert parse_ws_asr_event("json-pcm", {"type": "unknown"}) == (None, False, None)
+
+
+def test_ws_asr_stream_errors_timeout_and_noise_frames() -> None:
+    async def _run() -> None:
+        ws = _FakeWebSocket()
+
+        async def connector(url: str, headers: dict[str, str], timeout_s: float) -> _FakeWebSocket:
+            return ws
+
+        provider = WebSocketStreamingAsrProvider(
+            StreamingAsrConfig(
+                url="ws" + "://127.0.0.1:18302/ws/asr",
+                protocol="json-pcm",
+                finish_timeout_s=0.05,
+                extra_headers=(("X-Test", "1"),),
+            ),
+            connector=connector,
+        )
+        assert provider._build_headers()["X-Test"] == "1"
+        stream = await provider.open_stream()
+        try:
+            # Noise frames (binary, malformed JSON, non-dict JSON, unknown type) are ignored.
+            ws.incoming.put_nowait(("binary", b"\x00\x01"))
+            ws.incoming.put_nowait(("text", "{bad-json"))
+            ws.incoming.put_nowait(("text", "[1, 2, 3]"))
+            ws.push_json({"type": "noop"})
+            ws.push_json({"type": "partial", "text": "兜底文本", "utterance_id": 1})
+            upd = await stream.send_audio(_dummy_frame(0))
+            assert upd is not None and upd.text == "兜底文本"
+
+            # Finish times out cleanly and falls back to last partial text.
+            final = await stream.finish()
+            assert final is not None and final.text == "兜底文本" and final.is_final is True
+            # Second finish returns None; sending audio after finish raises.
+            assert await stream.finish() is None
+            with pytest.raises(RuntimeError, match="after finish"):
+                await stream.send_audio(_dummy_frame(1))
+        finally:
+            await stream.aclose()
+            # Double aclose & reset after close are safe no-ops.
+            await stream.aclose()
+            await stream.reset()
+            await provider.aclose()
+
+        # Server error event surfaces cleanly on finish().
+        ws2 = _FakeWebSocket()
+
+        async def connector2(url: str, headers: dict[str, str], timeout_s: float) -> _FakeWebSocket:
+            return ws2
+
+        provider2 = WebSocketStreamingAsrProvider(
+            StreamingAsrConfig(url="ws" + "://127.0.0.1:18302/ws/asr", protocol="json-pcm"),
+            connector=connector2,
+        )
+        stream2 = await provider2.open_stream()
+        try:
+            ws2.push_json({"type": "error", "error": {"message": "upstream down"}})
+            await asyncio.sleep(0.01)
+            with pytest.raises(RuntimeError, match="upstream down"):
+                await stream2.finish()
+        finally:
+            await stream2.aclose()
+
+        # Reader exception propagates cleanly.
+        class _BoomWebSocket(_FakeWebSocket):
+            async def receive(self) -> tuple[Literal["text", "binary", "close"], str | bytes]:
+                raise ConnectionError("socket reset")
+
+        ws3 = _BoomWebSocket()
+
+        async def connector3(url: str, headers: dict[str, str], timeout_s: float) -> _FakeWebSocket:
+            return ws3
+
+        provider3 = WebSocketStreamingAsrProvider(
+            StreamingAsrConfig(url="ws" + "://127.0.0.1:18302/ws/asr", protocol="json-pcm"),
+            connector=connector3,
+        )
+        stream3 = await provider3.open_stream()
+        try:
+            await asyncio.sleep(0.01)
+            with pytest.raises(RuntimeError, match="socket reset"):
+                await stream3.finish()
+        finally:
+            await stream3.aclose()
+
+        # Remote close returns last text cleanly.
+        ws4 = _FakeWebSocket()
+
+        async def connector4(url: str, headers: dict[str, str], timeout_s: float) -> _FakeWebSocket:
+            return ws4
+
+        provider4 = WebSocketStreamingAsrProvider(
+            StreamingAsrConfig(url="ws" + "://127.0.0.1:18302/ws/asr", protocol="json-pcm"),
+            connector=connector4,
+        )
+        stream4 = await provider4.open_stream()
+        try:
+            ws4.incoming.put_nowait(("close", b""))
+            closed_final = await stream4.finish()
+            assert closed_final is not None and closed_final.text == "" and closed_final.is_final is True
+        finally:
+            await stream4.aclose()
+
+    asyncio.run(_run())
+
