@@ -1,7 +1,7 @@
 # v0.2 Zero-Legacy Refactor — Verification & Real-Stack Handoff
 
 Generated: 2026-12-20  
-Repository: `/Users/haorangong/Github/voice/open-voice-agent`  
+Repository: `<workspace>/open-voice-agent`  
 Branch: `main` (base commit `ce9b352`)
 
 ## 1. Completed Scope
@@ -32,7 +32,7 @@ Branch: `main` (base commit `ce9b352`)
 - Frontend protocol & DOM E2E (`browser_outbound.py` -> `app.js` in Node.js): **PASS** (17/17 assertions + demo/error/version-mismatch/stopped/clear edge cases).
 - `ova demo` + `ova bench` (`default`, `barge-in-stress`, `fault-injection`) + `examples/custom_llm.py`: **ALL PASS**.
 
-### Real Local Neural Models Verified on `chico-mac` (`.models/`, gitignored)
+### Real Local Neural Models Verified on local Apple Silicon Mac (`.models/`, gitignored)
 - **Silero VAD v6.2.1** (`.models/silero_vad.onnx`, `sample-question.wav` 3232 ms):
   - `inference_ms`: `14.354`, `realtime_factor`: `0.004441`, `speech_frames`: `92`, `probability_p50`: `0.999946`.
 - **X-ASR 160ms streaming zh-en int8** (`.models/x-asr`, `sample-question.wav`):
@@ -47,12 +47,12 @@ Branch: `main` (base commit `ce9b352`)
 ## 3. Remaining Recorded Items (Host-Only / User Action Required)
 
 1. **Real LLM backend activation**:
-   - Local `ollama 0.32.6` is installed on `chico-mac`, but `ollama serve` is not currently running (port `11434` refused) and no cloud API keys (`OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY`) are set in the shell environment.
+   - Local `ollama 0.32.6` is installed locally, but `ollama serve` is not currently running (port `11434` refused) and no cloud API keys (`OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY`) are set in the shell environment.
    - **Option A — 100% Local Ollama** (port `8766` avoids occupied `8765`):
      ```bash
      ollama serve &
      ollama pull qwen3:4b-instruct
-     cd /Users/haorangong/Github/voice/open-voice-agent
+     cd <workspace>/open-voice-agent
      .venv/bin/ova browser --port 8766 \
        --model .models/silero_vad.onnx \
        --asr --asr-model-dir .models/x-asr \
@@ -63,7 +63,7 @@ Branch: `main` (base commit `ce9b352`)
      ```bash
      export OPENAI_API_KEY="sk-..."
      export OPENAI_BASE_URL="..." # optional for DeepSeek/Qwen/etc.
-     cd /Users/haorangong/Github/voice/open-voice-agent
+     cd <workspace>/open-voice-agent
      .venv/bin/ova browser --port 8766 \
        --model .models/silero_vad.onnx \
        --asr --asr-model-dir .models/x-asr \

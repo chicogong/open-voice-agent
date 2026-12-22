@@ -1,11 +1,11 @@
 # 行业基准测试与框架对比（Benchmarks & Framework Comparison）
 
-> 本文基于 **2026 年 12 月** 在本机 Apple Silicon (`chico-mac`) 上的**真实 4 模型零 Mock 浏览器端到端实测**，以及 **2026 年主流开源框架与云端语音 Agent 平台的公开评测数据**，客观定位 `open-voice-agent` 当前的工程体验、短板与演进路径。
+> 本文基于 **2026 年 12 月** 在本机 Apple Silicon (local Apple Silicon Mac) 上的**真实 4 模型零 Mock 浏览器端到端实测**，以及 **2026 年主流开源框架与云端语音 Agent 平台的公开评测数据**，客观定位 `open-voice-agent` 当前的工程体验、短板与演进路径。
 
 ## 1. 本机真实 4 模型端到端实测（Zero-Mock Real Browser Benchmark）
 
 ### 测试环境与模型栈
-- **硬件**：Apple Silicon Mac (`chico-mac`)，纯本地 CPU/Metal 推理，**音频不离端，零云端 API 调用**
+- **硬件**：Apple Silicon Mac (local Apple Silicon Mac)，纯本地 CPU/Metal 推理，**音频不离端，零云端 API 调用**
 - **模型栈**：
   - **VAD**：Silero VAD v6.2.1 (`silero_vad.onnx`, 16 kHz / 32 ms 帧)
   - **ASR**：X-ASR 160 ms 流式 int8 (`sherpa-onnx`)
@@ -70,8 +70,8 @@
 | **Pipecat**（自托管 + 云端模型） | 自托管编排 + 云端 API | `750 – 950 ms`（优化级联）<br>`1.97 s`（Cekura v1 均值） | Evalgent (Dec 2026) / Cekura v1 (Oct 2026) |
 | **LiveKit Agents**（自托管 + 云端模型） | 自托管房间/Worker + 云端 API | `750 – 950 ms`（优化级联）<br>`2.59 s`（Cekura v1 均值） | Evalgent (Dec 2026) / Cekura v1 (Oct 2026) |
 | **Retell / Vapi** | 全托管云端 | `2.21 s` / `3.08 s`（Cekura v1 均值） | Cekura v1 (Oct 2026) |
-| **`open-voice-agent`（本机全离线）** | **100% 本机 CPU/Metal，\$0/min** | **`1,574 ms`**（实测 `playback_start_ms`） | **`chico-mac` 真实 Chromium 实测 (2026-12)** |
-| **`open-voice-agent` + `cosyvoice-turbo` (L20)** | **本机 Ollama + 自建 L20 `faster-cosyvoice` WS** | **`692.0 ms` P50**（`875.0 ms` P95，12 轮实测） | **`chico-mac` + L20 隧道零 Mock `ova bench` 实测 (2026-12-22)** |
+| **`open-voice-agent`（本机全离线）** | **100% 本机 CPU/Metal，\$0/min** | **`1,574 ms`**（实测 `playback_start_ms`） | **local Apple Silicon Mac 真实 Chromium 实测 (2026-12)** |
+| **`open-voice-agent` + `cosyvoice-turbo` (L20)** | **本机 Ollama + 自建 L20 `faster-cosyvoice` WS** | **`692.0 ms` P50**（`875.0 ms` P95，12 轮实测） | **local Apple Silicon Mac + L20 隧道零 Mock `ova bench` 实测 (2026-12-22)** |
 
 > **关键结论**：在 **\$0/min、100% 本地离线** 约束下，Kokoro CPU 基线为 `1,574 ms`（已优于 Cekura v1 实测的默认 Pipecat `1.97 s`、LiveKit `2.59 s`、Retell `2.21 s`、Vapi `3.08 s`），而把 TTS 替换为自建 **L20 `cosyvoice-turbo` (`faster-cosyvoice`) + `WebSocketStreamingTTSProvider`** 后，真实零 Mock 端到端首音 **P50 直接打穿至 `692.0 ms`（`-56.0%` / `-882.2 ms`）**，跨入 `500–800 ms` 真人感对话区间，且运行时调度自身开销仍保持 `< 30 ms`。
 

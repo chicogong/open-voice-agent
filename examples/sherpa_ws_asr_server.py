@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dual-protocol sherpa-onnx streaming ASR WebSocket server (for l40:18302).
+"""Dual-protocol sherpa-onnx streaming ASR WebSocket server (self-hosted).
 
 Exposes two WebSocket endpoints on the same server with zero GPU VRAM usage:
 1. ``/v1/realtime`` (``?intent=transcription``): Standard OpenAI Realtime

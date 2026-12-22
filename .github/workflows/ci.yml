@@ -43,6 +43,9 @@ jobs:
       - name: Check documentation links
         run: uv run python scripts/check_docs.py
 
+      - name: Privacy and secret leak audit
+        run: uv run python scripts/audit_privacy.py
+
       - name: Type check
         run: uv run mypy src examples
 

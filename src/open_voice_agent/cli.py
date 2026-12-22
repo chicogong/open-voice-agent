@@ -301,6 +301,76 @@ def main() -> None:
         print(rendered, end="")
         if not summary.passed:
             raise SystemExit(1)
+    elif args.command == "kb":
+        from open_voice_agent.knowledge import SqliteKnowledgeBase
+
+        kb = SqliteKnowledgeBase(args.db)
+        try:
+            if args.kb_command == "index":
+                added = kb.add_directory(args.directory)
+                print(json.dumps({"indexed_chunks": added, "db": str(args.db)}, ensure_ascii=False))
+            elif args.kb_command == "search":
+                hits = kb.search_sync(args.query, top_k=args.top_k)
+                print(
+                    json.dumps(
+                        [{"title": h.title, "source": h.source, "content": h.content} for h in hits],
+                        ensure_ascii=False,
+                    )
+                )
+        finally:
+            kb.close()
+    elif args.command == "memory":
+        from open_voice_agent.memory import SqliteMemoryStore
+
+        mem = SqliteMemoryStore(args.db)
+        try:
+            if args.memory_command == "add":
+                mem.remember_sync(args.key, args.value, category=args.category, ttl_s=args.ttl)
+                print(json.dumps({"saved": True, "key": args.key, "value": args.value}, ensure_ascii=False))
+            elif args.memory_command == "list":
+                facts = mem.list_sync()
+                print(
+                    json.dumps(
+                        [
+                            {"key": f.key, "value": f.value, "category": f.category, "source": f.source}
+                            for f in facts
+                        ],
+                        ensure_ascii=False,
+                    )
+                )
+            elif args.memory_command == "forget":
+                removed = mem.forget_sync(args.key)
+                print(json.dumps({"forgotten": removed, "key": args.key}, ensure_ascii=False))
+        finally:
+            mem.close()
+    elif args.command == "interpret":
+        from open_voice_agent.interpreter import SimultaneousTranslator
+        from open_voice_agent.llm.openai_compat import OpenAICompatibleLlm
+
+        llm = OpenAICompatibleLlm.from_env(
+            model=args.llm_model,
+            base_url=args.llm_base_url,
+            api_key=args.llm_api_key,
+        )
+
+        async def _run_interp() -> None:
+            tr = SimultaneousTranslator(llm, source_lang=args.source_lang, target_lang=args.target_lang)
+            upd = await tr.translate_text(args.text, is_partial=False)
+            await llm.aclose()
+            print(
+                json.dumps(
+                    {
+                        "source_lang": upd.source_lang,
+                        "target_lang": upd.target_lang,
+                        "source_text": upd.source_text,
+                        "translated_text": upd.translated_text,
+                        "latency_ms": upd.latency_ms,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
+        asyncio.run(_run_interp())
 
 
 if __name__ == "__main__":
