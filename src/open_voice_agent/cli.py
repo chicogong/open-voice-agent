@@ -31,7 +31,10 @@ from open_voice_agent.evaluation import (
     ScenarioBenchmarkConfig,
     format_benchmark_json,
     format_benchmark_markdown,
+    format_four_way_json,
+    format_four_way_markdown,
     load_replay_manifest,
+    run_four_way_benchmark,
     run_scenario_benchmark,
     verify_replay_audio,
 )
@@ -286,8 +289,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bench_parser.add_argument(
         "--suite",
-        choices=("default", "barge-in-stress", "fault-injection"),
+        choices=("default", "barge-in-stress", "barge-in-800ms", "fault-injection"),
         default="default",
+    )
+    bench_parser.add_argument(
+        "--four-way",
+        action="store_true",
+        help="run neutral 4-way architecture comparison (local, overseas, cn-cloud, native-s2s)",
     )
     bench_parser.add_argument("--runs", type=int, default=3)
     bench_parser.add_argument(
@@ -779,6 +787,22 @@ def main() -> None:
     elif args.command == "replay" and args.replay_command == "check":
         print(json.dumps(run_replay_manifest_check(args.manifest), ensure_ascii=False, indent=2))
     elif args.command == "bench":
+        if args.four_way:
+            matrix = asyncio.run(
+                run_four_way_benchmark(
+                    suite=args.suite if args.suite != "default" else "barge-in-800ms",
+                    runs=args.runs,
+                    turn_engine=args.turn_engine,
+                )
+            )
+            rendered = format_four_way_json(matrix) if args.json else format_four_way_markdown(matrix)
+            if args.output is not None:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(rendered, encoding="utf-8")
+            print(rendered, end="")
+            if not matrix.passed:
+                raise SystemExit(1)
+            return
         config = ScenarioBenchmarkConfig(
             suite=args.suite,
             runs=args.runs,

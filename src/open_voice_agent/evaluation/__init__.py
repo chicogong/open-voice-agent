@@ -13,12 +13,18 @@ from open_voice_agent.evaluation.replay_manifest import (
     verify_replay_audio,
 )
 from open_voice_agent.evaluation.scenario_benchmark import (
+    DEFAULT_FOUR_WAY_PROFILES,
+    FourWayBenchmarkSummary,
+    FourWayProfile,
     PercentileStats,
     ScenarioBenchmarkConfig,
     ScenarioBenchmarkSummary,
     build_scenario_suite,
     format_benchmark_json,
     format_benchmark_markdown,
+    format_four_way_json,
+    format_four_way_markdown,
+    run_four_way_benchmark,
     run_scenario_benchmark,
 )
 from open_voice_agent.evaluation.vad_metrics import (
@@ -28,8 +34,11 @@ from open_voice_agent.evaluation.vad_metrics import (
 )
 
 __all__ = [
+    "DEFAULT_FOUR_WAY_PROFILES",
     "REPLAY_MANIFEST_SCHEMA_VERSION",
     "CorpusMetadata",
+    "FourWayBenchmarkSummary",
+    "FourWayProfile",
     "PercentileStats",
     "ReplayAudioSource",
     "ReplayCase",
@@ -44,7 +53,10 @@ __all__ = [
     "evaluate_vad_segments",
     "format_benchmark_json",
     "format_benchmark_markdown",
+    "format_four_way_json",
+    "format_four_way_markdown",
     "load_replay_manifest",
+    "run_four_way_benchmark",
     "run_scenario_benchmark",
     "summarize_vad_quality",
     "verify_replay_audio",

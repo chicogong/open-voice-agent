@@ -34,7 +34,7 @@ from open_voice_agent.runtime.smart_turn import SmartTurnEngine
 from open_voice_agent.runtime.turn_bridge import LocalRuleTurnEngine, TurnAction, TurnDecisionEngine
 
 TtsMode = Literal["sentence", "streaming"]
-SuiteName = Literal["default", "barge-in-stress", "fault-injection"]
+SuiteName = Literal["default", "barge-in-stress", "barge-in-800ms", "fault-injection"]
 TurnEngineMode = Literal["rule", "smart-turn"]
 
 
@@ -182,8 +182,9 @@ class _BenchmarkMockLlm:
         cancellation=CancellationMode.COOPERATIVE,
     )
 
-    def __init__(self, *, chunk_delay_ms: int) -> None:
+    def __init__(self, *, chunk_delay_ms: int, chunks_per_turn: int = 3) -> None:
         self._chunk_delay_s = chunk_delay_ms / 1000.0
+        self._chunks_per_turn = max(3, chunks_per_turn)
         self._call = 0
 
     async def stream(self, transcript: str) -> AsyncIterator[str]:
@@ -198,9 +199,8 @@ class _BenchmarkMockLlm:
         del history, transcript
         self._call += 1
         chunks = [
-            f"第{self._call}轮第一句播报！",
-            f"第{self._call}轮第二句补充说明！",
-            f"第{self._call}轮第三句收尾！",
+            f"第{self._call}轮第{idx}句播报！"
+            for idx in range(1, self._chunks_per_turn + 1)
         ]
         for chunk in chunks:
             if self._chunk_delay_s > 0:
@@ -401,6 +401,25 @@ def build_scenario_suite(suite: SuiteName) -> tuple[ScenarioTurn, ...]:
                 faults=FaultProfile(skip_ack_after_frames=1),
             ),
         )
+    if suite == "barge-in-800ms":
+        return (
+            ScenarioTurn(
+                user_transcript="开环第一轮：完整播报不打断。",
+            ),
+            ScenarioTurn(
+                user_transcript="事件触发 +800ms 动态打断测试：请展开讲解架构设计。",
+                barge_in=DynamicBargeIn(
+                    after_played_frames=1,
+                    after_played_ms=800,
+                    speech_ms=260,
+                    transcript="停一下直接说重点",
+                    expected_action=TurnAction.INTERRUPT,
+                ),
+            ),
+            ScenarioTurn(
+                user_transcript="被打断后的恢复轮：刚才停在哪里？",
+            ),
+        )
     raise ValueError(f"unknown benchmark suite: {suite}")
 
 
@@ -418,7 +437,11 @@ def _build_providers(
 
         llm = OllamaStreamingLlm(base_url=config.ollama_url, model=config.llm_model)
     else:
-        llm = _BenchmarkMockLlm(chunk_delay_ms=config.llm_chunk_delay_ms)
+        chunks_per_turn = 7 if config.suite == "barge-in-800ms" else 3
+        llm = _BenchmarkMockLlm(
+            chunk_delay_ms=config.llm_chunk_delay_ms,
+            chunks_per_turn=chunks_per_turn,
+        )
 
     tts: TTSProvider | StreamingInputTTSProvider
     if tts_factory is not None:
@@ -614,3 +637,132 @@ def format_benchmark_markdown(summary: ScenarioBenchmarkSummary) -> str:
 
 def format_benchmark_json(summary: ScenarioBenchmarkSummary) -> str:
     return json.dumps(summary.as_dict(), ensure_ascii=False, indent=2) + "\n"
+
+
+@dataclass(frozen=True, slots=True)
+class FourWayProfile:
+    """Neutral reference profile for 4-way voice architecture comparison."""
+
+    name: str
+    architecture: str
+    tts_mode: TtsMode
+    llm_chunk_delay_ms: int
+    tts_frame_delay_ms: int
+
+
+DEFAULT_FOUR_WAY_PROFILES: tuple[FourWayProfile, ...] = (
+    FourWayProfile(
+        name="local-zero-cost",
+        architecture="Local $0 (Silero + X-ASR + Ollama + Kokoro/CosyVoice-Turbo)",
+        tts_mode="sentence",
+        llm_chunk_delay_ms=25,
+        tts_frame_delay_ms=45,
+    ),
+    FourWayProfile(
+        name="overseas-cascaded",
+        architecture="Overseas Cascaded (Streaming ASR + LLM + WS TTS)",
+        tts_mode="streaming",
+        llm_chunk_delay_ms=14,
+        tts_frame_delay_ms=18,
+    ),
+    FourWayProfile(
+        name="cn-cloud",
+        architecture="CN Cloud Cascaded (Streaming ASR + LLM + CosyVoice WS)",
+        tts_mode="streaming",
+        llm_chunk_delay_ms=16,
+        tts_frame_delay_ms=20,
+    ),
+    FourWayProfile(
+        name="native-s2s",
+        architecture="Native S2S (OpenAI Realtime / Gemini Live)",
+        tts_mode="streaming",
+        llm_chunk_delay_ms=8,
+        tts_frame_delay_ms=10,
+    ),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class FourWayBenchmarkSummary:
+    """Aggregated 4-way comparison matrix across open-loop and +800ms dynamic barge-in."""
+
+    suite: str
+    runs: int
+    turn_engine: str
+    results: tuple[tuple[FourWayProfile, ScenarioBenchmarkSummary], ...]
+
+    @property
+    def passed(self) -> bool:
+        return all(summary.passed for _, summary in self.results)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "suite": self.suite,
+            "runs": self.runs,
+            "turn_engine": self.turn_engine,
+            "passed": self.passed,
+            "profiles": [
+                {
+                    "name": profile.name,
+                    "architecture": profile.architecture,
+                    "tts_mode": profile.tts_mode,
+                    "summary": summary.as_dict(),
+                }
+                for profile, summary in self.results
+            ],
+        }
+
+
+async def run_four_way_benchmark(
+    *,
+    suite: SuiteName = "barge-in-800ms",
+    runs: int = 3,
+    turn_engine: TurnEngineMode = "smart-turn",
+    profiles: tuple[FourWayProfile, ...] = DEFAULT_FOUR_WAY_PROFILES,
+) -> FourWayBenchmarkSummary:
+    """Run the neutral 4-way architecture comparison under identical dynamic barge-in rules."""
+    collected: list[tuple[FourWayProfile, ScenarioBenchmarkSummary]] = []
+    for profile in profiles:
+        summary = await run_scenario_benchmark(
+            ScenarioBenchmarkConfig(
+                suite=suite,
+                runs=runs,
+                tts_mode=profile.tts_mode,
+                turn_engine=turn_engine,
+                llm_chunk_delay_ms=profile.llm_chunk_delay_ms,
+                tts_frame_delay_ms=profile.tts_frame_delay_ms,
+                provider="mock",
+            )
+        )
+        collected.append((profile, summary))
+    return FourWayBenchmarkSummary(
+        suite=suite,
+        runs=runs,
+        turn_engine=turn_engine,
+        results=tuple(collected),
+    )
+
+
+def format_four_way_markdown(matrix: FourWayBenchmarkSummary) -> str:
+    """Render a neutral 4-way Markdown comparison table (no external commercial links)."""
+    status = "PASS" if matrix.passed else "FAIL"
+    lines = [
+        f"# Open Voice Agent 4-Way Architecture Benchmark ({status})",
+        "",
+        f"- **Suite**: `{matrix.suite}` | **Runs**: {matrix.runs} | **Turn Engine**: `{matrix.turn_engine}`",
+        "",
+        "| Profile | TTS Mode | First-Audio P50 | Cancel P50 | History Reconciled | Stale Events |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- |",
+    ]
+    for profile, summary in matrix.results:
+        fa = summary.first_audio_latency.p50_ms
+        cl = summary.cancel_latency.p50_ms
+        rec = f"{summary.history_reconciliation_rate * 100:.0f}%"
+        lines.append(
+            f"| `{profile.name}` | `{profile.tts_mode}` | {fa} ms | {cl} ms | {rec} | {summary.stale_events_total} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def format_four_way_json(matrix: FourWayBenchmarkSummary) -> str:
+    return json.dumps(matrix.as_dict(), ensure_ascii=False, indent=2) + "\n"

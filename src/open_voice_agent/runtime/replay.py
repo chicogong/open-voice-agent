@@ -101,12 +101,15 @@ class DynamicBargeIn:
     transcript: str = ""
     echo_likely: bool = False
     expected_action: TurnAction | None = None
+    after_played_ms: int | None = None
 
     def __post_init__(self) -> None:
         if self.after_played_frames < 0:
             raise ValueError("after_played_frames must be non-negative")
         if self.speech_ms < 0:
             raise ValueError("speech_ms must be non-negative")
+        if self.after_played_ms is not None and self.after_played_ms < 0:
+            raise ValueError("after_played_ms must be non-negative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +165,7 @@ class SessionScenarioRunner:
             cancel_latency_ms: float | None = None
             barge_in_fired = False
             acked_frames = 0
+            acked_played_ms = 0
             ack_cursor = 0 if self._audio_sink is None else len(self._audio_sink)
 
             turn_id = await self._session.start_turn(step.user_transcript)
@@ -183,11 +187,20 @@ class SessionScenarioRunner:
                                 await self._session.acknowledge_playback_started(turn_id, frame.frame_id)
                                 await self._session.acknowledge_played(turn_id, frame.frame_id)
                                 acked_frames += 1
+                                acked_played_ms += frame.duration_ms
 
+                        ms_ready = (
+                            step.barge_in is not None
+                            and (
+                                step.barge_in.after_played_ms is None
+                                or acked_played_ms >= step.barge_in.after_played_ms
+                            )
+                        )
                         if (
                             step.barge_in is not None
                             and not barge_in_fired
                             and acked_frames >= step.barge_in.after_played_frames
+                            and ms_ready
                         ):
                             barge_in_fired = True
                             t0_ns = monotonic_ns()
