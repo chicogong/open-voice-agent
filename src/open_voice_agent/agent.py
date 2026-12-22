@@ -7,8 +7,10 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from open_voice_agent.knowledge import KnowledgeRetriever
 from open_voice_agent.llm.ollama import DEFAULT_SYSTEM_PROMPT, OllamaStreamingLlm
 from open_voice_agent.llm.openai_compat import OpenAICompatibleLlm
+from open_voice_agent.memory import MemoryStore
 from open_voice_agent.runtime.agent_session import AgentSession
 from open_voice_agent.runtime.audio import AudioFrame
 from open_voice_agent.runtime.config import AgentProviders, AgentSessionConfig, TurnPolicy
@@ -61,12 +63,16 @@ class VoiceAgent:
         own_providers: bool = False,
         conversation_history_turns: int = 6,
         tools: Sequence[ToolDefinition] = (),
+        knowledge: KnowledgeRetriever | None = None,
+        memory: MemoryStore | None = None,
         on_event: EventCallback | None = None,
         on_audio: AudioCallback | None = None,
     ) -> None:
         self._asr = asr
         self._llm = llm
         self._tts = tts
+        self.knowledge = knowledge
+        self.memory = memory
         self._smart_turn = smart_turn
         self._turn_engine = turn_engine or (LocalRuleTurnEngine() if smart_turn else None)
         self._on_event = on_event
@@ -101,6 +107,8 @@ class VoiceAgent:
             emit_audio=_handle_audio if tts is not None else None,
             turn_engine=self._turn_engine,
             tools=tools,
+            knowledge=knowledge,
+            memory=memory,
         )
 
     @classmethod
@@ -110,6 +118,8 @@ class VoiceAgent:
         session_id: str = "voice-agent-mock",
         smart_turn: bool = True,
         tools: Sequence[ToolDefinition] = (),
+        knowledge: KnowledgeRetriever | None = None,
+        memory: MemoryStore | None = None,
         on_event: EventCallback | None = None,
         on_audio: AudioCallback | None = None,
     ) -> VoiceAgent:
@@ -125,6 +135,8 @@ class VoiceAgent:
             smart_turn=smart_turn,
             own_providers=True,
             tools=tools,
+            knowledge=knowledge,
+            memory=memory,
             on_event=on_event,
             on_audio=on_audio,
         )
@@ -141,6 +153,8 @@ class VoiceAgent:
         tts: TTSProvider | StreamingInputTTSProvider | None = None,
         smart_turn: bool = True,
         tools: Sequence[ToolDefinition] = (),
+        knowledge: KnowledgeRetriever | None = None,
+        memory: MemoryStore | None = None,
         on_event: EventCallback | None = None,
         on_audio: AudioCallback | None = None,
     ) -> VoiceAgent:
@@ -162,6 +176,8 @@ class VoiceAgent:
             smart_turn=smart_turn,
             own_providers=True,
             tools=tools,
+            knowledge=knowledge,
+            memory=memory,
             on_event=on_event,
             on_audio=on_audio,
         )
