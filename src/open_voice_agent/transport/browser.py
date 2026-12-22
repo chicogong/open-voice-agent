@@ -19,6 +19,7 @@ from open_voice_agent.asr.model import (
     StreamingAsrProvider,
     ThreadedAsyncAsrAdapter,
 )
+from open_voice_agent.interpreter import SimultaneousTranslator
 from open_voice_agent.knowledge import (
     HttpKnowledgeRetriever,
     KnowledgeRetriever,
@@ -34,11 +35,14 @@ from open_voice_agent.protocol import (
     BrowserProtocolError,
     BrowserServerMessage,
     ErrorMessage,
+    InterruptMessage,
     PlaybackAckMessage,
     PlaybackStartedMessage,
+    SetModeMessage,
     SetPersonaMessage,
     StopMessage,
     TranscriptMessage,
+    TranslationMessage,
     parse_control_message,
     parse_hello_message,
     session_event_to_browser_message,
@@ -138,6 +142,10 @@ def create_browser_app(
     tools: Sequence[ToolDefinition] = (),
     mcp_urls: Sequence[str] = (),
     turn_policy: TurnPolicy | None = None,
+    vad_profile: str = "responsive",
+    mode: str = "conversation",
+    source_lang: str = "zh-CN",
+    target_lang: str = "en-US",
 ) -> Any:
     """Create an aiohttp app without importing aiohttp in base installations."""
     try:
@@ -220,6 +228,12 @@ def create_browser_app(
             payload["memory"] = True
         if active_tools:
             payload["tools"] = [t.name for t in active_tools]
+        if vad_profile != "responsive":
+            payload["vad_profile"] = vad_profile
+        if mode == "interpreter":
+            payload["session_mode"] = mode
+            payload["source_lang"] = source_lang
+            payload["target_lang"] = target_lang
         return web.json_response(payload)
 
     async def personas(_: Any) -> Any:
@@ -251,7 +265,16 @@ def create_browser_app(
             knowledge_enabled=knowledge is not None,
             memory_enabled=memory is not None,
             tool_names=tuple(t.name for t in active_tools),
+            vad_profile=vad_profile,
+            mode=mode,
         )
+        active_mode = mode
+        translator = (
+            SimultaneousTranslator(session_llm, source_lang=source_lang, target_lang=target_lang)
+            if session_llm is not None
+            else None
+        )
+        pre_translate_task: asyncio.Task[None] | None = None
         send_lock = asyncio.Lock()
         speech_start_ns: int | None = None
         speech_end_ns: int | None = None
@@ -325,13 +348,23 @@ def create_browser_app(
         )
         deferred_barge_in_frames: list[PcmFrame] | None = None
 
+        async def cancel_pre_translate() -> None:
+            nonlocal pre_translate_task
+            if pre_translate_task is not None and not pre_translate_task.done():
+                pre_translate_task.cancel()
+                try:
+                    await pre_translate_task
+                except BaseException:
+                    pass
+            pre_translate_task = None
+
         async def emit_transcript(
             transcript: SessionTranscript,
             *,
             at_ms: int,
             observed_ns: int,
         ) -> None:
-            nonlocal speech_start_ns, speech_end_ns
+            nonlocal speech_start_ns, speech_end_ns, pre_translate_task
             await emit(
                 TranscriptMessage(
                     utterance_id=transcript.utterance_id,
@@ -340,6 +373,46 @@ def create_browser_app(
                     at_ms=at_ms,
                 )
             )
+            if active_mode == "interpreter" and translator is not None and transcript.text.strip():
+                if not transcript.is_final:
+                    await cancel_pre_translate()
+
+                    async def _run_pre() -> None:
+                        upd = await translator.pre_translate(transcript.text)
+                        if upd is not None:
+                            await emit(
+                                TranslationMessage(
+                                    utterance_id=transcript.utterance_id,
+                                    source_lang=upd.source_lang,
+                                    target_lang=upd.target_lang,
+                                    source_text=upd.source_text,
+                                    translated_text=upd.translated_text,
+                                    is_final=False,
+                                    is_pre_translation=True,
+                                    latency_ms=upd.latency_ms,
+                                )
+                            )
+
+                    pre_translate_task = asyncio.create_task(_run_pre())
+                    return
+                await cancel_pre_translate()
+                committed = await translator.commit_and_translate(transcript.text, force_final=True)
+                for upd in committed:
+                    await emit(
+                        TranslationMessage(
+                            utterance_id=transcript.utterance_id,
+                            source_lang=upd.source_lang,
+                            target_lang=upd.target_lang,
+                            source_text=upd.source_text,
+                            translated_text=upd.translated_text,
+                            is_final=True,
+                            is_pre_translation=False,
+                            latency_ms=upd.latency_ms,
+                        )
+                    )
+                speech_start_ns = None
+                speech_end_ns = None
+                return
             if (
                 agent_session is not None
                 and session_llm is not None
@@ -366,9 +439,12 @@ def create_browser_app(
                     speech_end_ns = None
                     if agent_session is not None:
                         if turn_engine_factory is not None and agent_session.is_assistant_speaking:
+                            snr_db = response.message.energy_dbfs - response.message.noise_floor_dbfs
+                            echo_likely = response.message.probability < 0.72 or snr_db < 14.0
                             directive = await agent_session.evaluate_turn(
                                 now_ms=response.at_ms,
                                 speech_active=True,
+                                echo_likely=echo_likely,
                             )
                             if directive.action is not TurnAction.INTERRUPT:
                                 deferred_barge_in_frames = list(response.pre_roll)
@@ -496,6 +572,27 @@ def create_browser_app(
                                     await socket.send_json(
                                         {"type": "persona_updated", "persona": updated.as_public_dict()}
                                     )
+                        elif isinstance(control, SetModeMessage):
+                            active_mode = control.mode
+                            if translator is not None:
+                                translator.configure(
+                                    source_lang=control.source_lang,
+                                    target_lang=control.target_lang,
+                                )
+                            async with send_lock:
+                                if not socket.closed:
+                                    await socket.send_json(
+                                        {
+                                            "type": "mode_updated",
+                                            "mode": active_mode,
+                                            "source_lang": translator.source_lang if translator else source_lang,
+                                            "target_lang": translator.target_lang if translator else target_lang,
+                                        }
+                                    )
+                        elif isinstance(control, InterruptMessage):
+                            await cancel_pre_translate()
+                            if agent_session is not None:
+                                await agent_session.interrupt(reason="manual_interrupt")
                         elif agent_session is None:
                             raise BrowserProtocolError(
                                 "feature_unavailable", "playback controls require an active LLM/TTS pipeline"
@@ -531,6 +628,7 @@ def create_browser_app(
                 elif message.type is WSMsgType.ERROR:
                     break
         finally:
+            await cancel_pre_translate()
             if agent_session is not None:
                 await agent_session.close()
             if session.started:
@@ -693,6 +791,10 @@ def run_browser_server(config: BrowserServerConfig) -> None:
             memory=memory,
             mcp_urls=config.mcp_urls,
             turn_policy=turn_policy,
+            vad_profile=config.vad_profile,
+            mode=config.mode,
+            source_lang=config.source_lang,
+            target_lang=config.target_lang,
         ),
         host=config.host,
         port=config.port,

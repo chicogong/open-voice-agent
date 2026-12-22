@@ -3,7 +3,17 @@ const elements = {
   sample: document.querySelector("#sampleButton"),
   audioInput: document.querySelector("#audioInput"),
   stop: document.querySelector("#stopButton"),
+  interrupt: document.querySelector("#interruptButton"),
   clear: document.querySelector("#clearButton"),
+  modeConversation: document.querySelector("#modeConversation"),
+  modeInterpreter: document.querySelector("#modeInterpreter"),
+  langPairWrap: document.querySelector("#langPairWrap"),
+  langPairSelect: document.querySelector("#langPairSelect"),
+  translationRow: document.querySelector("#translationCaptionRow"),
+  translationBadge: document.querySelector("#translationBadge"),
+  liveTranslation: document.querySelector("#liveTranslation"),
+  vadProfileBadge: document.querySelector("#vadProfileBadge"),
+  noiseFloor: document.querySelector("#noiseFloor"),
   connection: document.querySelector(".connection"),
   connectionStatus: document.querySelector("#connectionStatus"),
   stateKicker: document.querySelector("#stateKicker"),
@@ -172,7 +182,57 @@ function clipText(value, maxLen = 140) {
   return str.length > maxLen ? `${str.slice(0, maxLen)}…` : str;
 }
 
-function updateCapabilityStatuses({ knowledge, memory, tools }) {
+let activeMode = "conversation";
+let sourceLang = "zh-CN";
+let targetLang = "en-US";
+
+function applyModeUi(mode, nextSrc, nextDst) {
+  activeMode = mode === "interpreter" ? "interpreter" : "conversation";
+  if (nextSrc) sourceLang = nextSrc;
+  if (nextDst) targetLang = nextDst;
+  const isInterp = activeMode === "interpreter";
+  document.body.dataset.sessionMode = activeMode;
+  elements.modeConversation?.classList.toggle("active", !isInterp);
+  elements.modeConversation?.setAttribute("aria-selected", !isInterp ? "true" : "false");
+  elements.modeInterpreter?.classList.toggle("active", isInterp);
+  elements.modeInterpreter?.setAttribute("aria-selected", isInterp ? "true" : "false");
+  if (elements.langPairWrap) elements.langPairWrap.hidden = !isInterp;
+  if (elements.translationRow) elements.translationRow.hidden = !isInterp;
+  if (elements.langPairSelect) {
+    const val = `${sourceLang}|${targetLang}`;
+    if (Array.from(elements.langPairSelect.options).some((opt) => opt.value === val)) {
+      elements.langPairSelect.value = val;
+    }
+  }
+}
+
+function sendSetMode(mode) {
+  if (elements.langPairSelect) {
+    const [src, dst] = elements.langPairSelect.value.split("|");
+    sourceLang = src || sourceLang;
+    targetLang = dst || targetLang;
+  }
+  applyModeUi(mode, sourceLang, targetLang);
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "set_mode", mode: activeMode, source_lang: sourceLang, target_lang: targetLang }));
+  }
+  appendSafeEvent("event-start", "MODE", activeMode === "interpreter" ? "已切换同声传译" : "已切换对话模式", activeMode === "interpreter" ? `${sourceLang} → ${targetLang}` : "全双工可打断对话");
+}
+
+function sendManualInterrupt() {
+  cancelAllPlayback();
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "interrupt" }));
+  }
+  appendSafeEvent("event-bargein", "MANUAL", "手动打断", "已清空当前播放与生成");
+}
+
+function updateCapabilityStatuses({ knowledge, memory, tools, vadProfile, mode, srcLang, dstLang }) {
+  if (elements.vadProfileBadge && vadProfile) {
+    elements.vadProfileBadge.textContent = `VAD · ${vadProfile}`;
+    elements.vadProfileBadge.classList.toggle("enabled", vadProfile !== "responsive");
+  }
+  if (mode) applyModeUi(mode, srcLang, dstLang);
   if (elements.knowledgeStatus && typeof knowledge === "boolean") {
     elements.knowledgeStatus.textContent = knowledge ? "RAG 已启用" : "RAG 未启用";
     elements.knowledgeStatus.classList.toggle("enabled", knowledge);
@@ -198,6 +258,10 @@ async function loadHealth() {
       knowledge: Boolean(data.knowledge),
       memory: Boolean(data.memory),
       tools: Array.isArray(data.tools) ? data.tools : [],
+      vadProfile: typeof data.vad_profile === "string" ? data.vad_profile : "responsive",
+      mode: typeof data.session_mode === "string" ? data.session_mode : undefined,
+      srcLang: typeof data.source_lang === "string" ? data.source_lang : undefined,
+      dstLang: typeof data.target_lang === "string" ? data.target_lang : undefined,
     });
   } catch (_) {
     // Non-fatal; ready message will also update capability pills.
@@ -344,6 +408,7 @@ function refreshInputControls() {
   elements.sample.disabled = connected ? !canInject : false;
   elements.audioInput.disabled = connected ? !canInject : false;
   elements.stop.disabled = !connected || stopping;
+  if (elements.interrupt) elements.interrupt.disabled = !connected || stopping;
 }
 
 function clearPlaybackFinishTimer() {
@@ -458,6 +523,9 @@ function addEvent(message) {
   const label = message.event === "speech_start" ? "检测到说话" : "检测到停顿";
   item.innerHTML = `<time>${seconds}s</time><strong>${label}</strong><span>p=${message.probability.toFixed(3)} · ${message.energy_dbfs.toFixed(1)} dBFS</span>`;
   elements.events.prepend(item);
+  if (elements.noiseFloor && Number.isFinite(message.noise_floor_dbfs)) {
+    elements.noiseFloor.textContent = `${message.noise_floor_dbfs.toFixed(1)} dBFS`;
+  }
   setVoiceState(message.event === "speech_start" ? "listening" : "thinking", message.event === "speech_start" ? "正在听你说" : "正在理解");
 }
 
@@ -569,6 +637,8 @@ function handleServerMessage(message) {
       knowledge: message.knowledge ? Boolean(message.knowledge.enabled) : undefined,
       memory: message.memory ? Boolean(message.memory.enabled) : undefined,
       tools: Array.isArray(message.tools) ? message.tools : undefined,
+      vadProfile: typeof message.vad_profile === "string" ? message.vad_profile : undefined,
+      mode: typeof message.mode === "string" ? message.mode : undefined,
     });
     elements.liveAssistant.textContent = message.llm.enabled
       ? activePersona.greeting
@@ -576,6 +646,24 @@ function handleServerMessage(message) {
     if (capture && mute) capture.connect(mute).connect(context.destination);
   } else if (message.type === "persona_updated" && message.persona) {
     updatePersonaUi(message.persona, { resetGreeting: true });
+  } else if (message.type === "mode_updated") {
+    applyModeUi(message.mode, message.source_lang, message.target_lang);
+  } else if (message.type === "translation") {
+    if (activeMode !== "interpreter") applyModeUi("interpreter", message.source_lang, message.target_lang);
+    const isPre = Boolean(message.is_pre_translation);
+    const latency = Number.isFinite(message.latency_ms) ? `${Math.round(message.latency_ms)} ms` : "";
+    if (elements.liveTranslation) elements.liveTranslation.textContent = message.translated_text || "—";
+    if (elements.translationBadge) {
+      elements.translationBadge.textContent = isPre ? `预译中 ${latency}`.trim() : `已定稿 ${latency}`.trim();
+      elements.translationBadge.classList.toggle("is-pre", isPre);
+      elements.translationBadge.classList.toggle("is-final", !isPre);
+    }
+    appendSafeEvent(
+      isPre ? "event-backchannel" : "event-tool",
+      `UTT ${message.utterance_id}`,
+      isPre ? `预翻译 · ${message.target_lang}` : `定稿译文 · ${message.target_lang}`,
+      `${message.translated_text} (${latency || "cache"})`,
+    );
   } else if (message.type === "level") {
     elements.probability.textContent = message.probability.toFixed(3);
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
@@ -971,6 +1059,15 @@ elements.audioInput.addEventListener("change", () => {
   elements.audioInput.value = "";
 });
 elements.stop.addEventListener("click", stopListening);
+elements.interrupt?.addEventListener("click", sendManualInterrupt);
+elements.modeConversation?.addEventListener("click", () => sendSetMode("conversation"));
+elements.modeInterpreter?.addEventListener("click", () => sendSetMode("interpreter"));
+elements.langPairSelect?.addEventListener("change", () => sendSetMode(activeMode));
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && socket?.readyState === WebSocket.OPEN && !stopping) {
+    sendManualInterrupt();
+  }
+});
 elements.clear.addEventListener("click", () => {
   elements.events.innerHTML = '<li class="empty-event">开始对话后，事件会出现在这里。</li>';
 });

@@ -891,6 +891,70 @@ h2 {
   color: var(--amber);
 }
 
+/* Mode switcher & simultaneous interpretation captions */
+.mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 20px 10px;
+}
+.mode-tabs {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--panel-recess);
+}
+.mode-tab {
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 650 11.5px/1.2 var(--font-mono);
+  cursor: pointer;
+}
+.mode-tab.active {
+  background: var(--ink);
+  color: #fff;
+}
+.lang-pair-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 11.5px/1.2 var(--font-mono);
+  color: var(--muted);
+}
+.lang-pair-wrap[hidden] { display: none; }
+.lang-pair-wrap select {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--ink);
+  font: 11.5px/1.2 var(--font-mono);
+}
+.translation-caption {
+  grid-template-columns: 98px minmax(0, 1fr);
+  background: #f8fafc;
+}
+.translation-badge {
+  display: inline-block;
+  white-space: nowrap;
+  font: 650 10.5px/1.2 var(--font-mono);
+  color: var(--muted);
+}
+.translation-badge.is-pre { color: var(--amber); }
+.translation-badge.is-final { color: var(--ready); }
+.interrupt-action:not(:disabled) {
+  border-color: #fca5a5;
+  color: var(--signal);
+  background: var(--signal-tint);
+}
+
 /* Hardware Voice State LEDs */
 body[data-voice-state="listening"] .orb-core {
   background: var(--trace-listen);
@@ -936,6 +1000,7 @@ body[data-voice-state="speaking"] .state-kicker {
   .voice-orb { height: 112px; }
   .live-captions, .conversation-history { margin-inline: 14px; }
   .tool-activity { margin-inline: 14px; }
+  .mode-bar { margin-inline: 14px; }
   .caption-line { grid-template-columns: 44px minmax(0, 1fr); padding: 11px 12px; }
   .primary-controls { padding-inline: 14px; }
   button, .file-action { flex: 1 1 120px; }

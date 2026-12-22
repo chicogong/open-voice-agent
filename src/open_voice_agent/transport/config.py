@@ -48,6 +48,10 @@ class BrowserServerConfig:
     tool_filler_text: str | None = None
     tool_filler_delay_s: float = 0.25
     tool_timeout_s: float = 10.0
+    vad_profile: str = "responsive"
+    mode: str = "conversation"
+    source_lang: str = "zh-CN"
+    target_lang: str = "en-US"
 
     def __post_init__(self) -> None:
         if self.port <= 0 or self.port > 65535:
@@ -78,6 +82,18 @@ class BrowserServerConfig:
             raise ValueError("tool_filler_delay_s must not be negative")
         if self.tool_timeout_s <= 0:
             raise ValueError("tool_timeout_s must be positive")
+        allowed_vad_profiles = {
+            "responsive",
+            "fast",
+            "noisy",
+            "historical-base",
+            "historical-promoted",
+            "historical-dynamic",
+        }
+        if self.vad_profile not in allowed_vad_profiles:
+            raise ValueError(f"unsupported vad_profile: {self.vad_profile}")
+        if self.mode not in {"conversation", "interpreter"}:
+            raise ValueError(f"unsupported mode: {self.mode}")
         if self.demo_mode and any(
             (
                 self.model_path is not None,

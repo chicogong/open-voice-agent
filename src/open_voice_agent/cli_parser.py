@@ -135,6 +135,28 @@ def build_parser() -> argparse.ArgumentParser:
         default=10.0,
         help="maximum seconds allowed per tool call",
     )
+    browser_parser.add_argument(
+        "--vad-profile",
+        choices=("responsive", "fast", "noisy"),
+        default="responsive",
+        help="VAD endpointing profile (responsive, fast, or noisy)",
+    )
+    browser_parser.add_argument(
+        "--mode",
+        choices=("conversation", "interpreter"),
+        default="conversation",
+        help="session mode: conversation or simultaneous interpreter",
+    )
+    browser_parser.add_argument(
+        "--source-lang",
+        default="zh-CN",
+        help="source language for interpreter mode (e.g. zh-CN, en-US, auto)",
+    )
+    browser_parser.add_argument(
+        "--target-lang",
+        default="en-US",
+        help="target language for interpreter mode (e.g. en-US, zh-CN, ja-JP)",
+    )
     asr_parser = subparsers.add_parser("asr", help="download and validate a streaming ASR model")
     asr_commands = asr_parser.add_subparsers(dest="asr_command", required=True)
     asr_download = asr_commands.add_parser("download", help="download the pinned X-ASR model")

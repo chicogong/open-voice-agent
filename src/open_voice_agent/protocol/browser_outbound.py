@@ -63,6 +63,8 @@ class ReadyMessage:
     knowledge: FeatureStatus | None = None
     memory: FeatureStatus | None = None
     tools: tuple[str, ...] | None = None
+    vad_profile: str | None = None
+    mode: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -80,6 +82,10 @@ class ReadyMessage:
             payload["memory"] = asdict(self.memory)
         if self.tools is not None:
             payload["tools"] = list(self.tools)
+        if self.vad_profile is not None:
+            payload["vad_profile"] = self.vad_profile
+        if self.mode is not None:
+            payload["mode"] = self.mode
         return payload
 
 
@@ -277,11 +283,27 @@ class ToolResultMessage:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class TranslationMessage:
+    utterance_id: int
+    source_lang: str
+    target_lang: str
+    source_text: str
+    translated_text: str
+    is_final: bool
+    is_pre_translation: bool
+    latency_ms: float
+
+    def as_dict(self) -> dict[str, object]:
+        return {"type": "translation", **asdict(self)}
+
+
 ServerMessage: TypeAlias = (
     ReadyMessage
     | LevelMessage
     | VadEventMessage
     | TranscriptMessage
+    | TranslationMessage
     | AssistantMessage
     | AssistantCancelledMessage
     | AudioFrameMessage
