@@ -29,6 +29,36 @@ RESPONSIVE_PROFILE = VadProfile(
     config=AdaptiveVadConfig(),
 )
 
+FAST_PROFILE = VadProfile(
+    name="fast",
+    description="Lower-latency endpointing (448ms silence) for quiet rooms and headsets.",
+    config=AdaptiveVadConfig(
+        start_threshold=0.5,
+        end_threshold=0.35,
+        start_window_ms=128,
+        start_ratio=0.6,
+        end_silence_ms=448,
+        min_speech_ms=256,
+        pre_roll_ms=192,
+        min_snr_db=8.0,
+    ),
+)
+
+NOISY_PROFILE = VadProfile(
+    name="noisy",
+    description="Higher SNR gate and hysteresis for open speakers and noisy rooms.",
+    config=AdaptiveVadConfig(
+        start_threshold=0.6,
+        end_threshold=0.4,
+        start_window_ms=192,
+        start_ratio=0.7,
+        end_silence_ms=704,
+        min_speech_ms=320,
+        pre_roll_ms=256,
+        min_snr_db=12.0,
+    ),
+)
+
 HISTORICAL_BASE_PROFILE = VadProfile(
     name="historical-base",
     description="Historical base probability and endpoint parameters, represented at 32ms frame precision.",
@@ -88,10 +118,19 @@ COMPARISON_PROFILES = (
     HISTORICAL_DYNAMIC_PROFILE,
 )
 
+ALL_PROFILES = (
+    RESPONSIVE_PROFILE,
+    FAST_PROFILE,
+    NOISY_PROFILE,
+    HISTORICAL_BASE_PROFILE,
+    HISTORICAL_PROMOTED_PROFILE,
+    HISTORICAL_DYNAMIC_PROFILE,
+)
+
 
 def get_vad_profile(name: str) -> VadProfile:
-    for profile in COMPARISON_PROFILES:
+    for profile in ALL_PROFILES:
         if profile.name == name:
             return profile
-    choices = ", ".join(profile.name for profile in COMPARISON_PROFILES)
+    choices = ", ".join(profile.name for profile in ALL_PROFILES)
     raise ValueError(f"unknown VAD profile {name!r}; choose one of: {choices}")

@@ -23,7 +23,8 @@ from open_voice_agent.runtime.turn_bridge import TurnDecisionEngine
 from open_voice_agent.vad import VadProcessor
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
-from open_voice_agent.vad.policy import VadEvent, VadEventType
+from open_voice_agent.vad.policy import VadEndpointPolicy, VadEvent, VadEventType
+from open_voice_agent.vad.profiles import get_vad_profile
 
 MAX_AUDIO_CHUNK_BYTES = 256 * 1024
 LEVEL_REPORT_FRAMES = 5
@@ -73,6 +74,9 @@ class BrowserVadSession:
         knowledge_enabled: bool | None = None,
         memory_enabled: bool | None = None,
         tool_names: tuple[str, ...] | None = None,
+        vad_profile: str = "responsive",
+        policy_factory: Callable[[], VadEndpointPolicy] | None = None,
+        mode: str | None = None,
         clock: Clock = monotonic_ns,
     ) -> None:
         self._model_factory = model_factory
@@ -82,6 +86,9 @@ class BrowserVadSession:
         self._knowledge_enabled = knowledge_enabled
         self._memory_enabled = memory_enabled
         self._tool_names = tool_names
+        self._vad_profile = vad_profile
+        self._policy_factory = policy_factory or get_vad_profile(vad_profile).build_policy
+        self._mode = mode
         self._clock = clock
         self._normalizer: StreamingPcmNormalizer | None = None
         self._processor: VadProcessor | None = None
@@ -100,7 +107,7 @@ class BrowserVadSession:
             raise ValueError("audio stream is already initialized")
         input_format = PcmInputFormat(message.sample_rate, message.channels, message.sample_width)
         self._normalizer = StreamingPcmNormalizer(input_format)
-        self._processor = VadProcessor(self._model_factory())
+        self._processor = VadProcessor(self._model_factory(), policy=self._policy_factory())
         return ReadyMessage(
             input=PcmFormat(message.sample_rate, message.channels, message.sample_width),
             vad=VadFormat(sample_rate=16_000, channels=1, frame_samples=512, frame_ms=32),
@@ -118,6 +125,8 @@ class BrowserVadSession:
                 else None
             ),
             tools=self._tool_names,
+            vad_profile=self._vad_profile if self._vad_profile != "responsive" else None,
+            mode=self._mode,
         )
 
     def push(self, data: bytes) -> list[BrowserOutput]:

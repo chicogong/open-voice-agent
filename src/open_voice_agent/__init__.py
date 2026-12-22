@@ -12,6 +12,13 @@ from open_voice_agent.evaluation import (
     load_replay_manifest,
     verify_replay_audio,
 )
+from open_voice_agent.interpreter import (
+    IncrementalSentenceSegmenter,
+    SegmentationResult,
+    SimultaneousTranslator,
+    TranslationUpdate,
+    detect_language,
+)
 from open_voice_agent.knowledge import (
     HttpKnowledgeRetriever,
     KnowledgeChunk,
@@ -111,6 +118,7 @@ __all__ = [
     "EotPrediction",
     "FaultProfile",
     "HttpKnowledgeRetriever",
+    "IncrementalSentenceSegmenter",
     "InvalidTransitionError",
     "KnowledgeChunk",
     "KnowledgeRetriever",
@@ -146,6 +154,7 @@ __all__ = [
     "ScenarioReport",
     "ScenarioTurn",
     "ScenarioTurnResult",
+    "SegmentationResult",
     "SessionErrorEvent",
     "SessionEvent",
     "SessionEventPrivacy",
@@ -156,6 +165,7 @@ __all__ = [
     "SessionProviderError",
     "SessionRuntime",
     "SessionScenarioRunner",
+    "SimultaneousTranslator",
     "SmartTurnConfig",
     "SmartTurnEngine",
     "SqliteKnowledgeBase",
@@ -170,6 +180,7 @@ __all__ = [
     "ToolHandler",
     "ToolResult",
     "ToolResultEvent",
+    "TranslationUpdate",
     "TurnAction",
     "TurnCancelledEvent",
     "TurnDecisionEngine",
@@ -182,6 +193,7 @@ __all__ = [
     "TurnPolicyRejectedEvent",
     "TurnStateEvent",
     "VoiceAgent",
+    "detect_language",
     "load_replay_manifest",
     "verify_replay_audio",
 ]

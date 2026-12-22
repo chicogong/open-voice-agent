@@ -193,6 +193,10 @@ def main() -> None:
                 tool_filler_text=args.tool_filler,
                 tool_filler_delay_s=args.tool_filler_delay,
                 tool_timeout_s=args.tool_timeout,
+                vad_profile=args.vad_profile,
+                mode=args.mode,
+                source_lang=args.source_lang,
+                target_lang=args.target_lang,
             )
         )
     elif args.command == "asr" and args.asr_command == "download":

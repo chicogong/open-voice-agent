@@ -63,7 +63,26 @@ class SetPersonaMessage:
     persona: str
 
 
-ControlMessage: TypeAlias = StopMessage | PlaybackStartedMessage | PlaybackAckMessage | SetPersonaMessage
+@dataclass(frozen=True, slots=True)
+class InterruptMessage:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class SetModeMessage:
+    mode: str
+    source_lang: str | None = None
+    target_lang: str | None = None
+
+
+ControlMessage: TypeAlias = (
+    StopMessage
+    | PlaybackStartedMessage
+    | PlaybackAckMessage
+    | SetPersonaMessage
+    | InterruptMessage
+    | SetModeMessage
+)
 
 
 def parse_hello_message(payload: Mapping[str, object]) -> HelloMessage:
@@ -117,6 +136,17 @@ def parse_control_message(payload: Mapping[str, object]) -> ControlMessage:
         )
     if message_type == "set_persona":
         return SetPersonaMessage(persona=_required_text(payload, "persona"))
+    if message_type == "interrupt":
+        return InterruptMessage()
+    if message_type == "set_mode":
+        mode = _required_text(payload, "mode")
+        if mode not in {"conversation", "interpreter"}:
+            raise BrowserProtocolError("invalid_field", "mode must be 'conversation' or 'interpreter'")
+        src = payload.get("source_lang")
+        dst = payload.get("target_lang")
+        source_lang = src.strip() if isinstance(src, str) and src.strip() else None
+        target_lang = dst.strip() if isinstance(dst, str) and dst.strip() else None
+        return SetModeMessage(mode=mode, source_lang=source_lang, target_lang=target_lang)
     raise BrowserProtocolError("unsupported_control", "unsupported control message after initialization")
 
 
