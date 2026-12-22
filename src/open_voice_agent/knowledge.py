@@ -18,6 +18,36 @@ _CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
 _WORD_RE = re.compile(r"[a-zA-Z0-9_]+")
 
 
+def build_knowledge_tools(knowledge: KnowledgeRetriever) -> tuple[ToolDefinition, ...]:
+    """Expose knowledge retrieval as an explicit LLM tool for grounded Q&A."""
+
+    async def _search(args: Mapping[str, Any]) -> str:
+        query = str(args.get("query") or "").strip()
+        top_k = int(args.get("top_k") or 3)
+        if not query:
+            return "Error: query is required."
+        chunks = await knowledge.retrieve(query, top_k=top_k)
+        if not chunks:
+            return "No matching knowledge chunks found."
+        return "\n".join(f"[{c.source or c.title}] {c.content}" for c in chunks)
+
+    return (
+        ToolDefinition(
+            name="search_knowledge",
+            description="Search the local or remote knowledge base for grounded facts and documentation.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Keywords to search."},
+                    "top_k": {"type": "integer", "description": "Max chunks to return (default 3)."},
+                },
+                "required": ["query"],
+            },
+            handler=_search,
+        ),
+    )
+
+
 def _tokenize_for_fts(text: str) -> str:
     """Produce a space-delimited FTS5 token stream supporting both CJK bigrams and Latin words."""
     tokens: list[str] = []
@@ -101,6 +131,15 @@ class SqliteKnowledgeBase:
             )
             """
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS kb_files (
+                source TEXT PRIMARY KEY,
+                mtime_ns INTEGER NOT NULL,
+                size_bytes INTEGER NOT NULL
+            )
+            """
+        )
         self._conn.commit()
 
     def add_document(
@@ -147,10 +186,22 @@ class SqliteKnowledgeBase:
         for path in sorted(root.rglob("*")):
             if not path.is_file() or path.suffix.lower() not in suffixes:
                 continue
+            stat = path.stat()
+            rel = str(path.relative_to(root))
+            prev = self._conn.execute(
+                "SELECT mtime_ns, size_bytes FROM kb_files WHERE source = ?",
+                (rel,),
+            ).fetchone()
+            if prev is not None and prev[0] == stat.st_mtime_ns and prev[1] == stat.st_size:
+                continue
             text = path.read_text(encoding="utf-8", errors="ignore").strip()
             if not text:
                 continue
-            rel = str(path.relative_to(root))
+            self._conn.execute(
+                "DELETE FROM kb_fts WHERE chunk_id IN (SELECT chunk_id FROM kb_docs WHERE source = ?)",
+                (rel,),
+            )
+            self._conn.execute("DELETE FROM kb_docs WHERE source = ?", (rel,))
             for idx in range(0, len(text), chunk_chars):
                 piece = text[idx : idx + chunk_chars].strip()
                 if not piece:
@@ -162,6 +213,17 @@ class SqliteKnowledgeBase:
                     source=rel,
                 )
                 count += 1
+            self._conn.execute(
+                """
+                INSERT INTO kb_files (source, mtime_ns, size_bytes)
+                VALUES (?, ?, ?)
+                ON CONFLICT(source) DO UPDATE SET
+                    mtime_ns = excluded.mtime_ns,
+                    size_bytes = excluded.size_bytes
+                """,
+                (rel, stat.st_mtime_ns, stat.st_size),
+            )
+            self._conn.commit()
         return count
 
     def search_sync(self, query: str, *, top_k: int = 3) -> tuple[KnowledgeChunk, ...]:

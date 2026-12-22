@@ -1,0 +1,128 @@
+"""Unit tests for memory provenance/TTL/tools, incremental KB indexing, CLI kb/memory, and privacy audit."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from open_voice_agent.cli import main as cli_main
+from open_voice_agent.knowledge import SqliteKnowledgeBase, build_knowledge_tools
+from open_voice_agent.memory import SqliteMemoryStore, build_memory_tools
+
+
+def test_memory_provenance_ttl_forget_migration_and_tools(tmp_path: Path) -> None:
+    # 1. Verify non-destructive migration of a legacy memory_facts schema without source/confidence/expires_at.
+    db_path = tmp_path / "legacy_mem.sqlite"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "CREATE TABLE memory_facts (key TEXT PRIMARY KEY, value TEXT NOT NULL, category TEXT NOT NULL, updated_at REAL)"
+    )
+    conn.execute(
+        "INSERT INTO memory_facts (key, value, category, updated_at) VALUES (?, ?, ?, ?)",
+        ("old_pref", "简洁回答", "preference", time.time()),
+    )
+    conn.commit()
+    conn.close()
+
+    store = SqliteMemoryStore(db_path)
+    try:
+        with pytest.raises(ValueError, match="confidence"):
+            store.remember_sync("bad", "v", confidence=1.5)
+        with pytest.raises(ValueError, match="ttl_s"):
+            store.remember_sync("bad", "v", ttl_s=0)
+
+        store.remember_sync("budget", "1280万元", source="tool", confidence=0.95)
+        store.remember_sync("temp", "马上过期", ttl_s=0.02)
+        time.sleep(0.05)
+
+        active = store.list_sync()
+        keys = {f.key for f in active}
+        assert "old_pref" in keys and "budget" in keys and "temp" not in keys
+        all_rows = store.list_sync(include_expired=True)
+        assert any(f.key == "temp" for f in all_rows)
+
+        assert store.forget_sync("   ") is False
+        assert store.forget_sync("missing") is False
+
+        async def _run_tools() -> None:
+            tools = {t.name: t for t in build_memory_tools(store)}
+            assert set(tools) == {"remember_fact", "recall_memory", "forget_fact"}
+            saved = json.loads(
+                await tools["remember_fact"].handler({"key": "city", "value": "北京", "category": "profile"})
+            )
+            assert saved["saved"] is True
+            assert "Error" in await tools["remember_fact"].handler({"key": "", "value": "x"})
+            recalled = json.loads(await tools["recall_memory"].handler({"query": "北京", "limit": 3}))
+            assert any(item["key"] == "city" for item in recalled)
+            forgot = json.loads(await tools["forget_fact"].handler({"key": "city"}))
+            assert forgot["forgotten"] is True
+            assert "Error" in await tools["forget_fact"].handler({"key": ""})
+
+        asyncio.run(_run_tools())
+    finally:
+        store.close()
+
+
+def test_knowledge_incremental_indexing_and_tool(tmp_path: Path) -> None:
+    doc = tmp_path / "arch.md"
+    doc.write_text("知识库架构支持增量刷新和 BM25 检索。", encoding="utf-8")
+    kb = SqliteKnowledgeBase(tmp_path / "kb.sqlite")
+    try:
+        assert kb.add_directory(tmp_path) == 1
+        # Unchanged file skipped on second pass
+        assert kb.add_directory(tmp_path) == 0
+
+        async def _run_tool() -> None:
+            tools = {t.name: t for t in build_knowledge_tools(kb)}
+            empty = await tools["search_knowledge"].handler({"query": "  "})
+            assert "Error" in empty or not empty or "未" in empty
+            res = await tools["search_knowledge"].handler({"query": "知识库", "top_k": 2})
+            assert "[arch.md]" in res and "BM25" in res
+
+        asyncio.run(_run_tool())
+    finally:
+        kb.close()
+
+
+def test_cli_kb_and_memory_commands(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "guide.md").write_text("低延迟实时语音使用 SmartTurn 语义断句。", encoding="utf-8")
+    kb_db = tmp_path / "kb.sqlite"
+    mem_db = tmp_path / "mem.sqlite"
+
+    def _run(argv: list[str]) -> str:
+        monkeypatch.setattr(sys, "argv", ["ova", *argv])
+        cli_main()
+        return capsys.readouterr().out
+
+    assert json.loads(_run(["kb", "index", str(docs), "--db", str(kb_db)]))["indexed_chunks"] == 1
+    assert len(json.loads(_run(["kb", "search", "SmartTurn", "--db", str(kb_db)]))) == 1
+
+    assert json.loads(_run(["memory", "add", "owner", "demo", "--db", str(mem_db)]))["saved"] is True
+    assert json.loads(_run(["memory", "list", "--db", str(mem_db)]))[0]["key"] == "owner"
+    assert json.loads(_run(["memory", "forget", "owner", "--db", str(mem_db)]))["forgotten"] is True
+
+
+def test_privacy_audit_script_passes_on_repo() -> None:
+    import sys
+
+    scripts_dir = str(Path(__file__).resolve().parents[2] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import audit_privacy
+
+    findings: list[Any] = audit_privacy.audit()
+    assert findings == [], f"Privacy audit findings: {findings}"
