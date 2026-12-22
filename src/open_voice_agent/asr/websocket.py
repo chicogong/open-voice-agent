@@ -302,7 +302,7 @@ class WebSocketStreamingAsrStream:
                 self._final_queue.get(),
                 timeout=self._config.finish_timeout_s,
             )
-        except TimeoutError:
+        except (TimeoutError, asyncio.TimeoutError):
             self._raise_if_error()
             return TranscriptUpdate(text=self._last_text, is_final=True)
 
