@@ -184,7 +184,31 @@ def test_detect_language_and_simultaneous_translator() -> None:
         assert res1 is None
         assert res2 is not None
 
+        # Empty text, cache eviction, and failing fallback paths
+        empty_upd = await tr.translate_text("   ")
+        assert empty_upd.translated_text == ""
+        assert await tr.commit_and_translate("已提交", force_final=True)
+        await tr.translate_text("A。", is_partial=False)
+        await tr.translate_text("B。", is_partial=False)
+        await tr.translate_text("C。", is_partial=False)
+
+        async def bad_fallback(text: str, src: str, dst: str) -> str:
+            raise RuntimeError("fb down")
+
+        tr_bad_fb = SimultaneousTranslator(None, fallback=bad_fallback)
+        bad_upd = await tr_bad_fb.translate_text("保底原文")
+        assert bad_upd.translated_text == "保底原文"
+
     asyncio.run(_run())
+
+
+def test_segmenter_jitter_and_already_committed() -> None:
+    seg = IncrementalSentenceSegmenter(min_clause_chars=4, max_chars=20)
+    assert seg.push("你好世界。").stable == ("你好世界。",)
+    # Re-sending exact committed prefix returns empty even on force_final
+    assert seg.push("你好世界。", force_final=True).stable == ()
+    # Divergent revision after prefix still yields remaining text
+    assert seg.push("你好，全新一句话。").stable == ("你好，全新一句话。",)
 
 
 def test_protocol_config_and_cli_for_mode_and_vad() -> None:
