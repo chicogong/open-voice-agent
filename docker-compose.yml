@@ -1,0 +1,10 @@
+services:
+  open-voice-agent:
+    build: .
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    command: ["ova", "browser", "--mock", "--host", "0.0.0.0", "--port", "8765"]
+    restart: unless-stopped

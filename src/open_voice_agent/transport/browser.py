@@ -410,6 +410,20 @@ def create_browser_app(
                             latency_ms=upd.latency_ms,
                         )
                     )
+                    if session_tts is not None and upd.translated_text.strip():
+                        round_id = f"browser-turn-{transcript.utterance_id}"
+                        if isinstance(session_tts, StreamingInputTTSProvider):
+                            tts_stream = await session_tts.open_stream(round_id=round_id)
+                            try:
+                                await tts_stream.send_text(upd.translated_text)
+                                await tts_stream.flush()
+                                async for frame in tts_stream.frames():
+                                    await emit_audio(frame)
+                            finally:
+                                await tts_stream.aclose()
+                        else:
+                            async for frame in session_tts.synthesize(upd.translated_text, round_id=round_id):
+                                await emit_audio(frame)
                 speech_start_ns = None
                 speech_end_ns = None
                 return

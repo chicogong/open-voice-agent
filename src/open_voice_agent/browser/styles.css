@@ -978,7 +978,21 @@ h2 {
   color: #fff;
 }
 
-/* Minimal Focus UI Version */
+/* Minimal Focus UI Version — warm, approachable voice companion */
+body[data-ui-theme="minimal"] {
+  --chassis: #faf7f2;
+  --panel: #fffdf9;
+  --panel-recess: #f5f0e8;
+  --ink: #292524;
+  --ink-soft: #57534e;
+  --muted: #78716c;
+  --line: #e7e0d6;
+  --signal: #c2410c;
+  --signal-tint: #fff3eb;
+  --ready: #0f766e;
+  --ready-tint: #ecfdf5;
+  background: radial-gradient(circle at top, #fffaf2 0%, #f5efe6 100%);
+}
 body[data-ui-theme="minimal"] .app-shell {
   width: min(680px, calc(100% - 32px));
 }
@@ -986,16 +1000,37 @@ body[data-ui-theme="minimal"] .developer-lab,
 body[data-ui-theme="minimal"] .persona-bar,
 body[data-ui-theme="minimal"] .truth-strip,
 body[data-ui-theme="minimal"] .smart-turn-pill,
-body[data-ui-theme="minimal"] .local-badge {
+body[data-ui-theme="minimal"] .local-badge,
+body[data-ui-theme="minimal"] .orb-tag {
   display: none;
 }
 body[data-ui-theme="minimal"] .conversation {
-  border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(17, 17, 19, 0.06);
+  border-radius: 20px;
+  border-color: #e7e0d6;
+  box-shadow: 0 20px 50px rgba(41, 37, 36, 0.08);
+  overflow: hidden;
+}
+body[data-ui-theme="minimal"] .voice-orb {
+  border-radius: 16px;
+  background: linear-gradient(180deg, #1c1917 0%, #292524 100%);
+}
+body[data-ui-theme="minimal"] .live-captions {
+  border-radius: 14px;
+  overflow: hidden;
 }
 body[data-ui-theme="minimal"] .live-captions p {
   font-size: 18px;
-  line-height: 1.55;
+  line-height: 1.6;
+}
+body[data-ui-theme="minimal"] .primary-action {
+  border-radius: 999px;
+  padding-inline: 24px;
+  background: #0f766e;
+  border-color: #0f766e;
+}
+body[data-ui-theme="minimal"] .quiet-action,
+body[data-ui-theme="minimal"] .stop-action {
+  border-radius: 999px;
 }
 
 /* Broadcast / Interpreter Desk UI Version (Dark High-Contrast) */

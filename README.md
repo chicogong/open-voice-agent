@@ -26,8 +26,27 @@ and what audio the user actually heard.
 | Streaming Function Calling | `ToolCallingLLMProvider` executes streaming tool calls with mid-tool barge-in cancellation (`0` stale events) and `TurnPolicy.max_response_chars` spoken brevity guardrails |
 | Dual-Stream WebSocket TTS | Zero-core-dep `WebSocketStreamingTTSProvider` (`cosyvoice`, `json-pcm`, `cartesia`, `elevenlabs`) cuts live Ollama + L20 CosyVoice-Turbo E2E first-audio to **692.0 ms P50** (`-56.0%` vs Kokoro CPU `1,574.2 ms`) with `0.82 ms` cancel |
 | Native S2S & Local/Cloud LLMs | Runs local Ollama (`qwen3:4b-instruct`), any OpenAI-compatible SSE endpoint (OpenAI, DeepSeek, Qwen, Groq, SiliconFlow, vLLM), or zero-dep `WebSocketRealtimeSpeechProvider` (OpenAI Realtime & Gemini Live) |
-| 5 Real Studio Personas | Live hot-switching across 5 real personas (`Nova`, `林工`, `Alex`, `苏总监`, `小安`) updating real LLM prompts and Kokoro TTS voice/speed via `/api/personas` & WebSocket |
+| 8 Real Studio Personas | Live hot-switching across 8 personas (`Nova`, `林工`, `Alex`, `苏总监`, `小安`, `译者`, `小途`, `纪要官`) with per-agent mode, VAD profile, and hotword metadata |
+| 3 Switchable Console UIs | `?ui=studio\|minimal\|broadcast` (`控制台` hardware console, warm `极简` focus companion, dark high-contrast `导播台` interpreter desk) with live multi-turn P50/P95 and `outputLatency` offset |
+| Simultaneous Interpretation | Zero-dep `IncrementalSentenceSegmenter` + `SimultaneousTranslator` with debounced speculative pre-translation, LRU cache, rolling context, glossary, and exact-number preservation |
+| Local RAG, Memory Tools & Skill | SQLite FTS5 incremental KB (`ova kb`), persistent memory with provenance/TTL (`ova memory`), native LLM tools (`build_memory_tools`/`build_knowledge_tools`), and [`skills/open-voice-agent/SKILL.md`](skills/open-voice-agent/SKILL.md) |
 | Neutral 4-Way Benchmarks | `ova bench --four-way --suite barge-in-800ms --turn-engine smart-turn` compares local `$0`, overseas cascaded, CN cloud, and native S2S under `+800 ms` dynamic barge-in; see [Benchmarks & Framework Comparison](docs/benchmarks-and-comparison.md) |
+
+## Use Cases
+
+- **Developer voice copilot**: Pair with MCP servers to delegate tasks, query docs, and hear progress while keeping hands on code.
+- **Live bilingual interpretation**: Run `broadcast` desk mode with debounced pre-translation subtitles, exact numeric fidelity, and low-latency target-language TTS.
+- **Technical interviews & language coaching**: Use `interviewer` and `coach` personas with SmartTurn EOT to practice natural barge-in and fast follow-ups.
+- **Knowledge-grounded briefings & support**: Combine `briefing` / `support` / `concierge` personas with local RAG, persistent memory tools, and slow-tool filler phrases.
+
+## Docker Quickstart & Packaging
+
+```bash
+docker compose up --build
+python3 scripts/deploy_smoke.py --url http://127.0.0.1:8765
+```
+
+PyPI Trusted Publishing is configured in `.github/workflows/publish-pypi.yml` (OIDC, zero stored tokens) for release tags. See [Knowledge & Memory Architecture](docs/knowledge-and-memory.md) for provenance and TTL design.
 
 ## Architecture & Playout-Truth Barge-in
 

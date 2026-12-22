@@ -206,3 +206,14 @@ def evaluate_eot_suite(
         by_label=by_label,
         mismatches=tuple(mismatches),
     )
+
+
+def append_jsonl_record(path: str | object, record: dict[str, object]) -> None:
+    """Append one JSONL latency or accuracy benchmark record atomically per line."""
+    import json
+    from pathlib import Path
+
+    target = Path(str(path))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
