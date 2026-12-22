@@ -62,3 +62,16 @@ def test_percentile_summary_and_eot_suite() -> None:
     )
     bad_report = evaluate_eot_suite(LinguisticEotPredictor(), (bad_case,))
     assert bad_report.correct == 0 and len(bad_report.mismatches) == 1
+
+
+def test_append_jsonl_record(tmp_path: object) -> None:
+    import json
+    from pathlib import Path
+
+    from open_voice_agent.evaluation.accuracy_bench import append_jsonl_record
+
+    out = Path(str(tmp_path)) / "nested" / "runs.jsonl"
+    append_jsonl_record(out, {"turn": 1, "first_audio_ms": 343.3})
+    append_jsonl_record(out, {"turn": 2, "first_audio_ms": 403.5})
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 2 and rows[0]["turn"] == 1 and rows[1]["first_audio_ms"] == 403.5
