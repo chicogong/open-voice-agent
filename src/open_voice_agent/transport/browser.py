@@ -69,8 +69,8 @@ from open_voice_agent.runtime.providers import (
     ToolDefinition,
     TTSProvider,
 )
+from open_voice_agent.runtime.smart_turn import SmartTurnEngine
 from open_voice_agent.runtime.turn_bridge import (
-    LocalRuleTurnEngine,
     TurnAction,
 )
 from open_voice_agent.transport.browser_security import (
@@ -784,7 +784,7 @@ def run_browser_server(config: BrowserServerConfig) -> None:
             asr_provider=asr_provider,
             llm_provider=llm_provider,
             tts_provider=tts_provider,
-            turn_engine_factory=LocalRuleTurnEngine if config.smart_turn else None,
+            turn_engine_factory=SmartTurnEngine if config.smart_turn else None,
             own_providers=True,
             demo_mode=config.demo_mode,
             knowledge=knowledge,

@@ -227,7 +227,7 @@ body[data-demo-mode="true"] .connection { margin-left: 0; }
 /* Hardware Channel Selector Strip (Replaces AI Pill Soup) */
 .persona-bar {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0;
   padding: 0;
   border-bottom: 1px solid var(--line);
@@ -953,6 +953,125 @@ h2 {
   border-color: #fca5a5;
   color: var(--signal);
   background: var(--signal-tint);
+}
+
+/* Multi-version UI Switcher (studio / minimal / broadcast) */
+.ui-switcher {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.ui-switch {
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 650 11px/1.2 var(--font-mono);
+  cursor: pointer;
+}
+.ui-switch.active {
+  background: var(--ink);
+  color: #fff;
+}
+
+/* Minimal Focus UI Version */
+body[data-ui-theme="minimal"] .app-shell {
+  width: min(680px, calc(100% - 32px));
+}
+body[data-ui-theme="minimal"] .developer-lab,
+body[data-ui-theme="minimal"] .persona-bar,
+body[data-ui-theme="minimal"] .truth-strip,
+body[data-ui-theme="minimal"] .smart-turn-pill,
+body[data-ui-theme="minimal"] .local-badge {
+  display: none;
+}
+body[data-ui-theme="minimal"] .conversation {
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(17, 17, 19, 0.06);
+}
+body[data-ui-theme="minimal"] .live-captions p {
+  font-size: 18px;
+  line-height: 1.55;
+}
+
+/* Broadcast / Interpreter Desk UI Version (Dark High-Contrast) */
+body[data-ui-theme="broadcast"] {
+  --chassis: #0b0f17;
+  --panel: #111827;
+  --panel-recess: #0f1623;
+  --ink: #f8fafc;
+  --ink-soft: #cbd5e1;
+  --muted: #94a3b8;
+  --line: #243044;
+  --line-strong: #3b4b66;
+  --signal-tint: rgba(229, 72, 26, 0.16);
+  --ready-tint: rgba(34, 197, 94, 0.14);
+  --amber-tint: rgba(245, 158, 11, 0.16);
+  --ready: #4ade80;
+  --amber: #fbbf24;
+  color: var(--ink);
+  background: var(--chassis);
+}
+body[data-ui-theme="broadcast"] .app-shell {
+  width: min(1180px, calc(100% - 40px));
+}
+body[data-ui-theme="broadcast"] .ui-switch.active,
+body[data-ui-theme="broadcast"] .mode-tab.active {
+  background: #38bdf8;
+  color: #0b0f17;
+}
+body[data-ui-theme="broadcast"] .translation-caption {
+  background: #0d1526;
+}
+body[data-ui-theme="broadcast"] .live-captions p {
+  font-size: 20px;
+  line-height: 1.55;
+}
+body[data-ui-theme="broadcast"] .lang-pair-wrap select {
+  background: #0f1623;
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+body[data-ui-theme="broadcast"] .tool-activity.is-running {
+  background: rgba(37, 99, 235, 0.16);
+  border-color: #3b82f6;
+}
+body[data-ui-theme="broadcast"] .brand-mark,
+body[data-ui-theme="broadcast"] .agent-avatar {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid #334155;
+}
+body[data-ui-theme="broadcast"] .connection {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid #334155;
+}
+body[data-ui-theme="broadcast"] .persona-chip.active {
+  background: #172554;
+  color: #f8fafc;
+  border-bottom-color: #38bdf8;
+}
+body[data-ui-theme="broadcast"] .persona-chip.active span {
+  color: #bae6fd;
+}
+body[data-ui-theme="broadcast"] .primary-action {
+  background: #38bdf8;
+  color: #0b0f17;
+  border-color: #38bdf8;
+}
+body[data-ui-theme="broadcast"] .primary-action svg {
+  stroke: #0b0f17;
+}
+body[data-ui-theme="broadcast"] .pill-badge,
+body[data-ui-theme="broadcast"] .local-badge {
+  background: #111827;
+  color: #cbd5e1;
+  border-color: #243044;
 }
 
 /* Hardware Voice State LEDs */
