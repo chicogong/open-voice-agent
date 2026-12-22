@@ -85,49 +85,46 @@
     <text class="muted" x="880" y="47">1.7% · playout</text>
   </g>
 
-  <!-- PANEL 2: SentenceBuffer vs WebSocketStreamingTTSProvider -->
+  <!-- PANEL 2: Real Zero-Mock Kokoro CPU vs L20 CosyVoice-Turbo Streaming -->
   <rect class="card" x="36" y="308" width="1028" height="204" rx="14"/>
-  <text class="sec-title" x="60" y="338">2. Eliminating Sentence-Buffer Wait: SentenceBuffer vs WebSocketStreamingTTSProvider</text>
-  <rect x="854" y="319" width="186" height="26" rx="13" fill="#e6f4f0" stroke="#9ad0c2"/>
-  <text class="badge-text" x="947" y="336" text-anchor="middle" fill="#0d6e5d">-359.2 ms (-70.9%)</text>
-  <text class="muted" x="60" y="358">Controlled same-speed streaming LLM benchmark (5 chunks @ 90 ms/chunk + 50 ms TTS first-frame, fake WS transport)</text>
+  <text class="sec-title" x="60" y="338">2. Breaking &lt;800 ms: Kokoro CPU Baseline vs Real L20 CosyVoice-Turbo WebSocket Streaming</text>
+  <rect x="844" y="319" width="196" height="26" rx="13" fill="#e6f4f0" stroke="#9ad0c2"/>
+  <text class="badge-text" x="942" y="336" text-anchor="middle" fill="#0d6e5d">-882.2 ms (-56.0%)</text>
+  <text class="muted" x="60" y="358">Real zero-mock benchmark: Local Ollama qwen3:4b-instruct + L20 faster-cosyvoice WS (3 runs, 12 turns, Smart Turn, 0.82 ms cancel P50)</text>
 
-  <!-- Row 1: SentenceBuffer -->
-  <text class="label" x="60" y="396">SentenceBuffer TTS</text>
-  <text class="muted" x="60" y="413">Waits for full clause</text>
-  <!-- Scale: max 560ms -> 680px (1.214 px/ms) -->
+  <!-- Row 1: Kokoro CPU Baseline (1,574.2 ms) -->
+  <text class="label" x="60" y="396">Kokoro CPU Local</text>
+  <text class="muted" x="60" y="413">SentenceBuffer · $0/min</text>
+  <!-- Scale: max 1650ms -> 680px (0.412 px/ms) -->
   <g transform="translate(230, 380)">
     <rect x="0" y="0" width="680" height="36" rx="7" fill="#f3f0ea"/>
-    <!-- LLM TTFT 91.3ms -> 111px -->
-    <rect x="0" y="0" width="111" height="36" rx="6" fill="#2563eb"/>
-    <text class="bar-txt" x="55" y="22" text-anchor="middle">91.3</text>
-    <!-- Sentence wait 363.9ms -> 442px -->
-    <rect x="111" y="0" width="442" height="36" fill="#6366f1"/>
-    <text class="bar-txt" x="332" y="22" text-anchor="middle">Clause Wait · 363.9 ms</text>
-    <!-- TTS 51.2ms -> 62px -->
-    <rect x="553" y="0" width="62" height="36" rx="6" fill="#d97706"/>
-    <text class="bar-txt" x="584" y="22" text-anchor="middle">51</text>
-    <text class="mono" x="698" y="23" fill="#182220">506.4 ms</text>
+    <!-- LLM TTFT 385.9ms -> 159px -->
+    <rect x="0" y="0" width="159" height="36" rx="6" fill="#2563eb"/>
+    <text class="bar-txt" x="79" y="22" text-anchor="middle">LLM · 386</text>
+    <!-- Sentence wait 368.6ms -> 152px -->
+    <rect x="159" y="0" width="152" height="36" fill="#6366f1"/>
+    <text class="bar-txt" x="235" y="22" text-anchor="middle">Buffer · 369</text>
+    <!-- TTS + playout 819.7ms -> 338px -->
+    <rect x="311" y="0" width="338" height="36" rx="6" fill="#d97706"/>
+    <text class="bar-txt" x="480" y="22" text-anchor="middle">Kokoro TTS + Playout · 816 ms</text>
+    <text class="mono" x="698" y="23" fill="#182220">1,574.2 ms</text>
   </g>
 
-  <!-- Row 2: WebSocketStreamingTTSProvider -->
-  <text class="label" x="60" y="454">StreamingInputTTS</text>
-  <text class="muted" x="60" y="471">Dual-stream WebSocket</text>
+  <!-- Row 2: CosyVoice-Turbo WS Streaming (692.0 ms P50) -->
+  <text class="label" x="60" y="454">CosyVoice-Turbo WS</text>
+  <text class="muted" x="60" y="471">L20 faster-cosyvoice</text>
   <g transform="translate(230, 438)">
     <rect x="0" y="0" width="680" height="36" rx="7" fill="#f3f0ea"/>
-    <!-- LLM TTFT 95.8ms -> 116px -->
-    <rect x="0" y="0" width="116" height="36" rx="6" fill="#2563eb"/>
-    <text class="bar-txt" x="58" y="22" text-anchor="middle">95.8</text>
-    <!-- TTS 51.4ms -> 63px -->
-    <rect x="116" y="0" width="63" height="36" rx="6" fill="#0d6e5d"/>
-    <text class="bar-txt" x="147" y="22" text-anchor="middle">51</text>
+    <!-- 692.0 ms -> 285px -->
+    <rect x="0" y="0" width="285" height="36" rx="6" fill="#0d6e5d"/>
+    <text class="bar-txt" x="142" y="22" text-anchor="middle">Ollama + L20 WS P50 · 692 ms</text>
     <!-- Saved annotation -->
-    <line x1="184" y1="18" x2="612" y2="18" stroke="#0d6e5d" stroke-width="1.5" stroke-dasharray="5 4"/>
-    <rect x="315" y="6" width="166" height="24" rx="12" fill="#e6f4f0"/>
-    <text class="badge-text" x="398" y="22" text-anchor="middle" fill="#0d6e5d">Zero Clause Wait</text>
-    <text class="mono" x="698" y="23" fill="#0d6e5d">147.2 ms</text>
+    <line x1="292" y1="18" x2="644" y2="18" stroke="#0d6e5d" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <rect x="382" y="6" width="180" height="24" rx="12" fill="#e6f4f0"/>
+    <text class="badge-text" x="472" y="22" text-anchor="middle" fill="#0d6e5d">&lt;800 ms Achieved</text>
+    <text class="mono" x="698" y="23" fill="#0d6e5d">692.0 ms</text>
   </g>
 
   <!-- Footer -->
-  <text class="muted" x="60" y="500">Protocols: json-pcm · cosyvoice · cartesia · elevenlabs   |   Native remote cancel + 0 stale frames verified in unit suite</text>
+  <text class="muted" x="60" y="500">Real L20 WS: 421.8 ms TTS TTFA · RTF 0.1664 · 0.82 ms cancel P50 · 0% false-interrupts · 100% Playout Truth · 0 stale events</text>
 </svg>

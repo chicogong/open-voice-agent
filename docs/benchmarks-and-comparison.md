@@ -71,8 +71,9 @@
 | **LiveKit Agents**（自托管 + 云端模型） | 自托管房间/Worker + 云端 API | `750 – 950 ms`（优化级联）<br>`2.59 s`（Cekura v1 均值） | Evalgent (Dec 2026) / Cekura v1 (Oct 2026) |
 | **Retell / Vapi** | 全托管云端 | `2.21 s` / `3.08 s`（Cekura v1 均值） | Cekura v1 (Oct 2026) |
 | **`open-voice-agent`（本机全离线）** | **100% 本机 CPU/Metal，\$0/min** | **`1,574 ms`**（实测 `playback_start_ms`） | **`chico-mac` 真实 Chromium 实测 (2026-12)** |
+| **`open-voice-agent` + `cosyvoice-turbo` (L20)** | **本机 Ollama + 自建 L20 `faster-cosyvoice` WS** | **`692.0 ms` P50**（`875.0 ms` P95，12 轮实测） | **`chico-mac` + L20 隧道零 Mock `ova bench` 实测 (2026-12-22)** |
 
-> **关键结论**：在 **\$0/min、100% 本地离线、零云端依赖** 的约束下，`open-voice-agent` 的 `1,574 ms` 端到端实测已经优于多个默认配置的云端/自托管平台（Cekura v1 实测 Pipecat `1.97 s`、LiveKit `2.59 s`、Retell `2.21 s`、Vapi `3.08 s`）；但距离 **800 ms 以内的“真人感”黄金线** 仍有约 `770 ms` 差距，且瓶颈非常清晰：**TTS 首帧（`790 ms`，占 50.2%）+ LLM 首字与首句攒句（`754 ms`，占 47.9%）**，运行时框架自身开销（ASR 收尾 + 调度 + 浏览器播放）合计不到 **`30 ms`**。
+> **关键结论**：在 **\$0/min、100% 本地离线** 约束下，Kokoro CPU 基线为 `1,574 ms`（已优于 Cekura v1 实测的默认 Pipecat `1.97 s`、LiveKit `2.59 s`、Retell `2.21 s`、Vapi `3.08 s`），而把 TTS 替换为自建 **L20 `cosyvoice-turbo` (`faster-cosyvoice`) + `WebSocketStreamingTTSProvider`** 后，真实零 Mock 端到端首音 **P50 直接打穿至 `692.0 ms`（`-56.0%` / `-882.2 ms`）**，跨入 `500–800 ms` 真人感对话区间，且运行时调度自身开销仍保持 `< 30 ms`。
 
 ## 3. 核心架构维度横向对比
 
@@ -93,13 +94,19 @@
 2. **极低框架调度开销**：本机实测从 `speech_end` 到 ASR 收尾仅 `2.1 ms`，服务端出帧到浏览器开播仅 `26 ms`。
 3. **开箱即用的真实多场景 Studio**：内置 5 套真实人设（全能助手 Nova、技术面试官林工、英语陪练 Alex、产品顾问苏总监、售后专家小安），支持热切换真实 LLM System Prompt 与 Kokoro 音色/语速，并提供实时波形、Smart Turn 决策流与 5 段延迟拆解。
 
-### 客观存在的差距与优化路线（目标：将本地/混合首音压进 `800 ms` 内）
-1. **TTS 首帧占 50%（`790 ms`）**：
-   - *已完成协议与适配器*：新增零核心依赖 `WebSocketStreamingTTSProvider`（`src/open_voice_agent/tts/streaming.py`，支持 `json-pcm`、`cosyvoice`、`cartesia`、`elevenlabs` 四种线协议及原生远端取消，可选 extra `streaming-tts = ["aiohttp>=3.12"]`）。
-   - *同速流式 LLM 受控对照实测*（5 chunk、`90 ms/chunk` LLM + `50 ms` 模拟 TTS 首帧，本机内存 Fake WebSocket）：
-     - `SentenceBuffer` 整句 TTS：`llm_first_text 91.3 ms` → `llm_first_sentence 455.2 ms` → **`tts_first_audio 506.4 ms`**
-     - `WebSocketStreamingTTSProvider`：`llm_first_text 95.8 ms` → `llm_first_sentence 95.9 ms` → **`tts_first_audio 147.2 ms`**（消除攒整句等待 **`-359.2 ms`**，与本机真实 `368.6 ms` 成句等待吻合；端到端打断零脏帧与 `PlaybackLedger` `played_text` 回写均通过单测校验）。
-   - *下一步实机接入*：连接真实 CosyVoice-Turbo / Cartesia / ElevenLabs WebSocket 端点实测公网/局域网 `tts_first_audio` 与整链路 `< 800 ms` 达标情况；本地离线路径则继续缩短首句最小切分阈值并探索 CoreML/MLX 加速。
+### 已验证突破：真实零 Mock `< 800 ms` 端到端实测（2026-12-22）
+1. **本机 Ollama `qwen3:4b-instruct` + 自建 L20 `cosyvoice-turbo` (`faster-cosyvoice`) 零 Mock 实测**：
+   - **链路**：`ova bench --suite default --runs 3 --provider ollama --llm-model qwen3:4b-instruct --tts-mode streaming --tts-protocol cosyvoice --turn-engine smart-turn` → 本地 `cosyvoice_turbo.ws_gateway`（`WS /v1/audio/stream`）→ SSH 隧道 → L20 `Fun-CosyVoice3-0.5B-2512-LLM-HF`（预缓存音色 `zh_ref_aishell`）。
+   - **独立流式 TTS 实测（`ova tts validate --provider streaming`）**：首音 **`421.8 ms`**（含跨区 SSH 隧道 RTT），`8,478 ms` 24 kHz 音频总合成 `1,410.7 ms`，**RTF `0.1664`**（6.0x 实时）。
+   - **3 轮 × 4 回合（12 回合）真实多轮对话 + 动态打断实测结果**：
+     - **端到端首音延迟**：**P50 `692.0 ms`** / P95 `875.0 ms`（较 Kokoro CPU `1,574.2 ms` 下降 **`-56.0%`** / **`-882.2 ms`**，正式打穿 `< 800 ms` 线）。
+     - **打断取消延迟**：**P50 `0.82 ms`** / P95 `1.27 ms`。
+     - **附和/回声误打断率**：**`0.0%`**（`0/3` 附和误打断、`0/3` 回声误打断）。
+     - **Playout Truth 历史回填与脏帧门禁**：**`100.0%`**（`3/3` 精确截断回写），**`0` 残留脏帧**。
+   - *受控对照基线*（5 chunk、`90 ms/chunk` LLM + `50 ms` 模拟 TTS 首帧）：`SentenceBuffer` `506.4 ms` → `WebSocketStreamingTTSProvider` `147.2 ms`（`-70.9%` / `-359.2 ms`）。
+2. **原生 S2S 适配器与四路中立横评（`ova bench --four-way --suite barge-in-800ms`）**：
+   - 新增零核心依赖 `WebSocketRealtimeSpeechProvider`（`src/open_voice_agent/realtime/websocket.py`，覆盖 OpenAI Realtime 与 Gemini Live 双向协议）以及按真实已播时长触发的 `+800 ms` 动态打断套件（`barge-in-800ms`）。
+   - 通过 `uv run ova bench --four-way --runs 2 --turn-engine smart-turn` 可一键在统一口径下对比 `local-zero-cost`、`overseas-cascaded`、`cn-cloud` 与 `native-s2s` 四路架构（4/4 架构均达到 `100%` 历史回填与 `0` 残留事件）。
 2. **语义端点检测（Endpointing）升级**：
    - 已在 `a9547bc` 新增可选 `SmartTurnEngine`（`LinguisticEotPredictor` + 延迟导入 `OnnxEotPredictor`），保持默认 `LocalRuleTurnEngine` 零依赖；后续可接入端侧声学权重模型进一步降低思考停顿误判。
 3. **传输层扩展**：
