@@ -104,9 +104,15 @@ class RealtimeConfigAndWireTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             RealtimeSpeechConfig(url="not-a-ws-url")
         with self.assertRaises(ValueError):
+            RealtimeSpeechConfig(url=_wss_url("/v1"), protocol="invalid")  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
             RealtimeSpeechConfig(url=_wss_url("/v1"), input_sample_rate=0)
         with self.assertRaises(ValueError):
+            RealtimeSpeechConfig(url=_wss_url("/v1"), channels=0)
+        with self.assertRaises(ValueError):
             RealtimeSpeechConfig(url=_wss_url("/v1"), frame_bytes=3)
+        with self.assertRaises(ValueError):
+            RealtimeSpeechConfig(url=_wss_url("/v1"), connect_timeout_s=0)
 
     def test_openai_and_gemini_wire_encoders_and_decoders(self) -> None:
         oai = RealtimeSpeechConfig(
@@ -122,6 +128,11 @@ class RealtimeConfigAndWireTests(unittest.TestCase):
             ["input_audio_buffer.commit", "response.create"],
         )
         self.assertEqual(encode_realtime_cancel(oai), {"type": "response.cancel"})
+
+        # Binary frame, non-dict JSON, and unknown OpenAI event type
+        self.assertEqual(decode_realtime_wire_message(oai, b"\x05\x06").pcm, b"\x05\x06")
+        self.assertEqual(decode_realtime_wire_message(oai, "[]").pcm, b"")
+        self.assertEqual(decode_realtime_wire_message(oai, json.dumps({"type": "session.created"})).pcm, b"")
 
         pcm = b"\x03\x04" * 64
         ev_audio = decode_realtime_wire_message(
@@ -146,17 +157,22 @@ class RealtimeConfigAndWireTests(unittest.TestCase):
         self.assertEqual(encode_realtime_commit(gem), ({"clientContent": {"turnComplete": True}},))
         self.assertEqual(encode_realtime_cancel(gem), {"clientContent": {"interrupted": True}})
 
+        # Gemini non-serverContent and mixed parts (invalid part, text part, empty inlineData)
+        self.assertEqual(decode_realtime_wire_message(gem, json.dumps({"setupComplete": {}})).pcm, b"")
         gem_msg = json.dumps(
             {
                 "serverContent": {
                     "modelTurn": {
                         "parts": [
+                            "ignore-me",
+                            {"text": "前缀"},
+                            {"inlineData": {"data": ""}},
                             {
                                 "inlineData": {
                                     "mimeType": "audio/pcm;rate=24000",
                                     "data": base64.b64encode(pcm).decode("ascii"),
                                 }
-                            }
+                            },
                         ]
                     },
                     "outputTranscription": {"text": "你好"},
@@ -166,8 +182,19 @@ class RealtimeConfigAndWireTests(unittest.TestCase):
         )
         gem_ev = decode_realtime_wire_message(gem, gem_msg)
         self.assertEqual(gem_ev.pcm, pcm)
-        self.assertEqual(gem_ev.text, "你好")
+        self.assertEqual(gem_ev.text, "前缀你好")
         self.assertTrue(gem_ev.done)
+
+        # Gemini minimal serverContent without modelTurn or outputTranscription
+        gem_minimal = decode_realtime_wire_message(gem, json.dumps({"serverContent": {"interrupted": True}}))
+        self.assertTrue(gem_minimal.interrupted)
+        self.assertTrue(gem_minimal.done)
+
+        # Minimal init payloads without optional voice/instructions
+        oai_min = RealtimeSpeechConfig(url=_wss_url("/v1/realtime"), protocol="openai-realtime")
+        self.assertNotIn("voice", encode_realtime_session_init(oai_min)["session"])
+        gem_min = RealtimeSpeechConfig(url=_wss_url("/ws/gemini"), protocol="gemini-live")
+        self.assertNotIn("systemInstruction", encode_realtime_session_init(gem_min)["setup"])
 
 
 class RealtimeSpeechProviderStreamTests(unittest.IsolatedAsyncioTestCase):
@@ -189,10 +216,15 @@ class RealtimeSpeechProviderStreamTests(unittest.IsolatedAsyncioTestCase):
 
         await provider.warmup()
         stream = await provider.open_session(session_id="s2s-1")
+        await stream.send_audio(b"")  # empty audio is a no-op
         await stream.send_audio(b"\x00\x00" * 160)
         await stream.commit()
         frames = [f async for f in stream.frames()]
         await stream.cancel()
+        await stream.cancel()  # idempotent
+        await stream.send_audio(b"\x00\x00")  # no-op after cancel
+        await stream.commit()  # no-op after cancel
+        await stream.aclose()  # idempotent
         await provider.aclose()
 
         self.assertTrue(connector.warmed)
@@ -201,6 +233,135 @@ class RealtimeSpeechProviderStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(frames[0].text, "收到")
         self.assertEqual(connector.connections[0].sent[0]["type"], "session.update")
         self.assertEqual(connector.connections[0].sent[-1]["type"], "response.cancel")
+
+    async def test_eof_midstream_cancel_and_error_resilience(self) -> None:
+        class _FailingCloseConn(_FakeRealtimeConnection):
+            async def send_json(self, payload: Mapping[str, Any]) -> None:
+                if payload.get("type") == "response.cancel":
+                    raise RuntimeError("socket gone")
+                await super().send_json(payload)
+
+            async def close(self) -> None:
+                raise RuntimeError("close failed")
+
+        class _MinimalConnector:
+            def __init__(self, conn: _FailingCloseConn) -> None:
+                self._conn = conn
+
+            async def connect(
+                self, url: str, *, headers: Mapping[str, str], timeout_s: float
+            ) -> _FailingCloseConn:
+                del url, headers, timeout_s
+                return self._conn
+
+        pcm_two_frames = b"\x01\x02" * 1920
+        conn = _FailingCloseConn(
+            [
+                json.dumps({"type": "response.audio.delta", "delta": base64.b64encode(pcm_two_frames).decode("ascii")}),
+                None,
+            ]
+        )
+        provider = WebSocketRealtimeSpeechProvider(
+            RealtimeSpeechConfig(url=_wss_url("/v1/realtime"), protocol="openai-realtime"),
+            connector=_MinimalConnector(conn),
+        )
+        await provider.warmup()  # connector has no warmup
+        stream = await provider.open_session(session_id="s2s-err")
+        received = []
+        async for frame in stream.frames():
+            received.append(frame)
+            await stream.cancel()
+        self.assertEqual(len(received), 1)
+        await provider.aclose()  # connector has no aclose
+
+        # EOF path without response.done
+        eof_conn = _FakeRealtimeConnection([None])
+        eof_provider = WebSocketRealtimeSpeechProvider(
+            RealtimeSpeechConfig(url=_wss_url("/v1/realtime"), protocol="openai-realtime"),
+            connector=_MinimalConnector(eof_conn),  # type: ignore[arg-type]
+        )
+        eof_stream = await eof_provider.open_session(session_id="s2s-eof")
+        self.assertEqual([f async for f in eof_stream.frames()], [])
+        await eof_stream.aclose()
+
+    async def test_aiohttp_connection_and_connector_adapters(self) -> None:
+        import sys
+        import types
+        from unittest.mock import patch
+
+        from open_voice_agent.realtime.websocket import (
+            _AiohttpRealtimeConnection,
+            _AiohttpRealtimeConnector,
+        )
+
+        class _FakeWSMsgType:
+            BINARY = "BINARY"
+            TEXT = "TEXT"
+            CLOSE = "CLOSE"
+            CLOSING = "CLOSING"
+            CLOSED = "CLOSED"
+            ERROR = "ERROR"
+            PING = "PING"
+
+        class _FakeMsg:
+            def __init__(self, msg_type: str, data: Any = None) -> None:
+                self.type = msg_type
+                self.data = data
+
+        class _FakeAiohttpWS:
+            def __init__(self) -> None:
+                self.sent: list[dict[str, Any]] = []
+                self.closed = False
+                self._msgs = [
+                    _FakeMsg(_FakeWSMsgType.BINARY, b"\x01\x02"),
+                    _FakeMsg(_FakeWSMsgType.TEXT, '{"type":"response.done"}'),
+                    _FakeMsg(_FakeWSMsgType.PING, b""),
+                    _FakeMsg(_FakeWSMsgType.CLOSE, None),
+                ]
+
+            async def send_json(self, payload: dict[str, Any]) -> None:
+                self.sent.append(payload)
+
+            async def receive(self) -> _FakeMsg:
+                return self._msgs.pop(0)
+
+            async def close(self) -> None:
+                self.closed = True
+
+        class _FakeSession:
+            def __init__(self) -> None:
+                self.closed = False
+                self.ws = _FakeAiohttpWS()
+
+            async def ws_connect(self, url: str, *, headers: dict[str, str], timeout: float) -> _FakeAiohttpWS:
+                del url, headers, timeout
+                return self.ws
+
+            async def close(self) -> None:
+                self.closed = True
+
+        fake_aiohttp = types.SimpleNamespace(WSMsgType=_FakeWSMsgType, ClientSession=_FakeSession)
+        with patch.dict(sys.modules, {"aiohttp": fake_aiohttp}):
+            connector = _AiohttpRealtimeConnector()
+            conn = await connector.connect(_wss_url("/v1"), headers={"X-Test": "1"}, timeout_s=2.0)
+            self.assertIsInstance(conn, _AiohttpRealtimeConnection)
+            await conn.send_json({"hello": "world"})
+            self.assertEqual(await conn.receive(), b"\x01\x02")
+            self.assertEqual(await conn.receive(), '{"type":"response.done"}')
+            self.assertIsNone(await conn.receive())  # PING -> None
+            self.assertIsNone(await conn.receive())  # CLOSE -> None
+            await conn.close()
+            await conn.close()  # idempotent
+            await conn.send_json({"ignored": True})
+            self.assertIsNone(await conn.receive())
+            await connector.aclose()
+            await connector.aclose()
+
+        # ImportError path when aiohttp is absent
+        with patch.dict(sys.modules, {"aiohttp": None}):
+            missing_connector = _AiohttpRealtimeConnector()
+            with self.assertRaises(RuntimeError):
+                await missing_connector.warmup()
 
 
 class FourWayAnd800msBenchmarkTests(unittest.IsolatedAsyncioTestCase):
