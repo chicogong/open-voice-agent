@@ -56,6 +56,10 @@ const elements = {
   ttsLatency: document.querySelector("#ttsLatency"),
   playbackLatency: document.querySelector("#playbackLatency"),
   latencyTotal: document.querySelector("#latencyTotal"),
+  outputLatency: document.querySelector("#outputLatency"),
+  sessionPercentiles: document.querySelector("#sessionPercentiles"),
+  turnCountMetric: document.querySelector("#turnCountMetric"),
+  uiSwitches: document.querySelectorAll(".ui-switch"),
   segAsr: document.querySelector("#segAsr"),
   segLlm: document.querySelector("#segLlm"),
   segSentence: document.querySelector("#segSentence"),
@@ -136,7 +140,75 @@ const FALLBACK_PERSONAS = [
     tts_speed: 0.96,
     language: "zh",
   },
+  {
+    id: "interpreter",
+    name: "译者",
+    role: "双语同声传译",
+    tagline: "预翻译字幕 + 稳定前缀低延迟播报",
+    greeting: "同声传译已就绪。直接开始说话，我会实时预译并保留数字与术语。",
+    sample_hint: "自动切换同声传译模式，验证预翻译、数字准确度与中英互译。",
+    tts_speaker: 30,
+    tts_speed: 1.0,
+    language: "zh",
+    default_mode: "interpreter",
+    vad_profile: "fast",
+  },
+  {
+    id: "concierge",
+    name: "小途",
+    role: "出行与工具助手",
+    tagline: "MCP 工具调用与慢工具垫话体验",
+    greeting: "你好，我是小途。查天气、查路线或调用工具都可以直接告诉我。",
+    sample_hint: "参考 TRTC-AI 地图/工具场景，演示自动工具调用与慢工具垫话。",
+    tts_speaker: 33,
+    tts_speed: 1.02,
+    language: "zh",
+    vad_profile: "fast",
+  },
+  {
+    id: "briefing",
+    name: "纪要官",
+    role: "会议纪要与记忆",
+    tagline: "知识库检索与跨轮记忆沉淀助手",
+    greeting: "你好，我是纪要官。你可以边讲边记，随时追问前面的结论和数字。",
+    sample_hint: "结合本地 RAG 与长期记忆，重点验证多轮事实保持与金额准确度。",
+    tts_speaker: 34,
+    tts_speed: 1.0,
+    language: "zh",
+  },
 ];
+
+const UI_THEME_KEY = "ova_ui_theme";
+const VALID_UI_THEMES = new Set(["studio", "minimal", "broadcast"]);
+const latencyHistory = [];
+
+function applyUiTheme(theme, { persist = true } = {}) {
+  const resolved = VALID_UI_THEMES.has(theme) ? theme : "studio";
+  document.body.dataset.uiTheme = resolved;
+  elements.uiSwitches?.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.uiTheme === resolved);
+  });
+  if (persist) {
+    try { localStorage.setItem(UI_THEME_KEY, resolved); } catch (_) { /* ignore */ }
+  }
+}
+
+function initUiTheme() {
+  const paramTheme = new URLSearchParams(location.search).get("ui");
+  let saved = null;
+  try { saved = localStorage.getItem(UI_THEME_KEY); } catch (_) { /* ignore */ }
+  applyUiTheme(paramTheme || saved || "studio", { persist: Boolean(paramTheme) });
+  elements.uiSwitches?.forEach((btn) => {
+    btn.addEventListener("click", () => applyUiTheme(btn.dataset.uiTheme || "studio"));
+  });
+}
+
+function computePercentile(values, q) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.max(0, Math.ceil(q * sorted.length) - 1);
+  return sorted[idx];
+}
 
 let personas = [...FALLBACK_PERSONAS];
 let activePersona = personas[0];
@@ -348,6 +420,12 @@ function selectPersona(personaId) {
   const found = personas.find((item) => item.id === personaId);
   if (!found) return;
   updatePersonaUi(found, { resetGreeting: true });
+  if (found.default_mode) {
+    sendSetMode(found.default_mode);
+  }
+  if (found.vad_profile && elements.vadProfileBadge) {
+    elements.vadProfileBadge.textContent = `VAD · ${found.vad_profile}`;
+  }
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: "set_persona", persona: found.id }));
     elements.events.querySelector(".empty-event")?.remove();
@@ -846,11 +924,30 @@ function handleServerMessage(message) {
 
     const vals = [asrMs, llmMs, sentenceDelta, ttsMs, playDelta];
     const stageSum = vals.reduce((acc, v) => acc + v, 0);
-    const e2eTotal = Number.isFinite(duration.playback_start_ms)
+    const outputLatencyMs =
+      context && Number.isFinite(context.outputLatency) && context.outputLatency > 0
+        ? context.outputLatency * 1000
+        : 0;
+    const rawE2eTotal = Number.isFinite(duration.playback_start_ms)
       ? duration.playback_start_ms
       : Number.isFinite(duration.server_first_audio_ms)
         ? duration.server_first_audio_ms
         : stageSum;
+    const e2eTotal = rawE2eTotal > 0 ? rawE2eTotal + outputLatencyMs : 0;
+    if (elements.outputLatency) {
+      elements.outputLatency.textContent = outputLatencyMs > 0 ? format(outputLatencyMs) : "0 ms";
+    }
+    if (e2eTotal > 0 && !message.interrupted) {
+      latencyHistory.push(e2eTotal);
+      const p50 = computePercentile(latencyHistory, 0.5);
+      const p95 = computePercentile(latencyHistory, 0.95);
+      if (elements.sessionPercentiles && p50 !== null && p95 !== null) {
+        elements.sessionPercentiles.textContent = `${format(p50)} / ${format(p95)}`;
+      }
+      if (elements.turnCountMetric) {
+        elements.turnCountMetric.textContent = String(latencyHistory.length);
+      }
+    }
     if (elements.latencyTotal) {
       elements.latencyTotal.textContent = e2eTotal > 0 ? `总计 ${format(e2eTotal)}` : "—";
     }
@@ -1076,10 +1173,12 @@ window.addEventListener("beforeunload", () => {
   stream?.getTracks().forEach((track) => track.stop());
 });
 
+initUiTheme();
 bindPersonaButtons();
 void loadPersonas();
 void loadHealth();
 
-// Expose deterministic protocol handler for headless/visual verification.
+// Expose deterministic protocol handler and UI theme switcher for QA.
 window.__ovaHandleServerMessage = handleServerMessage;
+window.__ovaSetUiTheme = (theme) => applyUiTheme(theme, { persist: false });
 requestAnimationFrame(drawWaveform);

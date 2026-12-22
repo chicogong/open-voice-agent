@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/assets/styles.css">
   </head>
-  <body data-voice-state="idle" data-demo-mode="false">
+  <body data-voice-state="idle" data-demo-mode="false" data-ui-theme="studio">
     <main class="app-shell">
       <header class="app-bar">
         <a class="brand" href="/" aria-label="Open Voice Agent 首页">
@@ -19,6 +19,11 @@
           </span>
         </a>
         <div class="bar-badges">
+          <div class="ui-switcher" role="group" aria-label="界面版本切换">
+            <button type="button" class="ui-switch active" data-ui-theme="studio">控制台</button>
+            <button type="button" class="ui-switch" data-ui-theme="minimal">极简</button>
+            <button type="button" class="ui-switch" data-ui-theme="broadcast">导播台</button>
+          </div>
           <span class="pill-badge smart-turn-pill" id="smartTurnBadge" title="TurnDecisionEngine 实时话权闸门">
             <span class="pill-dot" aria-hidden="true"></span>
             <span id="smartTurnText">Smart Turn · 默认开启</span>
@@ -62,6 +67,15 @@
           </button>
           <button type="button" class="persona-chip" role="tab" aria-selected="false" data-persona-id="support">
             <strong>小安</strong><span>售后安抚专家</span>
+          </button>
+          <button type="button" class="persona-chip" role="tab" aria-selected="false" data-persona-id="interpreter">
+            <strong>译者</strong><span>双语同声传译</span>
+          </button>
+          <button type="button" class="persona-chip" role="tab" aria-selected="false" data-persona-id="concierge">
+            <strong>小途</strong><span>出行与工具助手</span>
+          </button>
+          <button type="button" class="persona-chip" role="tab" aria-selected="false" data-persona-id="briefing">
+            <strong>纪要官</strong><span>会议纪要与记忆</span>
           </button>
         </div>
 
@@ -222,6 +236,9 @@
             <div><dt>LLM 成句</dt><dd id="sentenceLatency">—</dd></div>
             <div><dt>TTS 首帧</dt><dd id="ttsLatency">—</dd></div>
             <div><dt>浏览器开播</dt><dd id="playbackLatency">—</dd></div>
+            <div><dt>输出硬件延迟</dt><dd id="outputLatency">—</dd></div>
+            <div><dt>会话 P50 / P95</dt><dd id="sessionPercentiles">—</dd></div>
+            <div><dt>累计轮次</dt><dd id="turnCountMetric">0</dd></div>
             <div><dt>当前人设</dt><dd id="activePersonaMetric">Nova · zh</dd></div>
             <div class="metric-wide"><dt>确认听到文本 (Playout Truth)</dt><dd id="playedText">—</dd></div>
           </dl>

@@ -127,7 +127,7 @@ def test_persona_and_ollama_brevity_defaults() -> None:
     assert OllamaStreamingLlm().max_tokens <= 120
     assert OpenAICompatibleLlm().max_tokens <= 180
     personas = list_personas()
-    assert len(personas) == 5
+    assert len(personas) == 8
     for persona in personas:
         prompt = persona.system_prompt
         assert ("60 字" in prompt) or ("35 words" in prompt)

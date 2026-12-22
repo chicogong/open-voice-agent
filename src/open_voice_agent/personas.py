@@ -19,10 +19,14 @@ class VoicePersona:
     tts_speaker: int = 30
     tts_speed: float = 1.0
     language: str = "zh"
+    default_mode: str = "conversation"
+    vad_profile: str = "responsive"
+    hotwords: tuple[str, ...] = ()
 
     def as_public_dict(self) -> dict[str, object]:
         payload = asdict(self)
         payload.pop("system_prompt", None)
+        payload["hotwords"] = list(self.hotwords)
         return payload
 
 
@@ -43,6 +47,7 @@ BUILTIN_PERSONAS: tuple[VoicePersona, ...] = (
         tts_speaker=30,
         tts_speed=1.0,
         language="zh",
+        hotwords=("Open Voice Agent", "WorkDeck", "CosyVoice"),
     ),
     VoicePersona(
         id="interviewer",
@@ -59,6 +64,7 @@ BUILTIN_PERSONAS: tuple[VoicePersona, ...] = (
         tts_speaker=35,
         tts_speed=1.02,
         language="zh",
+        hotwords=("TTFT", "VAD", "EOU", "WebRTC", "CUDA"),
     ),
     VoicePersona(
         id="coach",
@@ -106,6 +112,59 @@ BUILTIN_PERSONAS: tuple[VoicePersona, ...] = (
         tts_speaker=32,
         tts_speed=0.96,
         language="zh",
+        vad_profile="noisy",
+    ),
+    VoicePersona(
+        id="interpreter",
+        name="译者",
+        role="双语同声传译",
+        tagline="预翻译字幕 + 稳定前缀低延迟播报",
+        greeting="同声传译已就绪。直接开始说话，我会实时预译并保留数字与术语。",
+        sample_hint="自动切换同声传译模式，验证预翻译、数字准确度与中英互译",
+        system_prompt=(
+            "Translate strictly between Chinese and English. Output ONLY the translation with no notes. "
+            "Preserve all numbers, amounts, dates, and technical identifiers exactly."
+        ),
+        tts_speaker=30,
+        tts_speed=1.0,
+        language="zh",
+        default_mode="interpreter",
+        vad_profile="fast",
+        hotwords=("milliseconds", "latency", "RMB", "USD"),
+    ),
+    VoicePersona(
+        id="concierge",
+        name="小途",
+        role="出行与工具助手",
+        tagline="MCP 工具调用与慢工具垫话体验",
+        greeting="你好，我是小途。查天气、查路线或调用工具都可以直接告诉我。",
+        sample_hint="参考 TRTC-AI 地图/工具场景，演示自动工具调用与慢工具垫话",
+        system_prompt=(
+            "你是小途，一个高效简洁的出行与工具语音助手。涉及天气、时间、位置或外部查询时优先调用工具，"
+            "拿到结果后用 1 到 2 句自然口语回复，精确保留数字与单位，不用 Markdown。"
+        ),
+        tts_speaker=33,
+        tts_speed=1.02,
+        language="zh",
+        vad_profile="fast",
+        hotwords=("MCP", "北京", "上海", "深圳"),
+    ),
+    VoicePersona(
+        id="briefing",
+        name="纪要官",
+        role="会议纪要与记忆",
+        tagline="知识库检索与跨轮记忆沉淀助手",
+        greeting="你好，我是纪要官。你可以边讲边记，随时追问前面的结论和数字。",
+        sample_hint="结合本地 RAG 与长期记忆，重点验证多轮事实保持与金额准确度",
+        system_prompt=(
+            "你是纪要官，负责在实时语音中准确记录并回答会议要点、负责人、时间节点和金额。"
+            "优先依据提供的知识库与历史记忆回答，绝不编造数字；口语化回复，控制在 2 句话、60 字以内。"
+        ),
+        tts_speaker=34,
+        tts_speed=1.0,
+        language="zh",
+        vad_profile="responsive",
+        hotwords=("P0", "P1", "OKR", "KPI"),
     ),
 )
 

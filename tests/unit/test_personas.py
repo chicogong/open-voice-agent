@@ -26,14 +26,17 @@ from open_voice_agent.vad.frame import PcmFrame
 
 def test_builtin_personas_contract() -> None:
     personas = list_personas()
-    assert len(personas) == 5
+    assert len(personas) == 8
     ids = [p.id for p in personas]
-    assert len(set(ids)) == 5
+    assert len(set(ids)) == 8
     assert DEFAULT_PERSONA_ID in ids
+    assert {"interpreter", "concierge", "briefing"}.issubset(ids)
     for persona in personas:
         public = persona.as_public_dict()
         assert "system_prompt" not in public
         assert public["id"] == persona.id
+        assert public["default_mode"] in {"conversation", "interpreter"}
+        assert public["vad_profile"] in {"responsive", "fast", "noisy"}
         assert persona.system_prompt.strip()
         assert persona.greeting.strip()
         assert persona.tts_speed > 0
@@ -165,7 +168,7 @@ def test_browser_personas_endpoint_and_normal_turn_decision() -> None:
             assert resp.status == 200
             data = await resp.json()
             assert data["default"] == DEFAULT_PERSONA_ID
-            assert len(data["personas"]) == 5
+            assert len(data["personas"]) == 8
 
             async with client.ws_connect("/ws/vad") as ws:
                 await ws.send_json(
