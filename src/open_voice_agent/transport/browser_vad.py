@@ -70,12 +70,18 @@ class BrowserVadSession:
         asr_enabled: bool = False,
         llm_enabled: bool = False,
         tts_enabled: bool = False,
+        knowledge_enabled: bool | None = None,
+        memory_enabled: bool | None = None,
+        tool_names: tuple[str, ...] | None = None,
         clock: Clock = monotonic_ns,
     ) -> None:
         self._model_factory = model_factory
         self._asr_enabled = asr_enabled
         self._llm_enabled = llm_enabled
         self._tts_enabled = tts_enabled
+        self._knowledge_enabled = knowledge_enabled
+        self._memory_enabled = memory_enabled
+        self._tool_names = tool_names
         self._clock = clock
         self._normalizer: StreamingPcmNormalizer | None = None
         self._processor: VadProcessor | None = None
@@ -101,6 +107,17 @@ class BrowserVadSession:
             asr=FeatureStatus(self._asr_enabled),
             llm=FeatureStatus(self._llm_enabled),
             tts=FeatureStatus(self._tts_enabled),
+            knowledge=(
+                FeatureStatus(self._knowledge_enabled)
+                if self._knowledge_enabled is not None
+                else None
+            ),
+            memory=(
+                FeatureStatus(self._memory_enabled)
+                if self._memory_enabled is not None
+                else None
+            ),
+            tools=self._tool_names,
         )
 
     def push(self, data: bytes) -> list[BrowserOutput]:

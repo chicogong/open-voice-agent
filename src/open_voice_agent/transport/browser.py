@@ -248,6 +248,9 @@ def create_browser_app(
             asr_enabled=resolved_asr_provider is not None,
             llm_enabled=session_llm is not None,
             tts_enabled=session_tts is not None,
+            knowledge_enabled=knowledge is not None,
+            memory_enabled=memory is not None,
+            tool_names=tuple(t.name for t in active_tools),
         )
         send_lock = asyncio.Lock()
         speech_start_ns: int | None = None
