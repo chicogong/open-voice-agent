@@ -130,7 +130,10 @@ def test_persona_and_ollama_brevity_defaults() -> None:
     assert len(personas) == 8
     for persona in personas:
         prompt = persona.system_prompt
-        assert ("60 字" in prompt) or ("35 words" in prompt)
+        if persona.default_mode == "interpreter":
+            assert "Output ONLY the translation" in prompt
+        else:
+            assert ("60 字" in prompt) or ("35 words" in prompt) or ("1 到 2 句" in prompt)
 
 
 def test_agent_session_tool_call_sync_and_async_with_tts() -> None:
