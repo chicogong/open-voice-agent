@@ -22,9 +22,16 @@ class BrowserServerConfig:
     llm_api_key: str | None = None
     llm_model: str = "qwen3:4b-instruct"
     enable_tts: bool = False
+    tts_provider: str = "kokoro"
     tts_model_dir: Path | None = None
     tts_speaker: int = 30
     tts_speed: float = 1.0
+    tts_url: str | None = None
+    tts_protocol: str = "cosyvoice"
+    tts_voice: str | None = None
+    tts_model: str | None = None
+    tts_api_key: str | None = None
+    tts_sample_rate: int = 24_000
     smart_turn: bool = True
     demo_mode: bool = False
 
@@ -33,10 +40,18 @@ class BrowserServerConfig:
             raise ValueError("port must be between 1 and 65535")
         if self.llm_provider not in {"ollama", "openai"}:
             raise ValueError(f"unsupported llm_provider: {self.llm_provider}")
+        if self.tts_provider not in {"kokoro", "streaming"}:
+            raise ValueError(f"unsupported tts_provider: {self.tts_provider}")
+        if self.tts_protocol not in {"json-pcm", "cosyvoice", "cartesia", "elevenlabs"}:
+            raise ValueError(f"unsupported tts_protocol: {self.tts_protocol}")
         if self.tts_speed <= 0:
             raise ValueError("tts_speed must be positive")
+        if self.tts_sample_rate <= 0:
+            raise ValueError("tts_sample_rate must be positive")
         if self.enable_tts and not self.enable_llm:
             raise ValueError("--tts requires --llm")
+        if self.enable_tts and self.tts_provider == "streaming" and not self.tts_url:
+            raise ValueError("--tts-provider streaming requires --tts-url")
         if self.demo_mode and any(
             (
                 self.model_path is not None,
@@ -45,6 +60,7 @@ class BrowserServerConfig:
                 self.enable_llm,
                 self.enable_tts,
                 self.tts_model_dir is not None,
+                self.tts_url is not None,
             )
         ):
             raise ValueError("demo_mode cannot be combined with model or provider options")

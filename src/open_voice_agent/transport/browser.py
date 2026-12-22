@@ -707,7 +707,7 @@ def run_browser_server(config: BrowserServerConfig) -> None:
     model_factory: ModelFactory | None = None
     asr_factory: AsrFactory | None = None
     llm_provider: LLMProvider | None = None
-    tts_provider: TTSProvider | None = None
+    tts_provider: TTSProvider | StreamingInputTTSProvider | None = None
     if config.demo_mode:
         from open_voice_agent.demo import (
             DemoEnergyVad,
@@ -732,14 +732,35 @@ def run_browser_server(config: BrowserServerConfig) -> None:
     if config.enable_tts and not config.demo_mode:
         if llm_provider is None:
             raise ValueError("--tts requires --llm")
-        from open_voice_agent.tts import KokoroStreamingTts, ensure_kokoro_model
+        if config.tts_provider == "streaming":
+            from typing import cast
 
-        verified_tts_model = ensure_kokoro_model(config.tts_model_dir)
-        tts_provider = KokoroStreamingTts.from_model_dir(
-            verified_tts_model,
-            speaker_id=config.tts_speaker,
-            speed=config.tts_speed,
-        )
+            from open_voice_agent.tts import (
+                StreamingInputTTSConfig,
+                StreamingTtsProtocol,
+                WebSocketStreamingTTSProvider,
+            )
+
+            assert config.tts_url is not None
+            tts_provider = WebSocketStreamingTTSProvider(
+                StreamingInputTTSConfig(
+                    url=config.tts_url,
+                    protocol=cast(StreamingTtsProtocol, config.tts_protocol),
+                    sample_rate=config.tts_sample_rate,
+                    api_key=config.tts_api_key,
+                    voice=config.tts_voice,
+                    model=config.tts_model,
+                )
+            )
+        else:
+            from open_voice_agent.tts import KokoroStreamingTts, ensure_kokoro_model
+
+            verified_tts_model = ensure_kokoro_model(config.tts_model_dir)
+            tts_provider = KokoroStreamingTts.from_model_dir(
+                verified_tts_model,
+                speaker_id=config.tts_speaker,
+                speed=config.tts_speed,
+            )
     web.run_app(
         create_browser_app(
             config.model_path,

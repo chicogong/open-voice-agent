@@ -51,6 +51,12 @@ class ScenarioBenchmarkConfig:
     provider: Literal["mock", "ollama"] = "mock"
     ollama_url: str = "http://127.0.0.1:11434"
     llm_model: str = "qwen3:4b-instruct"
+    tts_url: str | None = None
+    tts_protocol: Literal["json-pcm", "cosyvoice", "cartesia", "elevenlabs"] = "cosyvoice"
+    tts_voice: str | None = None
+    tts_model: str | None = None
+    tts_api_key: str | None = None
+    tts_sample_rate: int = 24_000
 
     def __post_init__(self) -> None:
         if self.runs <= 0:
@@ -59,6 +65,8 @@ class ScenarioBenchmarkConfig:
             raise ValueError("llm_chunk_delay_ms must be non-negative")
         if self.tts_frame_delay_ms < 0:
             raise ValueError("tts_frame_delay_ms must be non-negative")
+        if self.tts_sample_rate <= 0:
+            raise ValueError("tts_sample_rate must be positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,6 +423,19 @@ def _build_providers(
     tts: TTSProvider | StreamingInputTTSProvider
     if tts_factory is not None:
         tts = tts_factory()
+    elif config.tts_mode == "streaming" and config.tts_url is not None:
+        from open_voice_agent.tts import StreamingInputTTSConfig, WebSocketStreamingTTSProvider
+
+        tts = WebSocketStreamingTTSProvider(
+            StreamingInputTTSConfig(
+                url=config.tts_url,
+                protocol=config.tts_protocol,
+                sample_rate=config.tts_sample_rate,
+                api_key=config.tts_api_key,
+                voice=config.tts_voice,
+                model=config.tts_model,
+            )
+        )
     elif config.tts_mode == "streaming":
         tts = _BenchmarkStreamingInputTts(frame_delay_ms=config.tts_frame_delay_ms)
     else:

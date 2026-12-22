@@ -166,10 +166,27 @@ def build_parser() -> argparse.ArgumentParser:
     browser_parser.add_argument("--llm-base-url", help="base URL for --llm-provider openai")
     browser_parser.add_argument("--llm-api-key", help="API key for --llm-provider openai (defaults to env)")
     browser_parser.add_argument("--llm-model", default="qwen3:4b-instruct")
-    browser_parser.add_argument("--tts", action="store_true", help="enable local Kokoro synthesis and browser playback")
+    browser_parser.add_argument("--tts", action="store_true", help="enable TTS synthesis and browser playback")
+    browser_parser.add_argument(
+        "--tts-provider",
+        choices=("kokoro", "streaming"),
+        default="kokoro",
+        help="TTS backend: local Kokoro or bidirectional WebSocket streaming TTS",
+    )
     browser_parser.add_argument("--tts-model-dir", type=Path)
     browser_parser.add_argument("--tts-speaker", type=int, default=30)
     browser_parser.add_argument("--tts-speed", type=float, default=1.0)
+    browser_parser.add_argument("--tts-url", help="WebSocket URL for --tts-provider streaming")
+    browser_parser.add_argument(
+        "--tts-protocol",
+        choices=("json-pcm", "cosyvoice", "cartesia", "elevenlabs"),
+        default="cosyvoice",
+        help="Wire protocol for --tts-provider streaming",
+    )
+    browser_parser.add_argument("--tts-voice", help="Voice ID for --tts-provider streaming")
+    browser_parser.add_argument("--tts-model", help="Model ID for --tts-provider streaming")
+    browser_parser.add_argument("--tts-api-key", help="API key for --tts-provider streaming")
+    browser_parser.add_argument("--tts-sample-rate", type=int, default=24_000)
     browser_parser.add_argument(
         "--no-smart-turn",
         dest="smart_turn",
@@ -207,9 +224,24 @@ def build_parser() -> argparse.ArgumentParser:
     tts_download.add_argument("--destination", type=Path)
     tts_validate = tts_commands.add_parser("validate", help="synthesize text and report streaming latency")
     tts_validate.add_argument("text")
+    tts_validate.add_argument(
+        "--provider",
+        choices=("kokoro", "streaming"),
+        default="kokoro",
+    )
     tts_validate.add_argument("--model-dir", type=Path)
     tts_validate.add_argument("--speaker", type=int, default=30)
     tts_validate.add_argument("--speed", type=float, default=1.0)
+    tts_validate.add_argument("--url", help="WebSocket URL for --provider streaming")
+    tts_validate.add_argument(
+        "--protocol",
+        choices=("json-pcm", "cosyvoice", "cartesia", "elevenlabs"),
+        default="cosyvoice",
+    )
+    tts_validate.add_argument("--voice", help="Voice ID for --provider streaming")
+    tts_validate.add_argument("--model", help="Model ID for --provider streaming")
+    tts_validate.add_argument("--api-key", help="API key for --provider streaming")
+    tts_validate.add_argument("--sample-rate", type=int, default=24_000)
     tts_validate.add_argument("--output", type=Path, default=Path("/tmp/open-voice-agent-tts.wav"))
     vad_parser = subparsers.add_parser("vad", help="download and validate the VAD model")
     vad_commands = vad_parser.add_subparsers(dest="vad_command", required=True)
@@ -276,6 +308,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bench_parser.add_argument("--ollama-url", default=RECOMMENDED_OLLAMA_URL)
     bench_parser.add_argument("--llm-model", default=RECOMMENDED_LLM_MODEL)
+    bench_parser.add_argument("--tts-url", help="WebSocket URL for real --tts-mode streaming benchmarks")
+    bench_parser.add_argument(
+        "--tts-protocol",
+        choices=("json-pcm", "cosyvoice", "cartesia", "elevenlabs"),
+        default="cosyvoice",
+    )
+    bench_parser.add_argument("--tts-voice", help="Voice ID for streaming TTS benchmark")
+    bench_parser.add_argument("--tts-model", help="Model ID for streaming TTS benchmark")
+    bench_parser.add_argument("--tts-api-key", help="API key for streaming TTS benchmark")
+    bench_parser.add_argument("--tts-sample-rate", type=int, default=24_000)
     bench_parser.add_argument("--llm-chunk-delay-ms", type=int, default=8)
     bench_parser.add_argument("--tts-frame-delay-ms", type=int, default=12)
     bench_parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
@@ -467,6 +509,78 @@ async def run_tts_validation(
     }
 
 
+async def run_streaming_tts_validation(
+    text: str,
+    *,
+    url: str,
+    protocol: str,
+    sample_rate: int,
+    voice: str | None,
+    model: str | None,
+    api_key: str | None,
+    output: Path,
+) -> dict[str, Any]:
+    from typing import cast
+
+    from open_voice_agent.tts import (
+        StreamingInputTTSConfig,
+        StreamingTtsProtocol,
+        WebSocketStreamingTTSProvider,
+    )
+
+    provider = WebSocketStreamingTTSProvider(
+        StreamingInputTTSConfig(
+            url=url,
+            protocol=cast(StreamingTtsProtocol, protocol),
+            sample_rate=sample_rate,
+            api_key=api_key,
+            voice=voice,
+            model=model,
+        )
+    )
+    frames = []
+    started = time.perf_counter()
+    first_frame_at: float | None = None
+    try:
+        stream = await provider.open_stream(round_id="validation")
+        try:
+            async def _sender() -> None:
+                await stream.send_text(text)
+                await stream.flush()
+
+            sender_task = asyncio.create_task(_sender())
+            async for frame in stream.frames():
+                if first_frame_at is None:
+                    first_frame_at = time.perf_counter()
+                frames.append(frame)
+            await sender_task
+        finally:
+            await stream.aclose()
+    finally:
+        await provider.aclose()
+    finished = time.perf_counter()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(output), "wb") as destination:
+        destination.setnchannels(1)
+        destination.setsampwidth(2)
+        destination.setframerate(sample_rate)
+        destination.writeframes(b"".join(frame.payload for frame in frames))
+    audio_ms = sum(frame.duration_ms for frame in frames)
+    synthesis_ms = (finished - started) * 1000
+    return {
+        "provider": "streaming",
+        "protocol": protocol,
+        "url": url,
+        "sample_rate": sample_rate,
+        "frames": len(frames),
+        "audio_ms": audio_ms,
+        "first_audio_ms": round((first_frame_at - started) * 1000, 1) if first_frame_at is not None else None,
+        "synthesis_ms": round(synthesis_ms, 1),
+        "realtime_factor": round(synthesis_ms / audio_ms, 4) if audio_ms else None,
+        "output": str(output),
+    }
+
+
 def run_asr_validation(
     wav_path: Path,
     model_dir: Path | None,
@@ -572,6 +686,7 @@ def main() -> None:
                 args.llm,
                 args.tts,
                 args.tts_model_dir is not None,
+                args.tts_url is not None,
             )
         ):
             raise SystemExit("--mock cannot be combined with model or provider options")
@@ -589,9 +704,16 @@ def main() -> None:
                 llm_api_key=args.llm_api_key,
                 llm_model=args.llm_model,
                 enable_tts=args.tts,
+                tts_provider=args.tts_provider,
                 tts_model_dir=args.tts_model_dir,
                 tts_speaker=args.tts_speaker,
                 tts_speed=args.tts_speed,
+                tts_url=args.tts_url,
+                tts_protocol=args.tts_protocol,
+                tts_voice=args.tts_voice,
+                tts_model=args.tts_model,
+                tts_api_key=args.tts_api_key,
+                tts_sample_rate=args.tts_sample_rate,
                 smart_turn=args.smart_turn,
                 demo_mode=args.mock,
             )
@@ -620,9 +742,25 @@ def main() -> None:
 
         print(ensure_kokoro_model(args.destination))
     elif args.command == "tts" and args.tts_command == "validate":
-        result = asyncio.run(
-            run_tts_validation(args.text, args.model_dir, args.speaker, args.speed, args.output)
-        )
+        if args.provider == "streaming":
+            if not args.url:
+                raise SystemExit("--url is required for --provider streaming")
+            result = asyncio.run(
+                run_streaming_tts_validation(
+                    args.text,
+                    url=args.url,
+                    protocol=args.protocol,
+                    sample_rate=args.sample_rate,
+                    voice=args.voice,
+                    model=args.model,
+                    api_key=args.api_key,
+                    output=args.output,
+                )
+            )
+        else:
+            result = asyncio.run(
+                run_tts_validation(args.text, args.model_dir, args.speaker, args.speed, args.output)
+            )
         print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.command == "vad" and args.vad_command == "download":
         print(ensure_silero_model(args.destination))
@@ -651,6 +789,12 @@ def main() -> None:
             provider=args.provider,
             ollama_url=args.ollama_url,
             llm_model=args.llm_model,
+            tts_url=args.tts_url,
+            tts_protocol=args.tts_protocol,
+            tts_voice=args.tts_voice,
+            tts_model=args.tts_model,
+            tts_api_key=args.tts_api_key,
+            tts_sample_rate=args.tts_sample_rate,
         )
         summary = asyncio.run(run_scenario_benchmark(config))
         rendered = format_benchmark_json(summary) if args.json else format_benchmark_markdown(summary)
