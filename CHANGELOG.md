@@ -2,6 +2,22 @@
 
 All notable changes to `open-voice-agent` are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Hybrid RAG Retrieval (`HybridKnowledgeRetriever`)**: Zero-core-dependency `EmbeddingProvider` protocol and vector-biased linear fusion (`0.85 vector + 0.15 lexical`) over `SqliteKnowledgeBase` / `HttpKnowledgeRetriever` (`knowledge.py`).
+- **Simultaneous Interpretation & Pre-Translation (#7, #10)**: `IncrementalSentenceSegmenter`, `SimultaneousTranslator` (LRU cache, rolling context, glossary, numeric fidelity guardrails, 140ms debounced pre-translation), browser spoken TTS integration, and `ova interpret`.
+- **8 Scenario Agents, 3 UI Versions & SmartTurn Default (#8, #10)**: Added `interpreter`, `concierge`, and `briefing` personas with `default_mode`/`vad_profile`/`hotwords`; `?ui=studio|minimal|broadcast` themes (including warm cream `minimal` companion and dark `broadcast` desk); multi-turn `P50/P95` and `outputLatency` telemetry; `evaluation/accuracy_bench.py` (`CER`/`WER`/`numeric_exact_match_rate`/`evaluate_eot_suite`).
+- **Memory Provenance/TTL, Native Tools, CLI & Skill (#9)**: `MemoryFact` provenance/confidence/TTL with non-destructive SQLite migration, `build_memory_tools()`, incremental `mtime` KB indexing, `ova kb` / `ova memory`, `skills/open-voice-agent/SKILL.md`, and `docs/knowledge-and-memory.md`.
+- **Deployment, PyPI OIDC & Privacy Gate (#9, #10)**: `Dockerfile`, `docker-compose.yml`, `scripts/deploy_smoke.py`, `scripts/bench_hotpath.py`, `.github/workflows/publish-pypi.yml`, and `scripts/audit_privacy.py` wired into CI.
+- **Real-Time Streaming Stack (#5, #6)**: `WebSocketStreamingAsrProvider`, dual-protocol sherpa server example, pooled `OpenAICompatibleLlm`, MCP HTTP bridge, tool filler/timeout/cancellation, and browser tool-call cards.
+
+### Fixed
+
+- Fixed Python 3.10 `asyncio.TimeoutError` handling in `asr/websocket.py` (#5) and `runtime/agent_session.py` (#6).
+- Scrubbed personal machine paths/hostnames from tracked docs and examples (#9) and fixed `[hidden]` translation caption row CSS (#10).
+
 ## [0.2.0] - 2026-12-22
 
 First full-stack milestone release of the zero-core-dependency, provider-neutral

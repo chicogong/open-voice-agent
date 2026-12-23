@@ -7,9 +7,9 @@
 Open Voice Agent 专注解决语音 Demo 与可信对话运行时之间最难的工程边界：一轮对话何时开始和结束、如何区分附和（backchannel）/回声与真实插话（barge-in）、哪些迟到输出必须丢弃，以及用户端究竟听到了哪些音频。
 
 <p align="center">
-  <img src="docs/assets/studio-hero.png" alt="Open Voice Agent Studio — 5 套真实人设、实时波形、1971 ms 本地端到端首帧与 100% 播放事实对齐" width="100%" />
+  <img src="docs/assets/studio-hero.png" alt="Open Voice Agent Studio — 实时波形、端到端首帧与 100% 播放事实对齐" width="100%" />
   <br />
-  <em>本机真实 4 模型零 Mock 浏览器实测（Silero VAD + X-ASR + Ollama Qwen3 + Kokoro TTS，100% 离线，$0/min），支持 5 套人设热切换与播放事实（Playout Truth）闭环校验。</em>
+  <em>本机真实 4 模型零 Mock 浏览器实测（Silero VAD + X-ASR + Ollama Qwen3 + Kokoro TTS，100% 离线，$0/min），支持多场景人设热切换与播放事实（Playout Truth）闭环校验。</em>
 </p>
 
 ## 核心特点
@@ -20,10 +20,37 @@ Open Voice Agent 专注解决语音 Demo 与可信对话运行时之间最难的
 | 播放事实级打断 | 分开记账“已生成、已发送、浏览器确认播放”；被打断的轮次严格按用户实际听到的文本回写对话历史 |
 | 默认开启 Smart Turn | `TurnDecisionEngine`（`LocalRuleTurnEngine`、`SmartTurnEngine` 含 `LinguisticEotPredictor` / 可选 `OnnxEotPredictor`、`TurnPilotBridgeAdapter`）开箱支持附和忽略、回声抑制、思考停顿等待与真实打断 |
 | 流式工具调用 | `ToolCallingLLMProvider` 支持流式 Function Calling、工具执行中实时打断取消（`0` 脏事件）与 `TurnPolicy.max_response_chars` 口语长度护栏 |
-| 双流式 WebSocket TTS | 零核心依赖 `WebSocketStreamingTTSProvider`（`cosyvoice`、`json-pcm`、`cartesia`、`elevenlabs`），Ollama + L20 CosyVoice-Turbo 真实端到端首音压至 **692.0 ms P50**（较 Kokoro CPU `1,574.2 ms` 降 `56.0%`），取消延迟 `0.82 ms` |
+| 双流式 WebSocket TTS/ASR | 零核心依赖 `WebSocketStreamingTTSProvider` 与 `WebSocketStreamingAsrProvider`，Ollama + L20 CosyVoice-Turbo 真实端到端首音压至 **692.0 ms P50**（较 Kokoro CPU `1,574.2 ms` 降 `56.0%`），取消延迟 `0.82 ms` |
 | 原生 S2S 与本地/云端 LLM | 原生支持本地 Ollama（`qwen3:4b-instruct`）、任意 OpenAI-compatible SSE（OpenAI、DeepSeek、通义千问、Groq、SiliconFlow、vLLM）及零依赖 `WebSocketRealtimeSpeechProvider`（OpenAI Realtime / Gemini Live） |
-| 5 套真实人设热切换 | 内置 Nova（全能助手）、林工（技术面试官）、Alex（英语陪练）、苏总监（产品顾问）、小安（售后专家），通过 `/api/personas` 与 WebSocket 实时切换真实 LLM 提示词与 Kokoro 音色/语速 |
+| 8 套真实场景 Agent | 内置 `Nova`、`林工`（面试官）、`Alex`（英语陪练）、`苏总监`（产品顾问）、`小安`（售后专家）、`译者`（实时同传）、`小途`（接待/导览）、`纪要官`（摘要简报），含默认模式、VAD 档案与热词元数据 |
+| 3 套可切换控制台 UI | 通过顶栏或 `?ui=studio\|minimal\|broadcast` 实时切换（8 通道硬件 `控制台`、暖米色陪伴感 `极简`、高对比度暗色 `导播台`），实时展示多轮 P50/P95 与 `outputLatency` |
+| 实时同声传译与预翻译 | 零依赖 `IncrementalSentenceSegmenter` + `SimultaneousTranslator`（140ms 防抖投机预翻译、LRU 缓存、滚动上下文、术语表、数字精确保真护栏）及 `ova interpret` CLI |
+| 混合检索 RAG、长期记忆与 Skill | 本地 SQLite FTS5 增量索引（`ova kb`）、可插拔 `HybridKnowledgeRetriever`（`0.85 vector + 0.15 lexical` 线性融合）、带来源/置信度/TTL 的持久化记忆（`ova memory`）、原生工具（`build_memory_tools` / `build_knowledge_tools`）与 [`skills/open-voice-agent/SKILL.md`](skills/open-voice-agent/SKILL.md) |
 | 中立四路基准横评 | `ova bench --four-way --suite barge-in-800ms --turn-engine smart-turn` 一键横评本地零成本、海外级联、国内云端与原生 S2S 及 `+800 ms` 动态打断；详见 [行业基准测试与框架对比](docs/benchmarks-and-comparison.md) |
+
+## 典型应用场景
+
+- **开发者语音副驾**：对接 MCP 工具服务器，免手操作查文档、派任务、听执行进展。
+- **实时双语同声传译**：`broadcast` 导播台模式提供防抖预翻译字幕、数字保真校对与低延迟目标语种 TTS。
+- **技术面试与外语陪练**：使用 `interviewer` 与 `coach` 角色配合 SmartTurn EOT 练习自然打断与追问。
+- **知识库简报与客服接待**：将 `briefing` / `support` / `concierge` 与本地混合 RAG、长期记忆工具和慢工具垫场话术组合使用。
+
+## Docker 快速启动与发布状态
+
+```bash
+docker compose up --build
+python3 scripts/deploy_smoke.py --url http://127.0.0.1:8765
+```
+
+PyPI 暂未正式发布（`open-voice-agent` / `ova` 包名目前均空闲）；基于 OIDC Trusted Publishing 的发布流水线已就绪于 `.github/workflows/publish-pypi.yml`，绑定后随 release tag 自动发布。记忆来源与 TTL 设计详见 [知识库与记忆架构](docs/knowledge-and-memory.md)。
+
+## 3 套可切换控制台 UI（8 场景 Agent）
+
+可在顶栏或通过 `?ui=studio|minimal|broadcast` 实时切换：
+
+| `studio`（硬件控制台 · 8 通道） | `minimal`（暖色极简陪伴） | `broadcast`（暗色导播台） |
+| :---: | :---: | :---: |
+| ![Studio 8-channel console](docs/assets/ui-studio-8ch.png) | ![Warm minimal companion](docs/assets/ui-minimal-warm.png) | ![Dark broadcast interpreter desk](docs/assets/ui-broadcast-desk.png) |
 
 ## 架构与播放事实级打断
 
@@ -135,6 +162,9 @@ Smart Turn 默认开启，如需关闭可传 `--no-smart-turn`。当前诊断服
 | 零下载浏览器演示 | `uv run ova browser --mock` |
 | 确定性 4 轮打断演示 | `uv run ova demo` |
 | 多轮打断 / 故障注入基准测试 | `uv run ova bench --suite barge-in-stress` |
+| 增量索引 / 检索本地知识库 | `uv run ova kb index ./docs` / `uv run ova kb search "关键词"` |
+| 添加 / 查询 / 遗忘长期记忆 | `uv run ova memory add key val` / `list` / `forget key` |
+| 实时文本同声传译 CLI | `uv run ova interpret --target en-US` |
 | 检查推荐本地环境 | `uv run ova doctor` |
 | 60 秒热缓存完整链路门禁 | `uv run ova quickstart --golden-run --json` |
 | 启动完整本地语音对话 | `uv run ova start` |
@@ -170,17 +200,20 @@ run_browser_server(
 ```text
 src/open_voice_agent/
 ├── agent.py       # 高层 VoiceAgent 外观（10 行接入）
-├── personas.py    # 5 套内置真实语音人设（LLM System Prompt + TTS 音色/语速）
+├── personas.py    # 8 套内置真实语音人设（模式、VAD 档案、热词、Prompt、TTS）
+├── knowledge.py   # SQLite FTS5 增量知识库、HTTP RAG 与 HybridKnowledgeRetriever
+├── memory.py      # 带来源/置信度/TTL 的 SQLite 持久化记忆与原生工具
+├── interpreter.py # 增量分句器与防抖实时同声传译
 ├── runtime/       # AgentSession、RoundController、PlaybackLedger、TurnDecisionEngine、事件与契约
 ├── audio/         # 与 Transport 无关的有状态 PCM 标准化
 ├── vad/           # Silero VAD、自适应端点策略、Profile 与评测
-├── asr/           # StreamingAsr / AsyncStreamingAsr 契约与本地 Adapter
+├── asr/           # StreamingAsr / AsyncStreamingAsr 契约与本地/WS Adapter
 ├── llm/           # OllamaStreamingLlm 与零依赖 OpenAICompatibleLlm
-├── tts/           # 分句/双流式 TTS 契约与 Kokoro Adapter
-├── evaluation/    # SessionScenarioRunner、ova bench、Replay 与 VAD 语料评测
+├── tts/           # 分句/双流式 TTS 契约与 Kokoro/WS Adapter
+├── evaluation/    # SessionScenarioRunner、ova bench、Replay、精度与 VAD 语料评测
 ├── protocol/      # 版本化浏览器 WebSocket v1 类型化消息
 ├── transport/     # 零依赖 BrowserServerConfig 与惰性加载浏览器服务
-└── browser/       # 本地对话界面（1024-sample AudioWorklet + Developer Lab）
+└── browser/       # 本地对话界面（3 套主题、1024-sample AudioWorklet + Developer Lab）
 ```
 
 ## 文档导航
@@ -188,7 +221,7 @@ src/open_voice_agent/
 建议从 [文档总览](docs/README.md) 进入：
 
 - **基准测试与战略**：[行业基准测试与框架对比 (2026)](docs/benchmarks-and-comparison.md)、[语音技术栈战略 RFC (2026-12)](docs/rfc-voice-stack-strategy-2026-12.md)、[开源生态调研 (2026)](docs/open-source-landscape.md)、[路线图](docs/roadmap.md)
-- **架构与接口**：[架构说明](docs/architecture.md)、[API 与包结构设计](docs/api-design.md)、[API 兼容策略](docs/api-compatibility.md)、[Provider 契约](docs/providers.md)、[WebSocket 协议](docs/protocol.md)
+- **架构与接口**：[架构说明](docs/architecture.md)、[知识库与记忆架构](docs/knowledge-and-memory.md)、[API 与包结构设计](docs/api-design.md)、[API 兼容策略](docs/api-compatibility.md)、[Provider 契约](docs/providers.md)、[WebSocket 协议](docs/protocol.md)
 - **测试与验证**：[测试策略](docs/testing.md)、[15 分钟首次物理语音对话](docs/first-conversation.md)、[TurnPilot 集成与基准设计](docs/turnpilot-integration-and-benchmarks.md)、[确定性 Replay](docs/replay.md)
 - **工程规范**：[贡献指南](CONTRIBUTING.md)、[安全策略](SECURITY.md)
 
