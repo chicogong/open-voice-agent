@@ -6,6 +6,7 @@ All notable changes to `open-voice-agent` are documented in this file.
 
 ### Added
 
+- **「小O (Xiao O)」 Companion Identity, Animated Mascot & Warm Greetings**: Added handcrafted vector mascot (`docs/assets/xiao-o-mascot.svg`), live animated SVG avatar inside `ova browser` (blinks, breathes, shifts emerald/amber/signal-orange by voice state), renamed default persona display label to `小O` (keeping `id="nova"` for 100% API compatibility), added time-of-day greetings, distinct `farewell` lines across all 8 personas, and natural micro-copy on barge-in, screen share, and target highlight.
 - **Mic-Free Text Turn & Quick Starter Chips (`text_turn`)**: Type or click one-tap prompts (`介绍你自己`, `看屏查报错`, `圈出开始按钮`) directly in `ova browser` without needing a microphone; auto-connects the WS session and streams full LLM + TTS + latency telemetry.
 - **In-Browser Visual Highlight Ring (`screen_highlight`) & Live Detail Toggle (`set_vision_detail`)**: When using an `OpenAICompatibleLlm` in the browser console, `highlight_screen_element` automatically renders a glowing target ring directly over the screen-share preview thumbnail (`#visionHighlightRing`), and users can toggle `low` / `high` vision detail live.
 - **Warm-Daemon `--loop` Mode (`companions/macos-overlay/point_cli.py`)**: Keeps the native `ova-overlay` daemon alive across repeated queries.

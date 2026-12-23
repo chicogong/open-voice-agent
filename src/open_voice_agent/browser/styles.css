@@ -1139,6 +1139,53 @@ body[data-voice-state="speaking"] .state-kicker {
   color: var(--signal);
 }
 
+/* Xiao O animated inline mascot avatar */
+.connection, .connection span, .demo-notice strong { white-space: nowrap; }
+.connection, .demo-notice { flex-shrink: 0; }
+.agent-row { gap: 12px; }
+body[data-ui-theme="minimal"] .demo-notice span { display: none; }
+body[data-ui-theme="minimal"] .app-shell { width: min(100% - 28px, 760px); }
+.agent-avatar.xiao-o-avatar {
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+}
+.agent-avatar.xiao-o-avatar svg {
+  width: 44px;
+  height: 44px;
+  display: block;
+}
+.xiao-o-eye { transform-box: fill-box; transform-origin: center; }
+body[data-ui-theme="broadcast"] .agent-avatar.xiao-o-avatar {
+  background: transparent;
+  border: 0;
+}
+body[data-voice-state="listening"] .xiao-o-halo { stroke: #10b981; opacity: 0.9; }
+body[data-voice-state="listening"] .xiao-o-spark { fill: #10b981; }
+body[data-voice-state="thinking"] .xiao-o-halo { stroke: #f59e0b; opacity: 0.9; }
+body[data-voice-state="thinking"] .xiao-o-spark { fill: #f59e0b; }
+body[data-voice-state="speaking"] .xiao-o-halo { stroke: #e5481a; opacity: 1; stroke-width: 3; }
+@media (prefers-reduced-motion: no-preference) {
+  .xiao-o-eye { animation: xiao-o-blink 4.8s ease-in-out infinite; }
+  .xiao-o-halo { transform-origin: 32px 32px; animation: xiao-o-breathe 3.6s ease-in-out infinite; }
+  body[data-voice-state="speaking"] .xiao-o-halo { animation: xiao-o-pulse 0.75s ease-in-out infinite alternate; }
+}
+@keyframes xiao-o-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.14); }
+}
+@keyframes xiao-o-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.5; }
+  50% { transform: scale(1.04); opacity: 0.85; }
+}
+@keyframes xiao-o-pulse {
+  from { transform: scale(0.98); opacity: 0.7; }
+  to { transform: scale(1.06); opacity: 1; }
+}
+
 /* Real-Time Screen Vision Share Bar */
 .vision-bar {
   display: flex;
