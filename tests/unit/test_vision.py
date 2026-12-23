@@ -13,6 +13,8 @@ from open_voice_agent.llm.openai_compat import OpenAICompatibleLlm
 from open_voice_agent.protocol import (
     BrowserProtocolError,
     ClearVisionMessage,
+    SetVisionDetailMessage,
+    TextTurnMessage,
     VideoFrameMessage,
     parse_control_message,
 )
@@ -297,3 +299,78 @@ def test_build_screen_point_tool() -> None:
         assert seen == [ScreenPoint(x=294, y=800, label="Start")]
 
     asyncio.run(_run())
+
+
+def test_text_turn_and_vision_detail_controls_and_context_managers() -> None:
+    pytest.importorskip("aiohttp")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from open_voice_agent.testing.fakes import FakeLLM
+    from open_voice_agent.transport.browser import create_browser_app
+    from open_voice_agent.tts.streaming import StreamingInputTTSConfig, WebSocketStreamingTTSProvider
+
+    assert parse_control_message({"type": "text_turn", "text": "  hello  "}) == TextTurnMessage(text="hello")
+    assert parse_control_message({"type": "set_vision_detail", "detail": "high"}) == SetVisionDetailMessage(
+        detail="high"
+    )
+    with pytest.raises(BrowserProtocolError, match="detail"):
+        parse_control_message({"type": "set_vision_detail", "detail": "ultra"})
+    with pytest.raises(BrowserProtocolError, match="empty"):
+        parse_control_message({"type": "text_turn", "text": "   "})
+    with pytest.raises(BrowserProtocolError, match="2000"):
+        parse_control_message({"type": "text_turn", "text": "x" * 2001})
+
+    class _ZeroVad:
+        def probability(self, frame: Any) -> float:
+            return 0.0
+
+        def reset(self) -> None:
+            pass
+
+    async def _run_ctx() -> None:
+        async with OpenAICompatibleLlm(
+            base_url="http://127.0.0.1:9999/v1",
+            model="test",
+            line_transport=lambda *_: _empty_async_iter(),
+        ) as llm:
+            assert llm.model == "test"
+        tts = WebSocketStreamingTTSProvider(
+            StreamingInputTTSConfig(url="ws://127.0.0.1:9999/ws", protocol="cosyvoice")
+        )
+        async with tts:
+            assert tts.config.protocol == "cosyvoice"
+
+    async def _empty_async_iter() -> AsyncIterator[bytes]:
+        if False:
+            yield b""
+
+    async def _run_ws() -> None:
+        app = create_browser_app(model_factory=lambda: _ZeroVad(), llm_provider=FakeLLM(["你好，这是免麦文字回复。"]))
+        async with TestClient(TestServer(app)) as client:
+            async with client.ws_connect("/ws/vad") as ws:
+                await ws.send_json(
+                    {
+                        "type": "hello",
+                        "protocol_version": 1,
+                        "sample_rate": 16000,
+                        "channels": 1,
+                        "sample_width": 2,
+                    }
+                )
+                assert (await ws.receive_json())["type"] == "ready"
+                await ws.send_json({"type": "set_vision_detail", "detail": "high"})
+                vd = await ws.receive_json()
+                assert vd["type"] == "vision_status" and vd["vision_detail"] == "high"
+                await ws.send_json({"type": "text_turn", "text": "你好"})
+                seen_types = set()
+                for _ in range(10):
+                    msg = await asyncio.wait_for(ws.receive_json(), timeout=5.0)
+                    seen_types.add(msg["type"])
+                    if msg["type"] == "assistant" and msg.get("is_final"):
+                        break
+                assert "transcript" in seen_types and "assistant" in seen_types
+                await ws.send_json({"type": "stop"})
+                await ws.receive_json()
+
+    asyncio.run(_run_ctx())
+    asyncio.run(_run_ws())

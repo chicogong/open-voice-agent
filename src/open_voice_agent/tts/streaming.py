@@ -416,3 +416,10 @@ class WebSocketStreamingTTSProvider(StreamingInputTTSProvider, WarmableProvider,
         close_fn = getattr(self._connector, "aclose", None)
         if callable(close_fn):
             await close_fn()
+
+    async def __aenter__(self) -> WebSocketStreamingTTSProvider:
+        await self.warmup()
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()

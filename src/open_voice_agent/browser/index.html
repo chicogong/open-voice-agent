@@ -156,12 +156,29 @@
         </div>
 
         <div id="visionBar" class="vision-bar" data-testid="vision-bar" hidden>
-          <video id="visionVideo" class="vision-thumb" autoplay muted playsinline></video>
+          <div class="vision-thumb-wrap">
+            <video id="visionVideo" class="vision-thumb" autoplay muted playsinline></video>
+            <span id="visionHighlightRing" class="vision-highlight-ring" hidden aria-hidden="true"></span>
+          </div>
           <div class="vision-meta">
             <strong><span class="vision-dot" aria-hidden="true"></span>正在共享屏幕 · 仅内存不落盘</strong>
             <span id="visionStats">等待首帧采样…</span>
           </div>
+          <select id="visionDetailSelect" class="vision-detail-select" aria-label="画面识别清晰度">
+            <option value="low" selected>省流 (low)</option>
+            <option value="high">高清 (high)</option>
+          </select>
           <button id="visionStopButton" type="button" class="text-button vision-stop">停止共享</button>
+        </div>
+
+        <form id="textTurnForm" class="text-turn-bar" aria-label="免麦克风快捷提问">
+          <input id="textTurnInput" type="text" maxlength="2000" placeholder="不想开口说话？直接输入问题或点右侧快捷词（回车发送）…" autocomplete="off">
+          <button id="textTurnSend" type="submit" class="quiet-action text-turn-send">发送</button>
+        </form>
+        <div class="quick-prompts" role="group" aria-label="快捷测试问题">
+          <button type="button" class="quick-prompt-chip" data-prompt="用一句话简单介绍一下你自己。">介绍你自己</button>
+          <button type="button" class="quick-prompt-chip" data-prompt="看看我现在屏幕上的内容，如果有报错请直接说出修复命令。">看屏查报错</button>
+          <button type="button" class="quick-prompt-chip" data-prompt="帮我用圆环标出屏幕上的「开始对话」按钮。">圈出开始按钮</button>
         </div>
 
         <div class="primary-controls" aria-label="对话控制">

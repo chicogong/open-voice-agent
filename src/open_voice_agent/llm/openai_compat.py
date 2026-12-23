@@ -393,6 +393,13 @@ class OpenAICompatibleLlm:
             await self._aiohttp_session.close()
         self._aiohttp_session = None
 
+    async def __aenter__(self) -> OpenAICompatibleLlm:
+        await self.warmup()
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
+
     async def stream(self, transcript: str) -> AsyncIterator[str]:
         """Yield content deltas for a single user turn."""
         inner = self.stream_conversation((), transcript)

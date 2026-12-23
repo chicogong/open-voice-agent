@@ -97,6 +97,16 @@ class ClearVisionMessage:
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class SetVisionDetailMessage:
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class TextTurnMessage:
+    text: str
+
+
 ControlMessage: TypeAlias = (
     StopMessage
     | PlaybackStartedMessage
@@ -106,6 +116,8 @@ ControlMessage: TypeAlias = (
     | SetModeMessage
     | VideoFrameMessage
     | ClearVisionMessage
+    | SetVisionDetailMessage
+    | TextTurnMessage
 )
 
 
@@ -203,6 +215,18 @@ def parse_control_message(payload: Mapping[str, object]) -> ControlMessage:
         )
     if message_type == "clear_vision":
         return ClearVisionMessage()
+    if message_type == "set_vision_detail":
+        detail = _required_text(payload, "detail")
+        if detail not in {"low", "high", "auto"}:
+            raise BrowserProtocolError("invalid_field", "detail must be 'low', 'high', or 'auto'")
+        return SetVisionDetailMessage(detail=detail)
+    if message_type == "text_turn":
+        text = _required_text(payload, "text").strip()
+        if not text:
+            raise BrowserProtocolError("invalid_field", "text must not be empty")
+        if len(text) > 2000:
+            raise BrowserProtocolError("invalid_field", "text must be at most 2000 characters")
+        return TextTurnMessage(text=text)
     raise BrowserProtocolError("unsupported_control", "unsupported control message after initialization")
 
 
