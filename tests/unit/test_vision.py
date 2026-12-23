@@ -194,8 +194,15 @@ def test_browser_websocket_vision_frame_roundtrip_and_clear() -> None:
 
     from open_voice_agent.transport.browser import create_browser_app
 
+    class _ZeroVad:
+        def probability(self, frame: Any) -> float:
+            return 0.0
+
+        def reset(self) -> None:
+            pass
+
     async def _run() -> None:
-        app = create_browser_app(demo_mode=True)
+        app = create_browser_app(model_factory=lambda: _ZeroVad(), demo_mode=True)
         async with TestClient(TestServer(app)) as client:
             async with client.ws_connect("/ws/vad") as ws:
                 await ws.send_json(
