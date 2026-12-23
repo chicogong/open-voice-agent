@@ -36,4 +36,6 @@ jobs:
           /tmp/ova-pypi-check/bin/python -c "import sys, open_voice_agent; assert 'numpy' not in sys.modules"
 
       - name: Publish via PyPI Trusted Publishing
-        uses: pypa/gh-action-pypi-publish@76f52bc884231f62b9a034ebfe128415bbaabdfc # release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1 (v1.14.3)
+        with:
+          skip-existing: true
