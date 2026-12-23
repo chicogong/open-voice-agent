@@ -432,6 +432,8 @@ async function startScreenShare() {
 function stopScreenShare({ notify = true } = {}) {
   if (visionTimer) window.clearTimeout(visionTimer);
   visionTimer = undefined;
+  window.clearTimeout(screenHighlightTimer);
+  if (elements.visionHighlightRing) elements.visionHighlightRing.hidden = true;
   const hadStream = Boolean(screenStream);
   screenStream?.getTracks().forEach((track) => track.stop());
   screenStream = undefined;
@@ -459,10 +461,14 @@ function timeAwareGreeting(persona) {
 }
 
 function showScreenHighlight(xNorm, yNorm, label) {
+  if (!screenStream) return;
   const ring = elements.visionHighlightRing;
   if (ring) {
-    const cx = Math.max(0, Math.min(100, Number(xNorm) / 10));
-    const cy = Math.max(0, Math.min(100, Number(yNorm) / 10));
+    const video = elements.visionVideo;
+    if (!video?.videoWidth || !video.videoHeight) return;
+    const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+    const cx = 50 + (Number(xNorm) / 10 - 50) * video.videoWidth * scale / video.offsetWidth;
+    const cy = 50 + (Number(yNorm) / 10 - 50) * video.videoHeight * scale / video.offsetHeight;
     ring.style.left = `${cx}%`;
     ring.style.top = `${cy}%`;
     ring.title = label || "";

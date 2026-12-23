@@ -158,7 +158,16 @@ class LatestFrameBuffer:
 
         Returns ``True`` if stored, ``False`` if deduplicated.
         """
-        if frame.signature and self._frames and self._frames[-1].signature == frame.signature:
+        if (
+            frame.signature
+            and self._frames
+            and self._frames[-1].signature == frame.signature
+            and self._frames[-1].source == frame.source
+        ):
+            # A forced refresh of a still screen is a new observation. Keep the
+            # newest pixels too: small UI changes can collide in the luma hash.
+            if frame.captured_at_ms >= self._frames[-1].captured_at_ms:
+                self._frames[-1] = frame
             self._deduped_frames += 1
             return False
         self._frames.append(frame)

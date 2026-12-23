@@ -185,6 +185,7 @@ class OpenAICompatibleLlm:
         streaming_output=True,
         cancellation=CancellationMode.COOPERATIVE,
         warmup=True,
+        async_close=True,
         metrics=True,
     )
 

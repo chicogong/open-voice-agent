@@ -374,3 +374,17 @@ def test_text_turn_and_vision_detail_controls_and_context_managers() -> None:
 
     asyncio.run(_run_ctx())
     asyncio.run(_run_ws())
+
+
+def test_still_screen_refresh_keeps_latest_observation_without_extending_after_stop() -> None:
+    buf = LatestFrameBuffer()
+    first = VisionFrame("image/jpeg", "AAAA", 0, signature="still")
+    refreshed = VisionFrame("image/jpeg", "BBBB", 31_000, signature="still")
+    assert buf.push(first)
+    assert not buf.latest(now_ms=31_000)
+    assert not buf.push(refreshed)
+    assert not buf.push(first)
+    assert buf.latest(now_ms=60_000) == (refreshed,)
+    assert not buf.latest(now_ms=61_001)
+    buf.clear()
+    assert not buf.latest(now_ms=31_001)

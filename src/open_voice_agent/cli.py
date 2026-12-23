@@ -7,6 +7,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -88,6 +89,19 @@ def main() -> None:
     args = build_parser().parse_args()
     if args.command == "info":
         print(f"Open Voice Agent {__version__} — 小O，看得见、听得着的语音助理")
+    elif args.command == "desktop":
+        directory = Path(__file__).resolve().parents[2] / "companions" / "macos-overlay"
+        if sys.platform != "darwin" or not (directory / "Guide/Info.plist").is_file():
+            raise SystemExit("Desktop Guide requires macOS 14+ and an editable Open Voice Agent source checkout.")
+        if args.long and not args.smoke:
+            raise SystemExit("--long requires --smoke")
+        subprocess.run(["make", "guide"], cwd=directory, check=True)
+        binary = directory / ".build/XiaoO.app/Contents/MacOS/XiaoO"
+        os.environ["OVA_GUIDE_PYTHON"] = sys.executable
+        flags = ["--smoke"] if args.smoke else []
+        if args.long:
+            flags.append("--long")
+        os.execv(binary, [str(binary), *flags])
     elif args.command == "demo":
         print(json.dumps(asyncio.run(run_demo()), indent=2))
     elif args.command == "doctor":
