@@ -129,9 +129,78 @@ def send_highlight(
             proc.terminate()
 
 
+def run_loop(
+    binary: Path,
+    *,
+    base_url: str,
+    model: str,
+    api_key: str | None,
+    color: str,
+    ttl_ms: int,
+) -> int:
+    """Keep ``ova-overlay`` warm across repeated queries (<5 ms redraw overhead)."""
+    proc = subprocess.Popen(
+        [str(binary)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert proc.stdin is not None and proc.stdout is not None
+    try:
+        ready = proc.stdout.readline().strip()
+        print(f"Overlay ready: {ready} (empty Enter/'c' clears, 'q'/Ctrl-C quits)")
+        while True:
+            try:
+                query = input("guide> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                break
+            if query in {"q", "quit", "exit"}:
+                break
+            if not query or query == "c":
+                proc.stdin.write(json.dumps({"type": "clear"}) + "\n")
+                proc.stdin.flush()
+                _ = proc.stdout.readline()
+                continue
+            with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
+                tmp_jpeg = Path(tmp.name)
+            try:
+                capture_screen_to_jpeg(tmp_jpeg)
+                point, raw = query_vlm_point(
+                    image_path=tmp_jpeg,
+                    target_query=query,
+                    base_url=base_url,
+                    model=model,
+                    api_key=api_key,
+                )
+            finally:
+                tmp_jpeg.unlink(missing_ok=True)
+            if point is None:
+                print(json.dumps({"error": "no_point_2d", "raw": raw}, ensure_ascii=False))
+                continue
+            cmd = {
+                "type": "highlight",
+                "x": point.x,
+                "y": point.y,
+                "label": point.label,
+                "color": color,
+                "ttl_ms": ttl_ms,
+            }
+            proc.stdin.write(json.dumps(cmd, ensure_ascii=False) + "\n")
+            proc.stdin.flush()
+            print(proc.stdout.readline().strip())
+        proc.stdin.write(json.dumps({"type": "clear"}) + "\n")
+        proc.stdin.write(json.dumps({"type": "quit"}) + "\n")
+        proc.stdin.flush()
+        proc.wait(timeout=3)
+        return 0
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="L1 Skydive-style floating guide for macOS.")
-    parser.add_argument("target", help="UI element description to locate, e.g. 'the Settings button'")
+    parser.add_argument("target", nargs="?", default="", help="UI element description to locate")
     parser.add_argument("--image", type=Path, default=None, help="Existing screenshot path (skips screencapture)")
     parser.add_argument("--base-url", default="http://127.0.0.1:18303/v1", help="OpenAI-compatible VLM endpoint")
     parser.add_argument("--model", default="Qwen/Qwen3.5-4B-FP8", help="VLM model name")
@@ -140,7 +209,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--color", default="#ef4444", help="Hex highlight color")
     parser.add_argument("--ttl-ms", type=int, default=6000, help="Auto-fade TTL in milliseconds")
     parser.add_argument("--dry-run", action="store_true", help="Print normalized point JSON without opening overlay")
+    parser.add_argument("--loop", action="store_true", help="Keep overlay daemon warm for interactive queries")
     args = parser.parse_args(argv)
+
+    if args.loop:
+        if not args.overlay_bin.exists():
+            print(f"Overlay binary missing at {args.overlay_bin}; run `make build` first.", file=sys.stderr)
+            return 2
+        return run_loop(
+            args.overlay_bin,
+            base_url=args.base_url,
+            model=args.model,
+            api_key=args.api_key,
+            color=args.color,
+            ttl_ms=args.ttl_ms,
+        )
+    if not args.target:
+        parser.error("target is required unless --loop is set")
 
     tmp_jpeg: Path | None = None
     image_path = args.image

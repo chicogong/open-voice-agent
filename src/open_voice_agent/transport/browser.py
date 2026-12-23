@@ -41,7 +41,9 @@ from open_voice_agent.protocol import (
     PlaybackStartedMessage,
     SetModeMessage,
     SetPersonaMessage,
+    SetVisionDetailMessage,
     StopMessage,
+    TextTurnMessage,
     TranscriptMessage,
     TranslationMessage,
     VideoFrameMessage,
@@ -105,7 +107,13 @@ from open_voice_agent.transport.config import BrowserServerConfig
 from open_voice_agent.vad import SileroVadOnnx, ensure_silero_model
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
-from open_voice_agent.vision import MAX_WS_MESSAGE_BYTES, LatestFrameBuffer, VisionFrame
+from open_voice_agent.vision import (
+    MAX_WS_MESSAGE_BYTES,
+    LatestFrameBuffer,
+    ScreenPoint,
+    VisionFrame,
+    build_screen_point_tool,
+)
 
 __all__ = [
     "LEVEL_REPORT_FRAMES",
@@ -324,6 +332,24 @@ def create_browser_app(
             await emit(ErrorMessage(stage=error.stage.value, message=str(error)))
             await socket.close(code=1011, message=b"provider failure")
 
+        text_turn_seq = count(1)
+
+        async def emit_screen_highlight(point: ScreenPoint) -> None:
+            async with send_lock:
+                if not socket.closed:
+                    await socket.send_json(
+                        {
+                            "type": "screen_highlight",
+                            "x": point.x,
+                            "y": point.y,
+                            "label": point.label,
+                        }
+                    )
+
+        socket_tools = list(active_tools)
+        if vision_attached and not any(t.name == "highlight_screen_element" for t in socket_tools):
+            socket_tools.append(build_screen_point_tool(emit_screen_highlight))
+
         agent_session = (
             AgentSession.from_config(
                 AgentSessionConfig(
@@ -346,7 +372,7 @@ def create_browser_app(
                 provider_lifecycle=provider_lifecycle,
                 round_id_factory=lambda turn_id: f"browser-turn-{turn_id}",
                 turn_engine=turn_engine_factory() if turn_engine_factory is not None else None,
-                tools=tuple(active_tools),
+                tools=tuple(socket_tools),
                 knowledge=knowledge,
                 memory=memory,
             )
@@ -644,6 +670,40 @@ def create_browser_app(
                                             **frame_buffer.status(attached_to_llm=vision_attached),
                                         }
                                     )
+                        elif isinstance(control, SetVisionDetailMessage):
+                            if isinstance(session_llm, OpenAICompatibleLlm):
+                                session_llm.vision_detail = control.detail
+                            async with send_lock:
+                                if not socket.closed:
+                                    await socket.send_json(
+                                        {
+                                            "type": "vision_status",
+                                            **frame_buffer.status(attached_to_llm=vision_attached),
+                                            "vision_detail": control.detail,
+                                        }
+                                    )
+                        elif isinstance(control, TextTurnMessage):
+                            if agent_session is None or session_llm is None:
+                                raise BrowserProtocolError(
+                                    "feature_unavailable", "text turns require an active LLM pipeline"
+                                )
+                            now_ns = monotonic_ns()
+                            await emit(
+                                TranscriptMessage(
+                                    utterance_id=next(text_turn_seq),
+                                    text=control.text,
+                                    is_final=True,
+                                    at_ms=0,
+                                )
+                            )
+                            await agent_session.start_turn(
+                                control.text,
+                                initial_milestones={
+                                    "speech_start": now_ns,
+                                    "speech_end": now_ns,
+                                    "asr_final": now_ns,
+                                },
+                            )
                         elif agent_session is None:
                             raise BrowserProtocolError(
                                 "feature_unavailable", "playback controls require an active LLM/TTS pipeline"

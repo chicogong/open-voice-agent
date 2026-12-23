@@ -5,8 +5,13 @@ const elements = {
   screenShare: document.querySelector("#screenShareButton"),
   visionBar: document.querySelector("#visionBar"),
   visionVideo: document.querySelector("#visionVideo"),
+  visionHighlightRing: document.querySelector("#visionHighlightRing"),
+  visionDetailSelect: document.querySelector("#visionDetailSelect"),
   visionStats: document.querySelector("#visionStats"),
   visionStop: document.querySelector("#visionStopButton"),
+  textTurnForm: document.querySelector("#textTurnForm"),
+  textTurnInput: document.querySelector("#textTurnInput"),
+  quickPromptChips: document.querySelectorAll(".quick-prompt-chip"),
   stop: document.querySelector("#stopButton"),
   interrupt: document.querySelector("#interruptButton"),
   clear: document.querySelector("#clearButton"),
@@ -435,6 +440,49 @@ function stopScreenShare({ notify = true } = {}) {
   }
   updateVisionUi({ active: false, statsText: "", pillText: "视觉待机" });
   if (hadStream) appendSafeEvent("event-backchannel", "VISION", "已停止屏幕共享", "服务端缓存帧已清空");
+}
+
+let screenHighlightTimer;
+
+function showScreenHighlight(xNorm, yNorm, label) {
+  const ring = elements.visionHighlightRing;
+  if (ring) {
+    const cx = Math.max(0, Math.min(100, Number(xNorm) / 10));
+    const cy = Math.max(0, Math.min(100, Number(yNorm) / 10));
+    ring.style.left = `${cx}%`;
+    ring.style.top = `${cy}%`;
+    ring.title = label || "";
+    ring.hidden = false;
+    if (screenHighlightTimer) window.clearTimeout(screenHighlightTimer);
+    screenHighlightTimer = window.setTimeout(() => { ring.hidden = true; }, 6000);
+  }
+  appendSafeEvent("event-start", "GUIDE", label ? `已定位：${label}` : "已定位屏幕目标", `(${xNorm}, ${yNorm})`);
+}
+
+async function sendTextTurn(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text) return;
+  setError();
+  try {
+    if (!context || context.state === "closed") context = new AudioContext();
+    if (context.state !== "running") await context.resume().catch(() => {});
+    if (socket?.readyState !== WebSocket.OPEN) {
+      fileSessionActive = true;
+      await connectSession(16000);
+    }
+    if (screenStream) captureAndSendVisionFrame(true);
+    socket.send(JSON.stringify({ type: "text_turn", text }));
+    if (elements.textTurnInput) elements.textTurnInput.value = "";
+    setVoiceState("thinking", "正在思考");
+  } catch (error) {
+    setError(error instanceof Error ? error.message : "发送文字问题失败");
+  }
+}
+
+function sendVisionDetail(detail) {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "set_vision_detail", detail }));
+  }
 }
 
 function toggleScreenShare() {
@@ -934,6 +982,8 @@ function handleServerMessage(message) {
   } else if (message.type === "vad_event") {
     addEvent(message);
     if (message.event === "speech_start" && screenStream) captureAndSendVisionFrame(true);
+  } else if (message.type === "screen_highlight") {
+    showScreenHighlight(message.x, message.y, message.label || "");
   } else if (message.type === "vision_status") {
     visionAttachedToLlm = Boolean(message.attached_to_llm);
     if (elements.visionStatus) {
@@ -1357,6 +1407,18 @@ elements.start.addEventListener("click", startListening);
 elements.sample.addEventListener("click", playSample);
 elements.screenShare?.addEventListener("click", toggleScreenShare);
 elements.visionStop?.addEventListener("click", () => stopScreenShare({ notify: true }));
+elements.visionDetailSelect?.addEventListener("change", (event) => {
+  sendVisionDetail(event.target.value);
+});
+elements.textTurnForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void sendTextTurn(elements.textTurnInput?.value || "");
+});
+elements.quickPromptChips?.forEach((chip) => {
+  chip.addEventListener("click", () => {
+    void sendTextTurn(chip.dataset.prompt || "");
+  });
+});
 elements.audioInput.addEventListener("change", () => {
   const file = elements.audioInput.files?.[0];
   if (file) void startAudioTest(file, `音频测试 · ${file.name}`);
