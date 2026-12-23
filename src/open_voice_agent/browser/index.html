@@ -155,6 +155,15 @@
           <p id="toolFiller" class="tool-filler" hidden></p>
         </div>
 
+        <div id="visionBar" class="vision-bar" data-testid="vision-bar" hidden>
+          <video id="visionVideo" class="vision-thumb" autoplay muted playsinline></video>
+          <div class="vision-meta">
+            <strong><span class="vision-dot" aria-hidden="true"></span>正在共享屏幕 · 仅内存不落盘</strong>
+            <span id="visionStats">等待首帧采样…</span>
+          </div>
+          <button id="visionStopButton" type="button" class="text-button vision-stop">停止共享</button>
+        </div>
+
         <div class="primary-controls" aria-label="对话控制">
           <button id="startButton" class="primary-action" type="button">
             <svg class="mic-icon" viewBox="0 0 16 20" aria-hidden="true">
@@ -165,6 +174,7 @@
           <button id="sampleButton" class="quiet-action" data-testid="sample-audio" type="button">用示例音频测试</button>
           <label class="quiet-action file-action" for="audioInput" tabindex="0">选择音频</label>
           <input id="audioInput" data-testid="audio-input" type="file" accept="audio/*" hidden>
+          <button id="screenShareButton" class="quiet-action screen-action" data-testid="screen-share" type="button" aria-pressed="false" title="共享当前屏幕或窗口给支持视觉的 LLM（默认关闭，仅内存保留）">共享屏幕</button>
           <button id="interruptButton" class="quiet-action interrupt-action" data-testid="interrupt-turn" type="button" disabled title="手动打断当前回复（快捷键 Esc）">打断</button>
           <button id="stopButton" class="stop-action" data-testid="stop-session" type="button" disabled>结束</button>
         </div>
@@ -196,6 +206,7 @@
             <span id="knowledgeStatus" class="asr-status">RAG 待机</span>
             <span id="memoryStatus" class="asr-status">记忆待机</span>
             <span id="mcpStatus" class="asr-status">MCP 待机</span>
+            <span id="visionStatus" class="asr-status">视觉待机</span>
             <span id="vadProfileBadge" class="asr-status">VAD · responsive</span>
             <span id="bargeInCount" class="asr-status bargein-pill">打断 0 次</span>
           </div>

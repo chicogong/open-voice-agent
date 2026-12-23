@@ -2,6 +2,11 @@ const elements = {
   start: document.querySelector("#startButton"),
   sample: document.querySelector("#sampleButton"),
   audioInput: document.querySelector("#audioInput"),
+  screenShare: document.querySelector("#screenShareButton"),
+  visionBar: document.querySelector("#visionBar"),
+  visionVideo: document.querySelector("#visionVideo"),
+  visionStats: document.querySelector("#visionStats"),
+  visionStop: document.querySelector("#visionStopButton"),
   stop: document.querySelector("#stopButton"),
   interrupt: document.querySelector("#interruptButton"),
   clear: document.querySelector("#clearButton"),
@@ -40,6 +45,7 @@ const elements = {
   knowledgeStatus: document.querySelector("#knowledgeStatus"),
   memoryStatus: document.querySelector("#memoryStatus"),
   mcpStatus: document.querySelector("#mcpStatus"),
+  visionStatus: document.querySelector("#visionStatus"),
   toolActivity: document.querySelector("#toolActivity"),
   toolActivityTitle: document.querySelector("#toolActivityTitle"),
   toolActivityState: document.querySelector("#toolActivityState"),
@@ -257,6 +263,184 @@ function clipText(value, maxLen = 140) {
 let activeMode = "conversation";
 let sourceLang = "zh-CN";
 let targetLang = "en-US";
+
+// Adaptive screen-vision frame sampler (opt-in, in-memory only, zero disk writes).
+let screenStream;
+let visionTimer;
+let visionPrevLuma;
+let visionSentCount = 0;
+let visionSkippedCount = 0;
+let visionAttachedToLlm = false;
+const visionCanvas = document.createElement("canvas");
+const visionCtx = visionCanvas.getContext("2d");
+const visionThumbCanvas = document.createElement("canvas");
+visionThumbCanvas.width = 16;
+visionThumbCanvas.height = 16;
+const visionThumbCtx = visionThumbCanvas.getContext("2d", { willReadFrequently: true });
+
+function updateVisionUi({ active, statsText, pillText }) {
+  if (elements.visionBar) elements.visionBar.hidden = !active;
+  if (elements.screenShare) {
+    elements.screenShare.setAttribute("aria-pressed", active ? "true" : "false");
+    elements.screenShare.textContent = active ? "停止共享" : "共享屏幕";
+  }
+  if (elements.visionStats && statsText) elements.visionStats.textContent = statsText;
+  if (elements.visionStatus && pillText) {
+    elements.visionStatus.textContent = pillText;
+    elements.visionStatus.classList.toggle("enabled", active);
+  }
+}
+
+function computeThumbLuma(video) {
+  if (!visionThumbCtx) return null;
+  visionThumbCtx.drawImage(video, 0, 0, 16, 16);
+  const pixels = visionThumbCtx.getImageData(0, 0, 16, 16).data;
+  const luma = new Uint8Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    const o = i * 4;
+    luma[i] = Math.round(pixels[o] * 0.299 + pixels[o + 1] * 0.587 + pixels[o + 2] * 0.114);
+  }
+  return luma;
+}
+
+function lumaMeanDiff(prev, next) {
+  if (!prev || !next || prev.length !== next.length) return 255;
+  let total = 0;
+  for (let i = 0; i < next.length; i += 1) total += Math.abs(prev[i] - next[i]);
+  return total / next.length;
+}
+
+function lumaSignature(luma) {
+  // Compact 16-char hex signature for server-side duplicate protection.
+  let out = "";
+  for (let i = 0; i < 16; i += 1) {
+    let sum = 0;
+    for (let j = 0; j < 16; j += 1) sum += luma[i * 16 + j];
+    out += (Math.round(sum / 16) >> 4).toString(16);
+  }
+  return out;
+}
+
+function scheduleNextVisionTick() {
+  if (visionTimer) window.clearTimeout(visionTimer);
+  if (!screenStream) return;
+  const voiceState = document.body.dataset.voiceState;
+  const intervalMs = voiceState === "listening" || voiceState === "thinking" ? 1000 : 3000;
+  visionTimer = window.setTimeout(() => {
+    captureAndSendVisionFrame(false);
+    scheduleNextVisionTick();
+  }, intervalMs);
+}
+
+function captureAndSendVisionFrame(force = false) {
+  const video = elements.visionVideo;
+  if (!screenStream || !video || !visionCtx || video.readyState < 2 || !video.videoWidth) return;
+  const luma = computeThumbLuma(video);
+  const diff = lumaMeanDiff(visionPrevLuma, luma);
+  if (!force && visionPrevLuma && diff < 4.0) {
+    visionSkippedCount += 1;
+    updateVisionUi({
+      active: true,
+      statsText: `画面未变已跳过 · 已发 ${visionSentCount} 帧 / 省 ${visionSkippedCount} 帧`,
+    });
+    return;
+  }
+  const maxDim = 1024;
+  const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
+  const width = Math.max(1, Math.round(video.videoWidth * scale));
+  const height = Math.max(1, Math.round(video.videoHeight * scale));
+  visionCanvas.width = width;
+  visionCanvas.height = height;
+  visionCtx.drawImage(video, 0, 0, width, height);
+  const dataUrl = visionCanvas.toDataURL("image/jpeg", 0.68);
+  const base64 = dataUrl.split(",")[1] || "";
+  if (!base64) return;
+  visionPrevLuma = luma;
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({
+      type: "video_frame",
+      mime_type: "image/jpeg",
+      data: base64,
+      captured_at_ms: Date.now(),
+      source: "screen",
+      width,
+      height,
+      signature: luma ? lumaSignature(luma) : "",
+    }));
+    visionSentCount += 1;
+    const kb = Math.round((base64.length * 3) / 4 / 1024);
+    const modeTag = visionAttachedToLlm ? "随提问送入 LLM" : "已缓存等待视觉 LLM";
+    updateVisionUi({
+      active: true,
+      statsText: `${width}×${height} · ~${kb}KB · 已发 ${visionSentCount} / 省 ${visionSkippedCount} 帧 · ${modeTag}`,
+      pillText: `屏幕共享 · ${visionSentCount} 帧`,
+    });
+  } else {
+    updateVisionUi({
+      active: true,
+      statsText: "预览已就绪 · 开始对话或用示例音频后自动传帧",
+      pillText: "屏幕预览就绪",
+    });
+  }
+}
+
+async function startScreenShare() {
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    setError("当前浏览器不支持屏幕共享（getDisplayMedia）。");
+    return;
+  }
+  setError();
+  try {
+    screenStream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 1, max: 2 } },
+      audio: false,
+    });
+    visionPrevLuma = undefined;
+    visionSentCount = 0;
+    visionSkippedCount = 0;
+    const [track] = screenStream.getVideoTracks();
+    track?.addEventListener("ended", () => stopScreenShare({ notify: true }));
+    if (elements.visionVideo) {
+      elements.visionVideo.srcObject = screenStream;
+      await elements.visionVideo.play().catch(() => {});
+    }
+    updateVisionUi({
+      active: true,
+      statsText: "等待首帧采样（说话 1fps / 静默 0.33fps，静止自动跳过）",
+      pillText: "屏幕共享中",
+    });
+    window.setTimeout(() => {
+      captureAndSendVisionFrame(true);
+      scheduleNextVisionTick();
+    }, 250);
+    appendSafeEvent("event-start", "VISION", "已开启屏幕共享", "仅内存环形缓存，不落盘");
+  } catch (error) {
+    screenStream = undefined;
+    if (error && error.name !== "NotAllowedError") {
+      setError(error instanceof Error ? error.message : "无法开启屏幕共享");
+    }
+  }
+}
+
+function stopScreenShare({ notify = true } = {}) {
+  if (visionTimer) window.clearTimeout(visionTimer);
+  visionTimer = undefined;
+  const hadStream = Boolean(screenStream);
+  screenStream?.getTracks().forEach((track) => track.stop());
+  screenStream = undefined;
+  visionPrevLuma = undefined;
+  if (elements.visionVideo) elements.visionVideo.srcObject = null;
+  if (notify && hadStream && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "clear_vision" }));
+  }
+  updateVisionUi({ active: false, statsText: "", pillText: "视觉待机" });
+  if (hadStream) appendSafeEvent("event-backchannel", "VISION", "已停止屏幕共享", "服务端缓存帧已清空");
+}
+
+function toggleScreenShare() {
+  if (screenStream) stopScreenShare({ notify: true });
+  else void startScreenShare();
+}
 
 function applyModeUi(mode, nextSrc, nextDst) {
   activeMode = mode === "interpreter" ? "interpreter" : "conversation";
@@ -749,6 +933,23 @@ function handleServerMessage(message) {
     elements.energy.textContent = `${message.energy_dbfs.toFixed(1)} dBFS`;
   } else if (message.type === "vad_event") {
     addEvent(message);
+    if (message.event === "speech_start" && screenStream) captureAndSendVisionFrame(true);
+  } else if (message.type === "vision_status") {
+    visionAttachedToLlm = Boolean(message.attached_to_llm);
+    if (elements.visionStatus) {
+      elements.visionStatus.textContent = message.sharing
+        ? `屏幕共享 · ${message.buffered_frames} 帧缓存`
+        : "视觉待机";
+      elements.visionStatus.classList.toggle("enabled", Boolean(message.sharing));
+    }
+    if (elements.visionBar && message.sharing) {
+      const kb = Math.round((Number(message.last_frame_bytes) || 0) / 1024);
+      const modeTag = visionAttachedToLlm ? "随提问送入 LLM" : "已缓存等待视觉 LLM";
+      elements.visionBar.hidden = false;
+      if (elements.visionStats) {
+        elements.visionStats.textContent = `缓存 ${message.buffered_frames} 帧 · ~${kb}KB · 已收 ${message.accepted_frames} / 去重 ${message.deduped_frames} · ${modeTag}`;
+      }
+    }
   } else if (message.type === "transcript") {
     if (message.is_final) {
       turnLlmFinal = false;
@@ -989,7 +1190,10 @@ function connectSession(sampleRate) {
     socket.addEventListener("message", (event) => {
       const message = JSON.parse(event.data);
       handleServerMessage(message);
-      if (message.type === "ready") resolve();
+      if (message.type === "ready") {
+        if (screenStream) captureAndSendVisionFrame(true);
+        resolve();
+      }
     });
     socket.addEventListener("close", () => {
       if (!stopping && (stream || context)) cleanup("连接已断开");
@@ -1123,6 +1327,7 @@ async function cleanup(label) {
   turnLlmFinal = true;
   turnHasAudio = false;
   cancelAllPlayback();
+  stopScreenShare({ notify: false });
   stream?.getTracks().forEach((track) => track.stop());
   capture?.disconnect();
   if (context && context.state !== "closed") await context.close();
@@ -1150,6 +1355,8 @@ async function cleanup(label) {
 
 elements.start.addEventListener("click", startListening);
 elements.sample.addEventListener("click", playSample);
+elements.screenShare?.addEventListener("click", toggleScreenShare);
+elements.visionStop?.addEventListener("click", () => stopScreenShare({ notify: true }));
 elements.audioInput.addEventListener("change", () => {
   const file = elements.audioInput.files?.[0];
   if (file) void startAudioTest(file, `音频测试 · ${file.name}`);
@@ -1169,6 +1376,7 @@ elements.clear.addEventListener("click", () => {
   elements.events.innerHTML = '<li class="empty-event">开始对话后，事件会出现在这里。</li>';
 });
 window.addEventListener("beforeunload", () => {
+  stopScreenShare({ notify: false });
   cancelAllPlayback();
   stream?.getTracks().forEach((track) => track.stop());
 });

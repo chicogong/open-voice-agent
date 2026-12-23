@@ -1139,6 +1139,86 @@ body[data-voice-state="speaking"] .state-kicker {
   color: var(--signal);
 }
 
+/* Real-Time Screen Vision Share Bar */
+.vision-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 20px 12px;
+  padding: 8px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #7f1d1d;
+}
+.vision-bar[hidden] { display: none; }
+.vision-thumb {
+  width: 72px;
+  height: 44px;
+  border-radius: 4px;
+  border: 1px solid rgba(127, 29, 29, 0.25);
+  background: #0f172a;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.vision-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.vision-meta strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.vision-meta span {
+  font-size: 11px;
+  opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vision-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #dc2626;
+  flex-shrink: 0;
+}
+.vision-stop {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid #fca5a5;
+  border-radius: 4px;
+  color: #991b1b;
+  background: #ffffff;
+  font-size: 12px;
+}
+.screen-action[aria-pressed="true"] {
+  border-color: #dc2626;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+body[data-ui-theme="broadcast"] .vision-bar {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(127, 29, 29, 0.28);
+  color: #fecaca;
+}
+body[data-ui-theme="broadcast"] .vision-stop {
+  background: #1f2937;
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+body[data-ui-theme="broadcast"] .screen-action[aria-pressed="true"] {
+  background: rgba(220, 38, 38, 0.2);
+  border-color: #f87171;
+  color: #fecaca;
+}
+
 @media (max-width: 760px) {
   .persona-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .persona-chip { border-bottom: 1px solid var(--line); }
@@ -1155,6 +1235,7 @@ body[data-voice-state="speaking"] .state-kicker {
   .voice-orb { height: 112px; }
   .live-captions, .conversation-history { margin-inline: 14px; }
   .tool-activity { margin-inline: 14px; }
+  .vision-bar { margin-inline: 14px; }
   .mode-bar { margin-inline: 14px; }
   .caption-line { grid-template-columns: 44px minmax(0, 1fr); padding: 11px 12px; }
   .primary-controls { padding-inline: 14px; }

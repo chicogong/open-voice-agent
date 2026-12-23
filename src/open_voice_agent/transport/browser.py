@@ -34,6 +34,7 @@ from open_voice_agent.protocol import (
     AudioFrameMessage,
     BrowserProtocolError,
     BrowserServerMessage,
+    ClearVisionMessage,
     ErrorMessage,
     InterruptMessage,
     PlaybackAckMessage,
@@ -43,6 +44,7 @@ from open_voice_agent.protocol import (
     StopMessage,
     TranscriptMessage,
     TranslationMessage,
+    VideoFrameMessage,
     parse_control_message,
     parse_hello_message,
     session_event_to_browser_message,
@@ -103,6 +105,7 @@ from open_voice_agent.transport.config import BrowserServerConfig
 from open_voice_agent.vad import SileroVadOnnx, ensure_silero_model
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
+from open_voice_agent.vision import MAX_WS_MESSAGE_BYTES, LatestFrameBuffer, VisionFrame
 
 __all__ = [
     "LEVEL_REPORT_FRAMES",
@@ -247,11 +250,15 @@ def create_browser_app(
     async def websocket(request: Any) -> Any:
         if not is_valid_ws_origin(request.headers.get("Origin"), request.host):
             raise web.HTTPForbidden(text="WebSocket origin must match the diagnostics server")
-        socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_AUDIO_CHUNK_BYTES)
+        socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_WS_MESSAGE_BYTES)
         await socket.prepare(request)
-        # Keep persona settings local to this socket. Share the underlying
-        # inference engines and their application-owned lifecycle.
+        # Keep persona and screen-vision buffers isolated per socket. Share the
+        # underlying inference engines and their application-owned lifecycle.
+        frame_buffer = LatestFrameBuffer(max_frames=4, max_age_ms=30_000)
         session_llm = copy(llm_provider) if hasattr(llm_provider, "system_prompt") else llm_provider
+        vision_attached = isinstance(session_llm, OpenAICompatibleLlm)
+        if isinstance(session_llm, OpenAICompatibleLlm):
+            session_llm.set_image_supplier(lambda: frame_buffer.latest(2))
         session_tts = (
             copy(tts_provider)
             if hasattr(tts_provider, "speaker_id") or hasattr(tts_provider, "speed")
@@ -607,6 +614,36 @@ def create_browser_app(
                             await cancel_pre_translate()
                             if agent_session is not None:
                                 await agent_session.interrupt(reason="manual_interrupt")
+                        elif isinstance(control, VideoFrameMessage):
+                            frame_buffer.push(
+                                VisionFrame(
+                                    mime_type=control.mime_type,
+                                    data_base64=control.data,
+                                    captured_at_ms=control.captured_at_ms,
+                                    source=control.source,
+                                    width=control.width,
+                                    height=control.height,
+                                    signature=control.signature,
+                                )
+                            )
+                            async with send_lock:
+                                if not socket.closed:
+                                    await socket.send_json(
+                                        {
+                                            "type": "vision_status",
+                                            **frame_buffer.status(attached_to_llm=vision_attached),
+                                        }
+                                    )
+                        elif isinstance(control, ClearVisionMessage):
+                            frame_buffer.clear()
+                            async with send_lock:
+                                if not socket.closed:
+                                    await socket.send_json(
+                                        {
+                                            "type": "vision_status",
+                                            **frame_buffer.status(attached_to_llm=vision_attached),
+                                        }
+                                    )
                         elif agent_session is None:
                             raise BrowserProtocolError(
                                 "feature_unavailable", "playback controls require an active LLM/TTS pipeline"
@@ -642,6 +679,7 @@ def create_browser_app(
                 elif message.type is WSMsgType.ERROR:
                     break
         finally:
+            frame_buffer.clear()
             await cancel_pre_translate()
             if agent_session is not None:
                 await agent_session.close()
@@ -652,7 +690,7 @@ def create_browser_app(
                     pass
         return socket
 
-    app = web.Application(client_max_size=MAX_AUDIO_CHUNK_BYTES)
+    app = web.Application(client_max_size=MAX_WS_MESSAGE_BYTES)
     if provider_lifecycle is not None:
 
         async def provider_lifecycle_context(_: Any) -> AsyncIterator[None]:

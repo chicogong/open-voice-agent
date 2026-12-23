@@ -6,6 +6,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TypeAlias
 
+from open_voice_agent.vision import (
+    ALLOWED_VISION_MIME_TYPES,
+    ALLOWED_VISION_SOURCES,
+    MAX_VIDEO_FRAME_BASE64_CHARS,
+)
+
 PROTOCOL_VERSION = 1
 SUPPORTED_PROTOCOL_VERSIONS = (PROTOCOL_VERSION,)
 MIN_SAMPLE_RATE = 8_000
@@ -75,6 +81,22 @@ class SetModeMessage:
     target_lang: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class VideoFrameMessage:
+    mime_type: str
+    data: str
+    captured_at_ms: int
+    source: str = "screen"
+    width: int = 0
+    height: int = 0
+    signature: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ClearVisionMessage:
+    pass
+
+
 ControlMessage: TypeAlias = (
     StopMessage
     | PlaybackStartedMessage
@@ -82,6 +104,8 @@ ControlMessage: TypeAlias = (
     | SetPersonaMessage
     | InterruptMessage
     | SetModeMessage
+    | VideoFrameMessage
+    | ClearVisionMessage
 )
 
 
@@ -147,7 +171,46 @@ def parse_control_message(payload: Mapping[str, object]) -> ControlMessage:
         source_lang = src.strip() if isinstance(src, str) and src.strip() else None
         target_lang = dst.strip() if isinstance(dst, str) and dst.strip() else None
         return SetModeMessage(mode=mode, source_lang=source_lang, target_lang=target_lang)
+    if message_type == "video_frame":
+        mime_type = _required_text(payload, "mime_type")
+        if mime_type not in ALLOWED_VISION_MIME_TYPES:
+            raise BrowserProtocolError("invalid_field", f"unsupported vision mime_type: {mime_type}")
+        data = _required_text(payload, "data")
+        if len(data) > MAX_VIDEO_FRAME_BASE64_CHARS:
+            raise BrowserProtocolError(
+                "invalid_vision_frame",
+                f"video_frame data exceeds {MAX_VIDEO_FRAME_BASE64_CHARS} base64 chars",
+            )
+        captured_at_ms = _required_int(payload, "captured_at_ms")
+        if captured_at_ms < 0:
+            raise BrowserProtocolError("invalid_field", "captured_at_ms must be non-negative")
+        raw_source = payload.get("source", "screen")
+        if not isinstance(raw_source, str) or raw_source not in ALLOWED_VISION_SOURCES:
+            raise BrowserProtocolError("invalid_field", "source must be 'screen' or 'camera'")
+        width = _optional_non_negative_int(payload, "width")
+        height = _optional_non_negative_int(payload, "height")
+        raw_sig = payload.get("signature", "")
+        if not isinstance(raw_sig, str):
+            raise BrowserProtocolError("invalid_field", "signature must be text")
+        return VideoFrameMessage(
+            mime_type=mime_type,
+            data=data,
+            captured_at_ms=captured_at_ms,
+            source=raw_source,
+            width=width,
+            height=height,
+            signature=raw_sig[:64],
+        )
+    if message_type == "clear_vision":
+        return ClearVisionMessage()
     raise BrowserProtocolError("unsupported_control", "unsupported control message after initialization")
+
+
+def _optional_non_negative_int(payload: Mapping[str, object], key: str) -> int:
+    value = payload.get(key, 0)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise BrowserProtocolError("invalid_field", f"{key} must be a non-negative integer")
+    return value
 
 
 def _required_int(payload: Mapping[str, object], key: str) -> int:

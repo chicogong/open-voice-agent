@@ -101,6 +101,7 @@ from open_voice_agent.runtime import (
     TurnPolicyRejectedEvent,
     TurnStateEvent,
 )
+from open_voice_agent.vision import LatestFrameBuffer, VisionFrame
 
 __all__ = [
     "AgentProviders",
@@ -126,6 +127,7 @@ __all__ = [
     "InvalidTransitionError",
     "KnowledgeChunk",
     "KnowledgeRetriever",
+    "LatestFrameBuffer",
     "LinguisticEotPredictor",
     "LocalRuleTurnConfig",
     "LocalRuleTurnEngine",
@@ -196,6 +198,7 @@ __all__ = [
     "TurnPolicyAction",
     "TurnPolicyRejectedEvent",
     "TurnStateEvent",
+    "VisionFrame",
     "VoiceAgent",
     "detect_language",
     "load_replay_manifest",
