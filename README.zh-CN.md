@@ -2,7 +2,13 @@
 
 [English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 
-一个零核心依赖、Provider 无关、支持可靠打断的 Python 实时 Voice Agent Runtime。
+[![Release](https://img.shields.io/github/v/release/chicogong/open-voice-agent?color=111827&label=release)](https://github.com/chicogong/open-voice-agent/releases)
+[![CI](https://github.com/chicogong/open-voice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/chicogong/open-voice-agent/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10--3.13-2563eb.svg)](pyproject.toml)
+[![Core Deps](https://img.shields.io/badge/core%20deps-0%20(stdlib)-16a34a.svg)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b.svg)](LICENSE)
+
+一个零核心依赖、Provider 无关的 **全双工语音 × 实时屏幕理解** Python 运行时内核，并配套超轻原生 **macOS L1 悬浮指路伴生端（Skydive 体验，`123 KB`，无需辅助功能权限）**。
 
 Open Voice Agent 专注解决语音 Demo 与可信对话运行时之间最难的工程边界：一轮对话何时开始和结束、如何区分附和（backchannel）/回声与真实插话（barge-in）、哪些迟到输出必须丢弃，以及用户端究竟听到了哪些音频。
 
@@ -43,6 +49,36 @@ python3 scripts/deploy_smoke.py --url http://127.0.0.1:8765
 ```
 
 PyPI 暂未正式发布（`open-voice-agent` / `ova` 包名目前均空闲）；基于 OIDC Trusted Publishing 的发布流水线已就绪于 `.github/workflows/publish-pypi.yml`，绑定后随 release tag 自动发布。记忆来源与 TTL 设计详见 [知识库与记忆架构](docs/knowledge-and-memory.md)。
+
+## 实时屏幕理解与 macOS L1 悬浮指路（开源 Skydive 体验）
+
+- **浏览器端屏幕共享（默认关闭，仅内存不落盘）**：`getDisplayMedia` 自适应采样（`1280px JPEG q=0.82`，说话 `1 fps` / 静默 `0.33 fps` + **16×16 亮度帧差去重**），停止共享或断开 WS 立即清空。
+- **多模态 `OpenAICompatibleLlm` + `point_2d` 定位工具**：零依赖 `LatestFrameBuffer`、`ScreenPoint`、`parse_point_2d()`、`build_screen_point_tool()`（可运行示例见 [`examples/screen_vision_guide.py`](examples/screen_vision_guide.py)）。
+- **原生 macOS 伴生端（`companions/macos-overlay/`）**：**123 KB** Swift 6 / AppKit 透明鼠标穿透悬浮圆环（**无需辅助功能权限**）：
+
+```bash
+make -C companions/macos-overlay build
+python3 companions/macos-overlay/point_cli.py "屏幕上的某个按钮名" \
+  --base-url http://127.0.0.1:18303/v1 --model Qwen/Qwen3.5-4B-FP8
+```
+
+<p align="center">
+  <img src="docs/assets/vision-grounding-demo.png" alt="4K 界面截图 GUI 定位实测 — 4/4 point_2d 命中按钮中心" width="100%" />
+  <br />
+  <em>实测 <code>Qwen/Qwen3.5-4B-FP8</code> 在 4K 截图上的 <code>point_2d</code> 定位：4/4 正中目标按钮（1.1–1.5 s），看屏到 CosyVoice3 双流式开口首音 <code>457.3 ms</code>。</em>
+</p>
+
+## 实测延迟与热路径性能（2026-12）
+
+| 链路 | 首音 / TTFT | 说明 |
+| --- | ---: | --- |
+| **L40 `Qwen3-4B` + L40 Sherpa ASR + L20 CosyVoice3** | **`343.3 ms`** | 全链路双流式实时语音（多人设 `263–475 ms`） |
+| **L40 `Qwen3.5-4B-FP8` VLM + L20 CosyVoice3** | **`457.3 ms`** | 1280px 截图 TTFT `107–184 ms`，11px OCR 与 4K 定位均 4/4 |
+| **本地 Ollama `qwen3:4b` + L20 CosyVoice3** | **`692.0 ms P50`** | 较 Kokoro CPU 降 `56.0%`，取消延迟 `0.82 ms` |
+| **100% 本地离线 CPU（`$0/min`）** | **`1,574.2 ms`** | Silero + X-ASR + Ollama + Kokoro，零云端调用 |
+
+本地热路径微基准（`scripts/bench_hotpath.py`，LRU 缓存 + WAL + 预分词快照）：
+`kb_fts5_search` **`378.1 → 1.1 µs`（`344×`）** · `memory_recall` **`188.8 → 0.8 µs`（`236×`）** · `segmenter_push` **`0.55 µs`**。
 
 ## 3 套可切换控制台 UI（8 场景 Agent）
 
@@ -204,6 +240,7 @@ src/open_voice_agent/
 ├── knowledge.py   # SQLite FTS5 增量知识库、HTTP RAG 与 HybridKnowledgeRetriever
 ├── memory.py      # 带来源/置信度/TTL 的 SQLite 持久化记忆与原生工具
 ├── interpreter.py # 增量分句器与防抖实时同声传译
+├── vision.py      # 零依赖画面帧缓冲、parse_point_2d 与 highlight_screen_element 工具
 ├── runtime/       # AgentSession、RoundController、PlaybackLedger、TurnDecisionEngine、事件与契约
 ├── audio/         # 与 Transport 无关的有状态 PCM 标准化
 ├── vad/           # Silero VAD、自适应端点策略、Profile 与评测

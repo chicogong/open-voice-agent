@@ -6,6 +6,7 @@ import asyncio
 import json
 import sqlite3
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,10 +54,18 @@ class SqliteMemoryStore:
         db_path: str | Path = ":memory:",
         *,
         extractor: FactExtractor | None = None,
+        cache_size: int = 256,
     ) -> None:
         self._db_path = str(db_path)
         self._extractor = extractor
+        self._cache_size = max(0, cache_size)
+        self._facts_cache: tuple[tuple[MemoryFact, frozenset[str]], ...] | None = None
+        self._recall_cache: OrderedDict[tuple[str, int], tuple[MemoryFact, ...]] = OrderedDict()
         self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        if self._db_path != ":memory:":
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
+            self._conn.execute("PRAGMA temp_store=MEMORY")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS memory_facts (
@@ -126,6 +135,34 @@ class SqliteMemoryStore:
             (clean_key, clean_val, category.strip() or "fact", now, source.strip() or "user", confidence, expires_at),
         )
         self._conn.commit()
+        self._invalidate_cache()
+
+    def _invalidate_cache(self) -> None:
+        self._facts_cache = None
+        self._recall_cache.clear()
+
+    def _load_facts_cache(self) -> tuple[tuple[MemoryFact, frozenset[str]], ...]:
+        if self._facts_cache is None:
+            rows = self._conn.execute(
+                "SELECT key, value, category, updated_at, source, confidence, expires_at "
+                "FROM memory_facts ORDER BY updated_at DESC"
+            ).fetchall()
+            self._facts_cache = tuple(
+                (
+                    MemoryFact(
+                        key=str(row[0]),
+                        value=str(row[1]),
+                        category=str(row[2]),
+                        updated_at=float(row[3]),
+                        source=str(row[4]),
+                        confidence=float(row[5]),
+                        expires_at=float(row[6]) if row[6] is not None else None,
+                    ),
+                    frozenset(_query_terms(f"{row[0]} {row[1]}")),
+                )
+                for row in rows
+            )
+        return self._facts_cache
 
     def forget_sync(self, key: str) -> bool:
         clean_key = key.strip()
@@ -133,47 +170,46 @@ class SqliteMemoryStore:
             return False
         cur = self._conn.execute("DELETE FROM memory_facts WHERE key = ?", (clean_key,))
         self._conn.commit()
+        if cur.rowcount > 0:
+            self._invalidate_cache()
         return cur.rowcount > 0
 
     def list_sync(self, *, include_expired: bool = False) -> tuple[MemoryFact, ...]:
         now = time.time()
-        rows = self._conn.execute(
-            "SELECT key, value, category, updated_at, source, confidence, expires_at "
-            "FROM memory_facts ORDER BY updated_at DESC"
-        ).fetchall()
-        out: list[MemoryFact] = []
-        for row in rows:
-            exp = float(row[6]) if row[6] is not None else None
-            if not include_expired and exp is not None and exp <= now:
-                continue
-            out.append(
-                MemoryFact(
-                    key=str(row[0]),
-                    value=str(row[1]),
-                    category=str(row[2]),
-                    updated_at=float(row[3]),
-                    source=str(row[4]),
-                    confidence=float(row[5]),
-                    expires_at=exp,
-                )
-            )
-        return tuple(out)
+        cached = self._load_facts_cache()
+        if include_expired:
+            return tuple(fact for fact, _ in cached)
+        return tuple(fact for fact, _ in cached if fact.expires_at is None or fact.expires_at > now)
 
     def recall_sync(self, query: str, *, limit: int = 5) -> tuple[MemoryFact, ...]:
         if limit <= 0:
             return ()
-        facts = self.list_sync(include_expired=False)
-        if not facts:
+        now = time.time()
+        cache_key = (query.strip(), limit)
+        cached_hits = self._recall_cache.get(cache_key)
+        if cached_hits is not None:
+            if all(f.expires_at is None or f.expires_at > now for f in cached_hits):
+                self._recall_cache.move_to_end(cache_key)
+                return cached_hits
+            self._recall_cache.pop(cache_key, None)
+        entries = self._load_facts_cache()
+        if not entries:
             return ()
-        terms = set(_query_terms(query))
+        terms = set(_query_terms(cache_key[0]))
         scored: list[tuple[float, float, MemoryFact]] = []
-        for fact in facts:
-            fact_terms = set(_query_terms(f"{fact.key} {fact.value}"))
+        for fact, fact_terms in entries:
+            if fact.expires_at is not None and fact.expires_at <= now:
+                continue
             overlap = len(terms & fact_terms) if terms else 0
             boost = 1.0 if fact.category in {"profile", "preference"} else 0.0
             scored.append(((overlap + boost) * fact.confidence, fact.updated_at, fact))
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        return tuple(item[2] for item in scored[:limit])
+        result = tuple(item[2] for item in scored[:limit])
+        if self._cache_size > 0:
+            self._recall_cache[cache_key] = result
+            if len(self._recall_cache) > self._cache_size:
+                self._recall_cache.popitem(last=False)
+        return result
 
     def hotwords_sync(self) -> tuple[str, ...]:
         """Return non-expired domain hotwords (e.g. for ASR bias or post-correction)."""
