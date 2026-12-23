@@ -4,7 +4,7 @@
   <img src="docs/assets/xiao-o-mascot.svg" alt="小O (Xiao O) — 看得见、听得着的桌面语音助理" width="136" height="136" />
 </p>
 
-**v0.4 桌面指引开发预览** · 在 macOS 源码目录运行 `uv sync --frozen --extra llm`，再运行 `.venv/bin/ova desktop`。按 ⌃⌥空格唤醒小O，点击「练习」或选择窗口。安装本地语音运行环境后，点「开麦」即可连续提问并打断播报。默认本机识字，开启视觉模型后可连续追问。Build 3 支持在练习窗口说「帮我点预览」，其他应用仅支持部分标准按钮，需手动确认。[使用说明](docs/desktop-guide.md) · [实测记录](docs/desktop-validation.md) · [后续规划](docs/desktop-strategy.md)
+**v0.5 桌面自主操作开发预览** · 在 macOS 源码目录运行 `uv sync --frozen --extra llm`，再运行 `.venv/bin/ova desktop`。按 ⌃⌥空格唤醒小O，点击「练习」或选择窗口。安装本地语音运行环境后，点「开麦」即可连续提问并打断播报。默认本机识字，开启视觉模型后可连续追问。勾选「自主操作」，绑定最多三个窗口，核对计划后可连续点击、输入空白字段、滚动和切换窗口。插话可中止剩余步骤。[使用说明](docs/desktop-guide.md) · [实测记录](docs/desktop-validation.md) · [后续规划](docs/desktop-strategy.md)
 
 [English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 

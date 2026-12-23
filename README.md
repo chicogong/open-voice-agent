@@ -4,7 +4,7 @@
   <img src="docs/assets/xiao-o-mascot.svg" alt="小O (Xiao O) — Open Voice Agent Mascot" width="136" height="136" />
 </p>
 
-**v0.4 Desktop Guide · source preview** — [Launch Xiao O on macOS](docs/desktop-guide.md) with `uv sync --frozen --extra llm` then `.venv/bin/ova desktop`. Select a window and ask by voice or text. [Validation and limits](docs/desktop-validation.md).
+**v0.5 Desktop Guide · reviewed multi-window automation preview** — [Launch Xiao O on macOS](docs/desktop-guide.md) with `uv sync --frozen --extra llm` then `.venv/bin/ova desktop`. Select a window and ask by voice or text. [Validation and limits](docs/desktop-validation.md).
 
 [English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 

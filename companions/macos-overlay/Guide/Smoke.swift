@@ -29,6 +29,16 @@ extension Guide {
     panel.ignoresMouseEvents = true
     input.isEditable = false
     do {
+      let commands = try ActionPlan.parse("A 点击预览，再点下一步，B 输入「小O，测试」，C 向上滚动", count: 3)
+      guard commands.count == 4, commands[2] == PlannedStep(slot: 1, action: .insert("小O，测试"))
+      else { throw GuideError.changed }
+      for rejected in [
+        "点击发送", "C 点下一步", "点击删除", "输入「未结束", "输入", "点击付款",
+        Array(repeating: "点预览", count: 13).joined(separator: "，"),
+      ] {
+        guard (try? ActionPlan.parse(rejected, count: 2)) == nil else { throw GuideError.changed }
+      }
+      print("PASS action grammar, literal text, window and policy limits")
       try await Task.sleep(for: .milliseconds(350))
       guard #available(macOS 14.4, *) else { throw GuideError.changed }
       let list = try await SCShareableContent.currentProcess

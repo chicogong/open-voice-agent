@@ -39,7 +39,7 @@ final class GuidePanel: NSPanel {
 @MainActor
 final class Guide: NSObject, NSApplicationDelegate {
   let panel = GuidePanel(
-    contentRect: NSRect(x: 0, y: 0, width: 520, height: 170),
+    contentRect: NSRect(x: 0, y: 0, width: 520, height: 208),
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let input = NSTextField()
   let message = NSTextField(labelWithString: "先点「练习」试一试，或选择要指引的窗口。")
@@ -50,6 +50,7 @@ final class Guide: NSObject, NSApplicationDelegate {
   let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   let confirm = NSButton(title: "确认点击", target: nil, action: nil)
   var offer: ClickOffer?
+  let automation = Automation()
   let voice = Voice()
   let duplex = Duplex()
   let live = NSTextField(labelWithString: "本机识字   ·   麦克风已关闭   ·   ⌃⌥空格")
@@ -128,6 +129,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     surface.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.86).cgColor
     surface.layer?.masksToBounds = true
     panel.contentView = surface
+    installAutomation(surface)
     func add(_ view: NSView, _ x: Int, _ y: Int, _ w: Int, _ h: Int) {
       view.frame = NSRect(x: x, y: y + (y > 45 ? 26 : 0), width: w, height: h)
       surface.addSubview(view)
@@ -238,16 +240,18 @@ final class Guide: NSObject, NSApplicationDelegate {
     practiceActive = false
     practiceWindow?.orderOut(nil)
     target = nil
+    automation.windows = []
+    automation.update()
     select.title = "选择窗口"
     let epoch = generation
     job = Task {
       do {
         let content = try await SCShareableContent.excludingDesktopWindows(
-          true, onScreenWindowsOnly: true)
+          true, onScreenWindowsOnly: !automation.enabled)
         guard epoch == generation else { return }
         let menu = NSMenu()
         for w in content.windows
-        where w.windowLayer == 0 && w.frame.width >= 100 && w.frame.height >= 80 {
+        where eligible(w) {
           guard let app = w.owningApplication,
             app.processID != ProcessInfo.processInfo.processIdentifier
           else { continue }
@@ -264,9 +268,16 @@ final class Guide: NSObject, NSApplicationDelegate {
   @objc func pick(_ item: NSMenuItem) {
     target = item.representedObject as? SCWindow
     select.title = item.title
+    if automation.enabled, let target {
+      automation.windows = [target]
+      automation.update()
+      message.stringValue = "已选 A。用「＋ 窗口 B」添加其他应用，或直接输入任务。"
+      return
+    }
     message.stringValue = "请让目标窗口保持在前面。⌃⌥空格 唤醒或收起。"
   }
   func cancelTurn() {
+    automation.reset()
     clearClick()
     generation += 1
     worker?.cancel()
@@ -290,6 +301,11 @@ final class Guide: NSObject, NSApplicationDelegate {
       message.stringValue =
         (event.type == "route" ? DuplexError.route : DuplexError.runtime).localizedDescription
     case "onset":
+      if automation.running || !automation.steps.isEmpty {
+        let completed = automation.completed.count
+        cancelTurn()
+        message.stringValue = "语音打断 · 已核对 \(completed) 步，后续步骤已取消。"
+      }
       clearClick()
       heardDuringSpeech = duplex.speaking || Date() < echoUntil
       awaitingIntent = duplex.speaking
@@ -446,6 +462,10 @@ final class Guide: NSObject, NSApplicationDelegate {
     }
     if ["停止", "停", "清除", "stop"].contains(question.lowercased()) {
       stop()
+      return
+    }
+    if automation.enabled {
+      preparePlan(question)
       return
     }
     let epoch = generation

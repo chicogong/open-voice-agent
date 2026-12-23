@@ -1,14 +1,26 @@
-# Xiao O Desktop Guide · v0.4 development preview
+# Xiao O Desktop Guide · v0.5 development preview
 
 [Strategy](desktop-strategy.md) · [Validation](desktop-validation.md) · [Reuse review](desktop-reuse.md)
 
 ![Native panel rendered in the controlled Export fixture](assets/desktop-guide-panel.png)
 
-## Single-click preview · build 3
+## Autonomous mode · build 4
+
+1. Turn on **自主操作**. Allow Accessibility and Screen Recording when requested. For voice, grant microphone access. **开麦** stays off until selected.
+2. Choose A with **选择窗口**. Add B or C using **＋ 窗口**. Choosing a new A resets the set. Use distinct window titles. Select on the current desktop.
+3. Type or dictate a sequence such as “A 点击预览，再点下一步，B 输入「小O Test 42」，C 向下滚动”. Use Chinese punctuation and quote text containing commas. **本机 AI** optionally calls qwen3:4b-instruct on loopback Ollama for requests outside the grammar. This mode disables screenshot submission to the vision endpoint.
+4. Review window titles, target labels and the exact proposed input. Press **执行** once for up to 12 steps. There is no unattended approval. External clicks use named navigation buttons. Only one unambiguous empty text field or the focused empty field accepts up to 500 characters. No password fields, clipboard, automatic Return or save. Scroll targets the widest supported scroll area.
+5. Interrupt by speaking with the microphone on, clicking Stop, hiding the panel, moving the pointer, typing, clicking or scrolling in another app. Pending work is discarded. Previously dispatched effects remain. Check the application before resubmitting.
+
+![Reviewed task on three controlled windows](assets/automation-plan.png)
+
+Autonomous mode supports standard Accessibility controls. Custom canvases, ambiguous windows, unobservable results and unexpected focus changes can stop a plan. A changing site or document can require rebinding. This preview does not support arbitrary click targets, free-form desktop exploration, purchases, publishing, sending, deletion or login.
+
+## Single-click guide mode · build 3
 
 The **确认点击** control sits on the right above the input. It starts disabled. Open **练习** and say or type “帮我点预览” to activate the sample button. Asking “预览在哪里” only highlights it. Press **点击 Preview** within six seconds to try the confirmation path.
 
-In another app, choose a visible window and ask for a named button. **授权点击** opens the macOS Accessibility permission request. Grant only if you want this feature and then locate the control again. Screen recording and Accessibility are separate permissions. External buttons always require a manual confirmation. This preview recognizes standard buttons titled Preview, Settings, Preferences, Help or Search and their supported Chinese equivalents. Other controls remain **仅指引**. No automatic retry, synthetic mouse fallback or multi-step execution. A successful dispatch is not proof that an arbitrary application changed state.
+In another app, choose a visible window and ask for a named button. **授权点击** opens the macOS Accessibility permission request. Grant only if you want this feature and then locate the control again. Screen recording and Accessibility are separate permissions. In guide mode, external buttons require a manual confirmation. This preview recognizes standard buttons titled Preview, Settings, Preferences, Help or Search and their supported Chinese equivalents. Other controls remain **仅指引**. No automatic retry, synthetic mouse fallback or multi-step execution. A successful dispatch is not proof that an arbitrary application changed state.
 
 ## Installed duplex preview · build 2
 
@@ -31,7 +43,7 @@ uv sync --frozen --extra llm
 .venv/bin/ova desktop
 ```
 
-For text matching and one-shot system dictation, `make -C companions/macos-overlay guide` also builds a standalone ad-hoc-signed `companions/macos-overlay/.build/XiaoO.app`. No installer, login item or Accessibility permission is required.
+For text matching and one-shot system dictation, `make -C companions/macos-overlay guide` also builds a standalone ad-hoc-signed `companions/macos-overlay/.build/XiaoO.app`. The basic guide does not require Accessibility. Autonomous mode does.
 
 1. Click **选择窗口**. Allow Screen Recording for the app or launching terminal if macOS requests it, then restart if needed. Select a visible window and keep it unobstructed. Opening the selector again clears the previous binding.
 2. Enter a visible label such as **Export** and press Return. Vision recognizes Chinese and English labels locally. Use the full visible name. If the target is missing or ambiguous, narrow the request. Labels shorter than two characters and icon-only buttons are poor OCR targets.

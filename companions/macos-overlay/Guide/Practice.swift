@@ -4,6 +4,10 @@ import ScreenCaptureKit
 extension Guide {
   // Owned by Xiao O. This avoids showing real user content during a first conversation.
   @objc func practice() {
+    if automation.enabled {
+      automation.toggle.state = .off
+      modeChanged()
+    }
     stop()
     target = nil
     select.title = "选择窗口"

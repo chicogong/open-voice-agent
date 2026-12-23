@@ -7,7 +7,7 @@ plans, not product claims.
 
 ## Product track · current priority
 
-[Desktop strategy and release gates](desktop-strategy.md) defines v0.4 Guide → v0.5 Assist → v0.6 Continuous → v1. The immediate deliverable is a read-only macOS guide with explicit capture, interruption and stale-result validation. Keep M2/M3 as release gates. Defer broad M4 expansion and M5 desktop execution. Existing streaming tool support does not authorize desktop actions.
+[Desktop strategy and release gates](desktop-strategy.md) defines v0.4 Guide → v0.5 Assist → v0.6 Continuous → v1. Build 4 adds an opt-in [reviewed automation preview](desktop-guide.md) alongside Guide. Up to three windows and 12 steps are covered by the local executor. See [real application trials](desktop-validation.md) for limits. Keep M2/M3 as release gates. Next validate more applications and devices, improve ambiguous control handling and require a new review for any proposed recovery after an interruption.
 
 ## Runtime milestones
 

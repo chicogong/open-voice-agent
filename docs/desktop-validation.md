@@ -6,6 +6,16 @@ Development branch based on b7a5e90. Apple Silicon, macOS 27.2.1, Swift 6.4.4. L
 
 The practice test activates Preview through the confirmation control, runs “帮我点设置” through the direct command path and checks Stop invalidation. The controlled external test uses a separate AppKit process. A static Export label produced no action. Preview was disabled after highlighting and the stale click was rejected. Re-enabling and locating it again permitted a single AXPress. The fixture reported success by changing its window title to “Preview received”, independently read via ScreenCaptureKit. The offer was consumed before a second confirmation. No real user application was modified. The test process had Accessibility access. The installed app needs its own authorization.
 
+## Build 4 · three-application acceptance
+
+Tested on macOS with Stage Manager. To reproduce, run `XIAO_TEST_VOICE=1 XIAO_AI=1 companions/macos-overlay/Scripts/test-real-apps.sh` from a trusted terminal. The test brings real windows to the foreground. Do not interact until it finishes unless testing takeover. It requires the installed worker, Tingting, ffmpeg, Chrome and local Ollama with qwen3:4b-instruct. Omit both variables to test just the deterministic sequence. Fixtures have a random identifier, an isolated Chrome profile and disposable documents. The script attempts to close only these windows and leaves the fixture directory for inspection.
+
+- Chrome displayed a local HTML page. Preview then Next changed the title to the expected completion state. The second button explicitly records failure for the wrong order.
+- TextEdit accepted “小O Test 42” in the blank file. The test checked all ten characters via AX and checked that another input could not overwrite the existing content. No save action was requested. Disk content is not an acceptance criterion.
+- Preview opened a generated ten-page PDF. The main vertical scroll value moved from 0% to 15% and then 30%. The AX page title changed separately. The sidebar was not the scroll target.
+- Two replay runs injected synthesized “请停止说话” after the first verified scroll. Cancellation was observed at approximately 257 and 238 ms from the start of paced PCM, including polling. The pending write was suppressed and the field was read back empty. These are not microphone latency percentiles. Manual takeover also cancelled runs before step one.
+- The final controlled run used the same plan review button and app implementation compiled with a test entrypoint. A near-example natural-language request was expanded by local Qwen. The test required an exact match to the four expected operations before triggering the button. These checks do not demonstrate general planning accuracy. The installed bundle needs separate macOS permissions.
+
 ## Build 2 · duplex checks
 
 - Native smoke now covers bilingual matching, repeated-label clarification, left/right disambiguation, conservative OCR refinement and a three-button practice window. Its close action is required to stop listening.
@@ -58,3 +68,7 @@ On a fresh user profile, test first-launch permissions, denial and restart, hotk
 - Verified ad-hoc signature, bundle version and icon. Local worker and model files live outside the worktree. The installed executable recognized all five sample phrases from PCM when launched outside the checkout without source environment variables.
 - The installed quick run passed local OCR, model localization, cancellation, drift and all three practice targets. A later installed long run stopped on the 31-second visibility check with a system prompt overlapping the fixture. The unobstructed development long run passed the 31-second refresh, two spoken markers and spoken stop. The separate titled process was retested off-center and hit (456.6, 118.976) within the expected control.
 - A Launch Services microphone request did not return during the attended test window. The waiting diagnostic was terminated to avoid delayed listening. The development executable captured real microphone buffers and produced non-silent mixer output. The installed app still requires user authorization for interactive microphone capture. Physical speaker output and human barge-in are unverified.
+
+## Build 4 installation
+
+The installed 0.5.0 (4) bundle passed ad-hoc signature verification and the long native check from outside the source directory, including 31-second idle refresh, synthetic continuous speech, vision follow-up, cancellation, moving-window rejection and practice controls. An earlier development run failed at the final practice visibility check and the short and installed long reruns passed. The separate AX smoke test rejected a disabled control and verified a successful press by its changed title. Python 3.11 tests reported 414 passed and 11 opt-in skips with 90.01% coverage. These figures do not cover Swift. No public release was created.
