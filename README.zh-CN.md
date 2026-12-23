@@ -1,4 +1,8 @@
-# Open Voice Agent
+# 小O · Open Voice Agent
+
+<p align="center">
+  <img src="docs/assets/xiao-o-mascot.svg" alt="小O (Xiao O) — 看得见、听得着的桌面语音助理" width="136" height="136" />
+</p>
 
 [English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 

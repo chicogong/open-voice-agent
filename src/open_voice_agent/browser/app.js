@@ -98,11 +98,12 @@ const demoMode = document.body.dataset.demoMode === "true";
 const FALLBACK_PERSONAS = [
   {
     id: "nova",
-    name: "Nova",
-    role: "极速全能助手",
-    tagline: "实时可打断语音对话控制台",
-    greeting: "我在这里，随时可以开始。",
-    sample_hint: "点击“开始对话”直接说话，支持随时打断、附和过滤与人设热切换；也可用示例音频一键验证真实 4 模型链路。",
+    name: "小O",
+    role: "看得见 · 听得着助理",
+    tagline: "看得见屏幕 · 听得懂打断",
+    greeting: "你好，我是小O。说句话，或者把屏幕共享给我看看吧。",
+    farewell: "好，先歇会儿，随时再叫小O。",
+    sample_hint: "默认主助理 · 看得见屏幕、听得懂打断、会画圈指路",
     tts_speaker: 30,
     tts_speed: 1.0,
     language: "zh",
@@ -418,6 +419,7 @@ async function startScreenShare() {
       captureAndSendVisionFrame(true);
       scheduleNextVisionTick();
     }, 250);
+    if (elements.liveAssistant) elements.liveAssistant.textContent = "看到啦，只放在内存里看，不会保存哦。";
     appendSafeEvent("event-start", "VISION", "已开启屏幕共享", "仅内存环形缓存，不落盘");
   } catch (error) {
     screenStream = undefined;
@@ -439,10 +441,22 @@ function stopScreenShare({ notify = true } = {}) {
     socket.send(JSON.stringify({ type: "clear_vision" }));
   }
   updateVisionUi({ active: false, statsText: "", pillText: "视觉待机" });
-  if (hadStream) appendSafeEvent("event-backchannel", "VISION", "已停止屏幕共享", "服务端缓存帧已清空");
+  if (hadStream) {
+    if (elements.liveAssistant) elements.liveAssistant.textContent = "好，不看屏幕了，缓存已清空。";
+    appendSafeEvent("event-backchannel", "VISION", "已停止屏幕共享", "服务端缓存帧已清空");
+  }
 }
 
 let screenHighlightTimer;
+
+function timeAwareGreeting(persona) {
+  if (!persona || persona.id !== "nova") return persona?.greeting || "我在这里，随时可以开始。";
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 12) return "早上好，我是小O。新的一天，有事随时叫我，或者共享屏幕让我帮你看看。";
+  if (hour >= 12 && hour < 18) return "下午好，我是小O。随时在听，说句话或者把画面给我看就行。";
+  if (hour >= 18 && hour < 23) return "晚上好，我是小O。今天还顺利吗？有需要随时叫我。";
+  return "夜深了，我是小O。早点休息，有急事的话我陪你快速搞定。";
+}
 
 function showScreenHighlight(xNorm, yNorm, label) {
   const ring = elements.visionHighlightRing;
@@ -455,6 +469,9 @@ function showScreenHighlight(xNorm, yNorm, label) {
     ring.hidden = false;
     if (screenHighlightTimer) window.clearTimeout(screenHighlightTimer);
     screenHighlightTimer = window.setTimeout(() => { ring.hidden = true; }, 6000);
+  }
+  if (elements.liveAssistant && label) {
+    elements.liveAssistant.textContent = `在这儿呢，帮你圈出「${label}」啦。`;
   }
   appendSafeEvent("event-start", "GUIDE", label ? `已定位：${label}` : "已定位屏幕目标", `(${xNorm}, ${yNorm})`);
 }
@@ -951,7 +968,7 @@ function handleServerMessage(message) {
       mode: typeof message.mode === "string" ? message.mode : undefined,
     });
     elements.liveAssistant.textContent = message.llm.enabled
-      ? activePersona.greeting
+      ? timeAwareGreeting(activePersona)
       : "使用 --llm 启动服务后，回答会逐字出现在这里。";
     if (capture && mute) capture.connect(mute).connect(context.destination);
   } else if (message.type === "persona_updated" && message.persona) {
@@ -1086,8 +1103,8 @@ function handleServerMessage(message) {
     elements.events.prepend(item);
     elements.llmStatus.textContent = "已被新语音打断";
     if (elements.ttsStatus.classList.contains("enabled")) elements.ttsStatus.textContent = "播放已打断";
-    elements.liveAssistant.textContent = "已停止上一轮回答，正在听你说…";
-    setVoiceState("listening", "已打断，继续听你说");
+    elements.liveAssistant.textContent = "收到，你说，我听着呢。";
+    setVoiceState("listening", "你说，我听着呢");
   } else if (message.type === "turn_decision") {
     elements.events.querySelector(".empty-event")?.remove();
     const item = document.createElement("li");
@@ -1377,6 +1394,7 @@ async function cleanup(label) {
   turnLlmFinal = true;
   turnHasAudio = false;
   cancelAllPlayback();
+  const wasSharing = Boolean(screenStream);
   stopScreenShare({ notify: false });
   stream?.getTracks().forEach((track) => track.stop());
   capture?.disconnect();
@@ -1391,6 +1409,10 @@ async function cleanup(label) {
   audioPumping = false;
   setConnection(label);
   setVoiceState("idle", "安静等待");
+  if (elements.liveAssistant && label === "已停止") {
+    const bye = activePersona.farewell || "好，先歇会儿，随时再叫我。";
+    elements.liveAssistant.textContent = wasSharing ? `${bye} 屏幕缓存也清空啦。` : bye;
+  }
   if (elements.conversationTitle) {
     elements.conversationTitle.textContent = `和 ${activePersona.name} 开始对话`;
   }
@@ -1444,6 +1466,7 @@ window.addEventListener("beforeunload", () => {
 });
 
 initUiTheme();
+if (elements.liveAssistant) elements.liveAssistant.textContent = timeAwareGreeting(activePersona);
 bindPersonaButtons();
 void loadPersonas();
 void loadHealth();

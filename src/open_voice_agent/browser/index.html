@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
-    <title>Open Voice Agent · 实时语音运行时工作台</title>
+    <title>小O · Open Voice Agent 实时音视助理</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/assets/styles.css">
   </head>
@@ -34,14 +34,20 @@
 
       <section class="conversation" aria-labelledby="conversationTitle">
         <div class="agent-row">
-          <div class="agent-avatar" aria-hidden="true">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <path d="M4 10v0M7.5 6.5v7M11 4.5v11M14.5 7.5v5M17.5 10v0"/>
+          <div class="agent-avatar xiao-o-avatar" aria-hidden="true">
+            <svg id="xiaoOMascot" viewBox="0 0 64 64" fill="none">
+              <circle class="xiao-o-halo" cx="32" cy="32" r="28" stroke="#e5481a" stroke-width="2.2" opacity="0.55"/>
+              <circle class="xiao-o-pod" cx="32" cy="32" r="22" fill="#f6f5f2" stroke="#d6d3c9" stroke-width="1.2"/>
+              <rect x="16" y="22" width="32" height="20" rx="9" fill="#0d121b"/>
+              <rect class="xiao-o-eye" x="23" y="27.5" width="4.8" height="7.5" rx="2.4" fill="#fff7ed"/>
+              <rect class="xiao-o-eye" x="36.2" y="27.5" width="4.8" height="7.5" rx="2.4" fill="#fff7ed"/>
+              <path class="xiao-o-smile" d="M27.5 37.5 Q32 40.2 36.5 37.5" stroke="#fb923c" stroke-width="1.8" stroke-linecap="round"/>
+              <circle class="xiao-o-spark" cx="52" cy="18" r="2.8" fill="#e5481a"/>
             </svg>
           </div>
           <div class="agent-meta">
-            <p id="agentName">Nova</p>
-            <span id="agentTagline">实时可打断语音对话控制台</span>
+            <p id="agentName">小O</p>
+            <span id="agentTagline">看得见屏幕 · 听得懂打断</span>
           </div>
           <div id="demoNotice" class="demo-notice" data-testid="mock-notice" hidden>
             <strong>Mock 演示</strong><span>固定转写与合成音 · 不调用真实 Provider</span>
@@ -54,7 +60,7 @@
 
         <div class="persona-bar" id="personaBar" role="tablist" aria-label="语音人设与场景预设">
           <button type="button" class="persona-chip active" role="tab" aria-selected="true" data-persona-id="nova">
-            <strong>Nova</strong><span>极速全能助手</span>
+            <strong>小O</strong><span>看得见 · 听得着</span>
           </button>
           <button type="button" class="persona-chip" role="tab" aria-selected="false" data-persona-id="interviewer">
             <strong>林工</strong><span>技术面试官</span>
@@ -82,8 +88,8 @@
         <div class="voice-stage">
           <div class="stage-heading">
             <p id="stateKicker" class="state-kicker">安静等待</p>
-            <h1 id="conversationTitle">和 Nova 开始对话</h1>
-            <p id="instruction" class="conversation-hint">点击“开始对话”直接说话，连接保持期间支持随时打断、附和过滤与人设热切换；也可用示例音频一键验证真实 4 模型链路。</p>
+            <h1 id="conversationTitle">和小O 开始对话</h1>
+            <p id="instruction" class="conversation-hint">你好，我是小O。开口说句话、敲个字，或者点「共享屏幕」让我帮你看看画面吧。</p>
           </div>
 
           <div class="voice-orb" aria-hidden="true">
@@ -142,7 +148,7 @@
             <span id="translationBadge" class="translation-badge">译文</span>
             <p id="liveTranslation" aria-live="polite">等待语音输入，开启预翻译…</p>
           </div>
-          <div class="caption-line agent-caption"><span id="agentCaptionLabel">Nova</span><p id="liveAssistant" aria-live="polite">我在这里，随时可以开始。</p></div>
+          <div class="caption-line agent-caption"><span id="agentCaptionLabel">小O</span><p id="liveAssistant" aria-live="polite">你好，我是小O。说句话，或者把屏幕共享给我看看吧。</p></div>
         </div>
 
         <div id="toolActivity" class="tool-activity" data-testid="tool-activity" aria-live="polite" hidden>
@@ -202,7 +208,7 @@
           <summary>查看本次对话记录</summary>
           <div class="history-grid">
             <section aria-labelledby="transcriptTitle"><h2 id="transcriptTitle">你说过</h2><div id="transcriptList" class="transcript-list" aria-label="最终转写记录"></div></section>
-            <section aria-labelledby="assistantTitle"><h2 id="assistantTitle">Nova 回答</h2><div id="assistantList" class="transcript-list" aria-label="最终回答记录"></div></section>
+            <section aria-labelledby="assistantTitle"><h2 id="assistantTitle">小O 回答</h2><div id="assistantList" class="transcript-list" aria-label="最终回答记录"></div></section>
           </div>
         </details>
       </section>
@@ -267,7 +273,7 @@
             <div><dt>输出硬件延迟</dt><dd id="outputLatency">—</dd></div>
             <div><dt>会话 P50 / P95</dt><dd id="sessionPercentiles">—</dd></div>
             <div><dt>累计轮次</dt><dd id="turnCountMetric">0</dd></div>
-            <div><dt>当前人设</dt><dd id="activePersonaMetric">Nova · zh</dd></div>
+            <div><dt>当前人设</dt><dd id="activePersonaMetric">小O · zh</dd></div>
             <div class="metric-wide"><dt>确认听到文本 (Playout Truth)</dt><dd id="playedText">—</dd></div>
           </dl>
           <section class="event-tape" aria-labelledby="eventTitle">

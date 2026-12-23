@@ -37,7 +37,7 @@ def test_browser_audio_reaches_real_pipeline_and_renders_events() -> None:
 
         page.goto(base_url)
         page.wait_for_load_state("networkidle")
-        playwright.expect(page.get_by_role("heading", name="和 Nova 开始对话")).to_be_visible()
+        playwright.expect(page.get_by_role("heading", name="和小O 开始对话")).to_be_visible()
         if mock_mode:
             playwright.expect(page.get_by_test_id("mock-notice")).to_be_visible()
             playwright.expect(page.get_by_test_id("mock-notice")).to_contain_text("不调用真实 Provider")

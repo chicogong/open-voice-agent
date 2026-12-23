@@ -44,6 +44,8 @@ def test_builtin_personas_contract() -> None:
 
 def test_get_persona_lookup_and_errors() -> None:
     assert get_persona(None).id == DEFAULT_PERSONA_ID
+    assert get_persona(None).name == "小O"
+    assert all(p.greeting.strip() and p.farewell.strip() for p in list_personas())
     assert get_persona("INTERVIEWER").id == "interviewer"
     assert get_persona(" coach ").id == "coach"
     with pytest.raises(ValueError, match="unknown persona"):
