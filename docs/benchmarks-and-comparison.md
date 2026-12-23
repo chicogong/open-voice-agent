@@ -83,7 +83,7 @@
 | **核心包依赖** | **0 核心依赖**（`dependencies = []`，纯 Python 标准库） | 重依赖生态（按插件安装） | 依赖 LiveKit SDK / RTC 基础设施 | 需构建原生扩展与运行时容器 |
 | **话权与打断 (Turn & Barge-in)** | 因果状态机 `TurnDecisionEngine`（附和过滤 + Turn 级零脏帧取消） | Smart Turn v3（8M Whisper Tiny，~12 ms CPU，BSD-2） | TurnDetector v1 / v1-mini（14 语种语义 EOT） | 可插拔 VAD/Turn 扩展节点 |
 | **播放事实 (Playout Truth)** | **一等公民**：`PlaybackLedger` 逐帧回执（sent vs played + `played_text` 截断回写上下文） | 需自行通过 transport 事件拼接 | 内置部分打断截断，细粒度需业务层补齐 | 依赖 RTC 节点自定义实现 |
-| **离线本机开箱体验** | **极强**：一条命令拉起 Silero + X-ASR + Ollama + Kokoro，含 5 套真实人设 Studio | 偏云端 API 组合，本地需自行拼装 | 偏 LiveKit Cloud / 自建 SFU + 云端模型 | 偏容器化部署 |
+| **离线本机开箱体验** | **极强**：一条命令拉起 Silero + X-ASR + Ollama + Kokoro，含 **8 套场景人设、3 套 UI 与 L1 屏幕悬浮指路** | 偏云端 API 组合，本地需自行拼装 | 偏 LiveKit Cloud / 自建 SFU + 云端模型 | 偏容器化部署 |
 | **生产通信协议** | 本地 WebSocket v1（后续可扩展 WebRTC / SIP） | WebRTC / Daily / WebSocket / Twilio | 原生 WebRTC + SIP 电话网最强 | Agora RTC / WebRTC |
 | **单分钟成本** | **\$0/min（本地）** / 按自选 OpenAI-compatible 计费 | 云端级联约 \$0.04–\$0.13/min | 云端级联 \$0.04–\$0.13/min + LiveKit Cloud 额度 | 取决于 RTC 与模型供应商 |
 
@@ -92,7 +92,7 @@
 ### 已经做扎实的核心优势
 1. **运行时确定性与可验证性**：零核心依赖内核、`RoundController` 严格代际隔离（杜绝旧轮次脏帧）、`PlaybackLedger` 播放事实闭环（被打断后仅把用户**真正听到**的文本回写对话历史）、90%+ 覆盖率单测与 Golden Replay 回归体系。
 2. **极低框架调度开销**：本机实测从 `speech_end` 到 ASR 收尾仅 `2.1 ms`，服务端出帧到浏览器开播仅 `26 ms`。
-3. **开箱即用的真实多场景 Studio**：内置 5 套真实人设（全能助手 Nova、技术面试官林工、英语陪练 Alex、产品顾问苏总监、售后专家小安），支持热切换真实 LLM System Prompt 与 Kokoro 音色/语速，并提供实时波形、Smart Turn 决策流与 5 段延迟拆解。
+3. **开箱即用的真实多场景 Studio**：内置 **8 套场景人设**（Nova、林工、Alex、苏总监、小安、译者、小途、纪要官）与 **3 套可切换 UI**（`studio / minimal / broadcast`），支持热切换真实 LLM System Prompt 与音色/语速、同声传译预翻译、实时屏幕共享、L1 悬浮指路以及 5 段延迟拆解。
 
 ### 已验证突破：真实零 Mock `< 800 ms` 端到端实测（2026-12-22）
 1. **本机 Ollama `qwen3:4b-instruct` + 自建 L20 `cosyvoice-turbo` (`faster-cosyvoice`) 零 Mock 实测**：

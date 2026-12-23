@@ -2,6 +2,7 @@
 
 [English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 
+[![PyPI](https://img.shields.io/pypi/v/open-voice-agent?color=0284c7&label=pypi)](https://pypi.org/project/open-voice-agent/)
 [![Release](https://img.shields.io/github/v/release/chicogong/open-voice-agent?color=111827&label=release)](https://github.com/chicogong/open-voice-agent/releases)
 [![CI](https://github.com/chicogong/open-voice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/chicogong/open-voice-agent/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10--3.13-2563eb.svg)](pyproject.toml)
@@ -41,14 +42,20 @@ Open Voice Agent 专注解决语音 Demo 与可信对话运行时之间最难的
 - **技术面试与外语陪练**：使用 `interviewer` 与 `coach` 角色配合 SmartTurn EOT 练习自然打断与追问。
 - **知识库简报与客服接待**：将 `briefing` / `support` / `concierge` 与本地混合 RAG、长期记忆工具和慢工具垫场话术组合使用。
 
-## Docker 快速启动与发布状态
+## 安装、Docker 快速启动与发布
 
 ```bash
+# 从 PyPI 安装零核心依赖运行时
+pip install open-voice-agent
+# 如需浏览器工作台与流式 LLM 扩展：
+pip install "open-voice-agent[browser,llm]"
+
+# 或通过 Docker 一键启动：
 docker compose up --build
 python3 scripts/deploy_smoke.py --url http://127.0.0.1:8765
 ```
 
-PyPI 暂未正式发布（`open-voice-agent` / `ova` 包名目前均空闲）；基于 OIDC Trusted Publishing 的发布流水线已就绪于 `.github/workflows/publish-pypi.yml`，绑定后随 release tag 自动发布。记忆来源与 TTL 设计详见 [知识库与记忆架构](docs/knowledge-and-memory.md)。
+已通过 OIDC Trusted Publishing 正式发布至 [PyPI](https://pypi.org/project/open-voice-agent/)（`.github/workflows/publish-pypi.yml`，零密钥 + 数字签名证明）。记忆来源与 TTL 设计详见 [知识库与记忆架构](docs/knowledge-and-memory.md)。
 
 ## 实时屏幕理解与 macOS L1 悬浮指路（开源 Skydive 体验）
 

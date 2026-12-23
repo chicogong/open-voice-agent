@@ -61,7 +61,7 @@ appear to have passed.
 
 Latency targets are provisional until a reproducible real-provider baseline exists. The browser protocol now distinguishes VAD endpoint, ASR final, LLM first token, first sentence, TTS first audio, server send, browser scheduled playback, and client playback completion. See [Turn latency validation](latency-validation.md).
 
-## Automated v0.1 scenarios
+## Automated core scenarios
 
 The unit suite currently proves normal completion, interruption during ASR,
 three consecutive interruptions followed by clean completion, rejection of a
