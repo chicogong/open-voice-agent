@@ -2,6 +2,10 @@
 
 Development branch based on b7a5e90. Apple Silicon, macOS 27.2.1, Swift 6.4.4. Local ad-hoc build. No public release. See [user guide](desktop-guide.md) and [quality targets](desktop-strategy.md).
 
+## Build 3 · single click
+
+The practice test activates Preview through the confirmation control, runs “帮我点设置” through the direct command path and checks Stop invalidation. The controlled external test uses a separate AppKit process. A static Export label produced no action. Preview was disabled after highlighting and the stale click was rejected. Re-enabling and locating it again permitted a single AXPress. The fixture reported success by changing its window title to “Preview received”, independently read via ScreenCaptureKit. The offer was consumed before a second confirmation. No real user application was modified. The test process had Accessibility access. The installed app needs its own authorization.
+
 ## Build 2 · duplex checks
 
 - Native smoke now covers bilingual matching, repeated-label clarification, left/right disambiguation, conservative OCR refinement and a three-button practice window. Its close action is required to stop listening.

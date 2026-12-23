@@ -18,3 +18,10 @@ Reviewed upstream repositories on 2026-12-23. These are integration candidates, 
 Keep ScreenCaptureKit, Vision OCR, AppKit and on-device Speech as the self-contained first path. Reuse this repository's AgentSession, OpenAICompatibleLlm, ScreenPoint and overlay canvas for opt-in vision. No new third-party Python or Swift dependency is needed for the basic guide.
 
 Start evaluation with 30 utterances (10 Mandarin, 10 mixed technical terms, 10 corrections), both with and without a trailing pause. For structured grounding, reuse the [100-task plan](desktop-strategy.md). Adopt a dependency only after measuring the same inputs and reporting regressions, binary size, platform floor and permission changes. Use adapters so that disabling the experimental component restores the native baseline.
+
+## Source-level review · build 3
+
+- [Peekaboo ClickService, ac170818](https://github.com/openclaw/Peekaboo/blob/ac170818de0c06ef614b164d2e5bb3c7dfa156e6/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ClickService.swift#L181-L230) checks identity and rejects stale targets. Its [snapshot checks](https://github.com/openclaw/Peekaboo/blob/ac170818de0c06ef614b164d2e5bb3c7dfa156e6/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ClickService.swift#L456-L510) informed the split between proposing and dispatching an action.
+- [AXSwift UIElement, e18a1845](https://github.com/tmandry/AXSwift/blob/e18a18453d135ad45809a384ee5139e05ea52def/Sources/UIElement.swift#L488-L590) wraps hit testing, enumeration of supported actions and AX action execution. The native implementation uses the macOS APIs directly. Neither library is bundled.
+
+[Click.swift](../companions/macos-overlay/Guide/Click.swift) binds a six-second offer to one turn, process, window rectangle, point, image sample and button. Confirmation consumes it before awaiting another snapshot. The app rechecks the selected window, visible pixels and AX button identity, enabled state, role, title, frame and press capability. The click is a single AXPress request. Only the app-owned exercise permits direct voice commands.

@@ -8,12 +8,14 @@ extension Guide {
       exit(2)
     }
     let fixture = Process()
+    let controls = Pipe()
+    fixture.standardInput = controls
     fixture.executableURL = URL(
       fileURLWithPath: FileManager.default.currentDirectoryPath + "/.build/test/Fixture")
     do {
       model.state = .off
       try fixture.run()
-      try await Task.sleep(for: .milliseconds(700))
+      try await Task.sleep(for: .milliseconds(1100))
       let windows = try await SCShareableContent.excludingDesktopWindows(
         true, onScreenWindowsOnly: true)
       guard
@@ -37,6 +39,40 @@ extension Guide {
         throw GuideError.changed
       }
       print("PASS external titled AppKit process", x, y)
+      guard offer == nil else { throw GuideError.changed }
+      if AXIsProcessTrusted() {
+        ask("预览")
+        await job?.value
+        print("Preview result", message.stringValue, confirm.title)
+        guard offer?.ax != nil else { throw GuideError.changed }
+        try controls.fileHandleForWriting.write(contentsOf: Data([0]))
+        try await Task.sleep(for: .milliseconds(350))
+        confirm.performClick(nil)
+        await job?.value
+        guard offer == nil, message.stringValue.contains("目标已变化") else { throw GuideError.changed }
+        print("PASS disabled target rejected after highlight")
+        try controls.fileHandleForWriting.write(contentsOf: Data([1]))
+        try await Task.sleep(for: .milliseconds(350))
+        ask("预览")
+        await job?.value
+        guard offer?.ax != nil else { throw GuideError.changed }
+        confirm.performClick(nil)
+        guard !confirm.isEnabled, offer == nil else { throw GuideError.changed }
+        confirm.performClick(nil)
+        await job?.value
+        print(message.stringValue)
+        try await Task.sleep(for: .milliseconds(400))
+        let changed = try await SCShareableContent.excludingDesktopWindows(
+          true, onScreenWindowsOnly: true)
+        guard
+          changed.windows.contains(where: {
+            $0.windowID == window.windowID && $0.title == "Preview received"
+          }), offer == nil
+        else { throw GuideError.changed }
+        print("PASS external AXPress verified by independent window title change")
+      } else {
+        print("SKIP AX permission unavailable")
+      }
       fixture.terminate()
       exit(0)
     } catch {

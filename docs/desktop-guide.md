@@ -4,6 +4,12 @@
 
 ![Native panel rendered in the controlled Export fixture](assets/desktop-guide-panel.png)
 
+## Single-click preview · build 3
+
+The **确认点击** control sits on the right above the input. It starts disabled. Open **练习** and say or type “帮我点预览” to activate the sample button. Asking “预览在哪里” only highlights it. Press **点击 Preview** within six seconds to try the confirmation path.
+
+In another app, choose a visible window and ask for a named button. **授权点击** opens the macOS Accessibility permission request. Grant only if you want this feature and then locate the control again. Screen recording and Accessibility are separate permissions. External buttons always require a manual confirmation. This preview recognizes standard buttons titled Preview, Settings, Preferences, Help or Search and their supported Chinese equivalents. Other controls remain **仅指引**. No automatic retry, synthetic mouse fallback or multi-step execution. A successful dispatch is not proof that an arbitrary application changed state.
+
 ## Installed duplex preview · build 2
 
 Open XiaoO.app in your user Applications folder. The panel starts with its microphone closed and model transmission off. Use **练习** on macOS 14.4+ to open a private sample window, or **选择窗口** to pick an app. Choose **开麦** once. Ask “导出在哪里”, then interrupt with “那设置呢？”. Try “预览”. Say “等一下” to pause the response, or “停止” to close the microphone. The on-screen Stop, Hide, Quit and microphone controls work independently of recognition. The shortcut ⌃⌥Space also hides the panel and ends capture.
@@ -46,6 +52,6 @@ Ask “请帮我找到导出按钮”, then “那设置呢？”. A single isol
 
 ## Known boundaries
 
-Window selection enumerates visible window metadata. Only the selected window is captured on a question. Target validation compares window ID, PID, bounds, z-order and sampled grayscale differences. This is heuristic and can miss tiny updates or translucent overlays. After drawing, the guide monitors window visibility and geometry, not continuous in-window content. Ask again after navigation. No click, typing, autonomous execution or Accessibility control path exists here.
+Window selection enumerates visible window metadata. Only the selected window is captured on a question. Target validation compares window ID, PID, bounds, z-order and sampled grayscale differences. This is heuristic and can miss tiny updates or translucent overlays. After drawing, the guide monitors window visibility and geometry, not continuous in-window content. Ask again after navigation. Guide mode never types or runs a sequence. The optional single-button click uses the checks above.
 
 A plain source build without the audio worker uses one-shot Speech dictation. To enable continuous mode from source, sync the asr, vad and llm extras and point OVA_GUIDE_AUDIO at the model directory when running the desktop CLI. Native playback does not yet produce word-level playback acknowledgements. A fixed shortcut can conflict with other apps. Use the menu bar in that case. Keep the terminal open for the CLI launch.

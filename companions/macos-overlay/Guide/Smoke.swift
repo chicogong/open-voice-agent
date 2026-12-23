@@ -162,6 +162,30 @@ extension Guide {
         await job?.value
         try checkMarker(NSRect(x: 40 + i * 200, y: 105, width: 178, height: 52), in: practiceWindow)
       }
+      guard offer?.title == "Preview", confirm.isEnabled else { throw GuideError.changed }
+      if let path = env["OVA_CLICK_PANEL"] {
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        if let view = panel.contentView,
+          let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        {
+          view.cacheDisplay(in: view.bounds, to: bitmap)
+          try bitmap.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: path))
+        }
+      }
+      confirm.performClick(nil)
+      guard message.stringValue.hasPrefix("已点击 Preview"), offer == nil, !confirm.isEnabled else {
+        throw GuideError.changed
+      }
+      ask("帮我点设置")
+      await job?.value
+      guard message.stringValue.hasPrefix("已点击 Settings") else { throw GuideError.changed }
+      ask("预览")
+      await job?.value
+      stop()
+      guard offer == nil, !confirm.isEnabled else { throw GuideError.changed }
+      print("PASS practice manual confirm, direct click, stop invalidation")
       practiceWindow.close()
       guard marker == nil, target == nil, !duplex.active else { throw GuideError.changed }
       print("PASS practice window 3/3 and close")

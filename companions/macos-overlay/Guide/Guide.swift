@@ -48,6 +48,8 @@ final class Guide: NSObject, NSApplicationDelegate {
   let sound = NSButton(checkboxWithTitle: "朗读", target: nil, action: nil)
   let model = NSButton(checkboxWithTitle: "视觉模型", target: nil, action: nil)
   let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+  let confirm = NSButton(title: "确认点击", target: nil, action: nil)
+  var offer: ClickOffer?
   let voice = Voice()
   let duplex = Duplex()
   let live = NSTextField(labelWithString: "本机识字   ·   麦克风已关闭   ·   ⌃⌥空格")
@@ -167,8 +169,14 @@ final class Guide: NSObject, NSApplicationDelegate {
     live.font = .systemFont(ofSize: 12, weight: .medium)
     live.textColor = .secondaryLabelColor
     live.lineBreakMode = .byTruncatingTail
-    live.frame = NSRect(x: 20, y: 54, width: 482, height: 20)
+    live.frame = NSRect(x: 20, y: 54, width: 342, height: 20)
     surface.addSubview(live)
+    confirm.frame = NSRect(x: 365, y: 48, width: 138, height: 31)
+    confirm.target = self
+    confirm.action = #selector(confirmClick)
+    confirm.bezelColor = .systemOrange
+    surface.addSubview(confirm)
+    clearClick()
     if Duplex.configured {
       mic.title = "开麦"
       mic.toolTip = "连续对话，朗读时可以直接打断。再次点击关闭麦克风。"
@@ -259,6 +267,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     message.stringValue = "请让目标窗口保持在前面。⌃⌥空格 唤醒或收起。"
   }
   func cancelTurn() {
+    clearClick()
     generation += 1
     worker?.cancel()
     worker = nil
@@ -281,6 +290,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       message.stringValue =
         (event.type == "route" ? DuplexError.route : DuplexError.runtime).localizedDescription
     case "onset":
+      clearClick()
       heardDuringSpeech = duplex.speaking || Date() < echoUntil
       awaitingIntent = duplex.speaking
       echoCandidate = false
@@ -468,6 +478,14 @@ final class Guide: NSObject, NSApplicationDelegate {
         try Task.checkCancellation()
         guard generation == epoch else { return }
         previous = question + " → " + reply.answer
+        if practiceActive, let ticket = offer,
+          ["帮我点", "请点击", "点击", "帮我点击"].contains(where: { normalized(question).hasPrefix($0) }),
+          matchLabel([VisibleLabel(text: ticket.title, box: .zero)], question: question).label
+            == ticket.title
+        {
+          confirmClick()
+          return
+        }
         message.stringValue = reply.answer
         if sound.state == .on {
           if duplex.ready {
@@ -514,6 +532,7 @@ final class Guide: NSObject, NSApplicationDelegate {
         y: scope.rect.minY + CGFloat(y) * scope.rect.height / 1000)
       guard scope.isVisible(at: point) else { throw GuideError.changed }
       draw(point, label: reply.label ?? "", scope: scope)
+      prepareClick(scope, point: point, label: reply.label ?? "", pixels: sample(latest))
     }
     return reply
   }
@@ -559,6 +578,7 @@ final class Guide: NSObject, NSApplicationDelegate {
         if tick >= 180 || (tick % 6 == 0 && !scope.isVisible(at: point)) {
           win.orderOut(nil)
           self.marker = nil
+          self.clearClick()
           timer.invalidate()
         } else {
           win.contentView?.needsDisplay = true

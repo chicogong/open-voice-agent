@@ -61,7 +61,7 @@ extension Guide {
         }
         target = item
         select.title = "小O · 练习窗口"
-        message.stringValue = "点「开麦」说「导出在哪里」，再说「那设置呢？」"
+        message.stringValue = "试试「帮我点预览」，或定位后按橙色点击按钮。"
       } catch {
         if epoch == generation { message.stringValue = error.localizedDescription }
       }
@@ -69,6 +69,6 @@ extension Guide {
   }
 
   @objc func practiceChoice(_ button: NSButton) {
-    message.stringValue = "你点到了 " + button.title + "。继续试试另一个按钮。"
+    message.stringValue = "已点击 " + button.title + "。继续试试另一个按钮。"
   }
 }
