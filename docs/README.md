@@ -7,6 +7,7 @@ Agent. Pick the layer that matches what you need.
 
 | I want to... | Start here | Then read |
 | --- | --- | --- |
+| plan desktop releases | [Desktop strategy](desktop-strategy.md) | [Release sequence](roadmap.md) |
 | try the 10-line Python API or local browser UI | [Project README](../README.md) | [API design](api-design.md), [Testing](testing.md) |
 | complete a first physical conversation | [15-minute path](first-conversation.md) | [Testing](testing.md), [Security](../SECURITY.md) |
 | understand turn ownership, barge-in, and Smart Turn | [Architecture](architecture.md) | [TurnPilot integration & benchmarks](turnpilot-integration-and-benchmarks.md), [Protocol](protocol.md) |
