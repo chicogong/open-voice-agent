@@ -31,6 +31,7 @@ from open_voice_agent.runtime.providers import (
     ToolDefinition,
     ToolExchange,
 )
+from open_voice_agent.vision import VisionFrame
 
 DEFAULT_OPENAI_BASE_URL = "https" + "://api.openai.com/v1"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
@@ -200,6 +201,8 @@ class OpenAICompatibleLlm:
         extra_headers: Mapping[str, str] | None = None,
         line_transport: LineTransport | None = None,
         http_client: Any = None,
+        image_supplier: Callable[[], tuple[VisionFrame, ...]] | None = None,
+        vision_detail: str = "low",
     ) -> None:
         parsed = urlsplit(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -210,6 +213,8 @@ class OpenAICompatibleLlm:
             raise ValueError("timeout_s must be positive")
         if max_tokens <= 0:
             raise ValueError("max_tokens must be positive")
+        if vision_detail not in {"low", "high", "auto"}:
+            raise ValueError("vision_detail must be 'low', 'high', or 'auto'")
         self.model = model.strip()
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
@@ -218,12 +223,18 @@ class OpenAICompatibleLlm:
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.extra_headers = dict(extra_headers or {})
+        self.vision_detail = vision_detail
+        self._image_supplier = image_supplier
         self._line_transport = line_transport
         self._httpx_client: Any = http_client
         self._owns_httpx_client: bool = http_client is None
         self._aiohttp_session: Any = None
         self._warmed_up: bool = False
         self.last_metrics: OpenAICompatMetrics | None = None
+
+    def set_image_supplier(self, supplier: Callable[[], tuple[VisionFrame, ...]] | None) -> None:
+        """Attach or clear a per-session callable supplying recent vision frames."""
+        self._image_supplier = supplier
 
     @classmethod
     def from_env(
@@ -426,7 +437,19 @@ class OpenAICompatibleLlm:
                     {"role": "assistant", "content": turn.assistant},
                 )
             )
-        messages.append({"role": "user", "content": prompt})
+        frames = self._image_supplier() if self._image_supplier is not None else ()
+        if frames:
+            user_content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+            for frame in frames:
+                user_content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": frame.data_url, "detail": self.vision_detail},
+                    }
+                )
+            messages.append({"role": "user", "content": user_content})
+        else:
+            messages.append({"role": "user", "content": prompt})
         for exchange in tool_exchanges:
             messages.append(
                 {

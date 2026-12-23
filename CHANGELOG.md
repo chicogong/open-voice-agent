@@ -6,6 +6,7 @@ All notable changes to `open-voice-agent` are documented in this file.
 
 ### Added
 
+- **Real-Time Screen Vision (`LatestFrameBuffer`, `VisionFrame`)**: Opt-in browser `getDisplayMedia` screen sharing with adaptive sampling (1 fps active / 0.33 fps idle), 16×16 luma diff deduplication, in-memory-only sliding window (`video_frame` / `clear_vision` WS v1 controls), live preview bar across all 3 themes, and multimodal `image_url` attachment on `OpenAICompatibleLlm` (compatible with OpenAI, Gemini, MiniCPM-o 4.5, Qwen3-VL, Qwen3-Omni).
 - **Hybrid RAG Retrieval (`HybridKnowledgeRetriever`)**: Zero-core-dependency `EmbeddingProvider` protocol and vector-biased linear fusion (`0.85 vector + 0.15 lexical`) over `SqliteKnowledgeBase` / `HttpKnowledgeRetriever` (`knowledge.py`).
 - **Simultaneous Interpretation & Pre-Translation (#7, #10)**: `IncrementalSentenceSegmenter`, `SimultaneousTranslator` (LRU cache, rolling context, glossary, numeric fidelity guardrails, 140ms debounced pre-translation), browser spoken TTS integration, and `ova interpret`.
 - **8 Scenario Agents, 3 UI Versions & SmartTurn Default (#8, #10)**: Added `interpreter`, `concierge`, and `briefing` personas with `default_mode`/`vad_profile`/`hotwords`; `?ui=studio|minimal|broadcast` themes (including warm cream `minimal` companion and dark `broadcast` desk); multi-turn `P50/P95` and `outputLatency` telemetry; `evaluation/accuracy_bench.py` (`CER`/`WER`/`numeric_exact_match_rate`/`evaluate_eot_suite`).
