@@ -48,6 +48,14 @@ python3 scripts/deploy_smoke.py --url http://127.0.0.1:8765
 
 PyPI Trusted Publishing is configured in `.github/workflows/publish-pypi.yml` (OIDC, zero stored tokens) for release tags. See [Knowledge & Memory Architecture](docs/knowledge-and-memory.md) for provenance and TTL design.
 
+## 3 Switchable Console UIs (8 Scenario Agents)
+
+Switch live in the header or via `?ui=studio|minimal|broadcast`:
+
+| `studio` (Hardware Console · 8 Channels) | `minimal` (Warm Companion) | `broadcast` (Dark Interpreter Desk) |
+| :---: | :---: | :---: |
+| ![Studio 8-channel console](docs/assets/ui-studio-8ch.png) | ![Warm minimal companion](docs/assets/ui-minimal-warm.png) | ![Dark broadcast interpreter desk](docs/assets/ui-broadcast-desk.png) |
+
 ## Architecture & Playout-Truth Barge-in
 
 <p align="center">
@@ -202,7 +210,10 @@ executable adapter using only public imports.
 ```text
 src/open_voice_agent/
 ├── agent.py       # high-level VoiceAgent facade (10-line DX)
-├── personas.py    # 5 built-in real voice personas (LLM prompt + TTS speaker/speed)
+├── personas.py    # 8 built-in real voice personas (mode, VAD profile, hotwords, LLM prompt, TTS)
+├── knowledge.py   # SQLite FTS5 incremental KB, HTTP RAG & HybridKnowledgeRetriever
+├── memory.py      # persistent SQLite memory with provenance/confidence/TTL & native tools
+├── interpreter.py # incremental sentence segmenter & debounced simultaneous translator
 ├── runtime/       # AgentSession, RoundController, PlaybackLedger, TurnDecisionEngine, events, contracts
 ├── audio/         # transport-independent stateful PCM normalization
 ├── vad/           # Silero VAD, adaptive endpoint policy, profiles, evaluation

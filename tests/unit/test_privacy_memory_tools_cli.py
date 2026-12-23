@@ -12,7 +12,13 @@ from typing import Any
 import pytest
 
 from open_voice_agent.cli import main as cli_main
-from open_voice_agent.knowledge import SqliteKnowledgeBase, build_knowledge_tools
+from open_voice_agent.knowledge import (
+    HybridKnowledgeRetriever,
+    KnowledgeChunk,
+    SqliteKnowledgeBase,
+    _cosine_similarity,
+    build_knowledge_tools,
+)
 from open_voice_agent.memory import SqliteMemoryStore, build_memory_tools
 
 
@@ -114,6 +120,74 @@ def test_cli_kb_and_memory_commands(
     assert json.loads(_run(["memory", "add", "owner", "demo", "--db", str(mem_db)]))["saved"] is True
     assert json.loads(_run(["memory", "list", "--db", str(mem_db)]))[0]["key"] == "owner"
     assert json.loads(_run(["memory", "forget", "owner", "--db", str(mem_db)]))["forgotten"] is True
+
+
+def test_hybrid_knowledge_retriever_fusion_and_edge_cases(tmp_path: Path) -> None:
+    class _FakeEmbedder:
+        async def embed(self, text: str) -> tuple[float, ...]:
+            low = text.lower()
+            if "empty" in low:
+                return ()
+            if "car" in low or "automobile" in low:
+                return (1.0, 0.0)
+            if "budget" in low or "cost" in low:
+                return (0.0, 1.0)
+            return (0.0, 0.0)
+
+    assert _cosine_similarity((), ()) == 0.0
+    assert _cosine_similarity((1.0,), (1.0, 0.0)) == 0.0
+    assert _cosine_similarity((0.0, 0.0), (1.0, 0.0)) == 0.0
+    assert _cosine_similarity((1.0, 0.0), (1.0, 0.0)) == pytest.approx(1.0)
+
+    kb = SqliteKnowledgeBase(tmp_path / "hybrid.sqlite")
+    try:
+        kb.add_document(
+            chunk_id="c1",
+            title="exact",
+            content="Automobile maintenance schedule and tire pressure.",
+            source="auto.md",
+        )
+        kb.add_document(
+            chunk_id="c2",
+            title="finance",
+            content="Annual cost report for Q4 operations.",
+            source="fin.md",
+        )
+
+        with pytest.raises(ValueError, match="vector_weight"):
+            HybridKnowledgeRetriever(kb, vector_weight=1.2)
+        with pytest.raises(ValueError, match="candidate_k"):
+            HybridKnowledgeRetriever(kb, candidate_k=0)
+
+        async def _run() -> None:
+            lex_only = HybridKnowledgeRetriever(kb)
+            assert await lex_only.retrieve("car", top_k=0) == ()
+            assert await lex_only.retrieve("   ", top_k=2) == ()
+            await lex_only.index_chunk(KnowledgeChunk(chunk_id="noop", title="t", content="c", score=0.0))
+            assert len(await lex_only.retrieve("automobile", top_k=2)) == 1
+
+            hybrid = HybridKnowledgeRetriever(kb, embedder=_FakeEmbedder(), vector_weight=0.85)
+            # Empty embedding is ignored cleanly.
+            await hybrid.index_chunk(KnowledgeChunk(chunk_id="e0", title="empty", content="empty", score=0.0))
+            # Before indexing any non-empty vectors, falls back to lexical.
+            assert (await hybrid.retrieve("automobile", top_k=1))[0].source == "auto.md"
+
+            await hybrid.index_chunk(
+                KnowledgeChunk(chunk_id="c1", title="auto", content="automobile guide", score=0.0, source="auto.md")
+            )
+            await hybrid.index_chunk(
+                KnowledgeChunk(chunk_id="c2", title="fin", content="cost report", score=0.0, source="fin.md")
+            )
+            # Paraphrase query "car" has zero lexical overlap with "automobile", yet ranks first via dense vector!
+            hits = await hybrid.retrieve("car", top_k=2)
+            assert hits[0].chunk_id == "c1"
+            assert hits[0].score > hits[1].score
+            # Zero-norm query yields zero similarity without dividing by zero.
+            assert len(await hybrid.retrieve("unrelated", top_k=2)) == 2
+
+        asyncio.run(_run())
+    finally:
+        kb.close()
 
 
 def test_privacy_audit_script_passes_on_repo() -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import sqlite3
 import urllib.request
@@ -359,3 +360,99 @@ class HttpKnowledgeRetriever:
             )
         except Exception:
             return ()
+
+
+@runtime_checkable
+class EmbeddingProvider(Protocol):
+    """Minimal pluggable async embedding provider (zero core dependencies)."""
+
+    async def embed(self, text: str) -> tuple[float, ...]:
+        """Return a dense vector embedding for ``text``."""
+
+
+def _cosine_similarity(a: tuple[float, ...], b: tuple[float, ...]) -> float:
+    if not a or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+class HybridKnowledgeRetriever:
+    """Fuse lexical FTS5/BM25 retrieval with optional dense cosine similarity.
+
+    Uses vector-biased linear fusion (default ``vector_weight=0.85``) which
+    preserves paraphrase recall better than equal-weight RRF while retaining
+    exact-match lexical hits for error codes, IDs, and numbers.
+    """
+
+    def __init__(
+        self,
+        lexical: KnowledgeRetriever,
+        *,
+        embedder: EmbeddingProvider | None = None,
+        vector_weight: float = 0.85,
+        candidate_k: int = 12,
+    ) -> None:
+        if not 0.0 <= vector_weight <= 1.0:
+            raise ValueError("vector_weight must be in [0.0, 1.0]")
+        if candidate_k < 1:
+            raise ValueError("candidate_k must be positive")
+        self._lexical = lexical
+        self._embedder = embedder
+        self._vector_weight = vector_weight
+        self._candidate_k = candidate_k
+        self._vectors: dict[str, tuple[KnowledgeChunk, tuple[float, ...]]] = {}
+
+    async def index_chunk(self, chunk: KnowledgeChunk) -> None:
+        """Store a dense vector for ``chunk`` when an ``EmbeddingProvider`` is configured."""
+        if self._embedder is None:
+            return
+        vec = await self._embedder.embed(f"{chunk.title} {chunk.content}")
+        if vec:
+            self._vectors[chunk.chunk_id] = (chunk, vec)
+
+    async def retrieve(self, query: str, *, top_k: int = 3) -> tuple[KnowledgeChunk, ...]:
+        if top_k <= 0 or not query.strip():
+            return ()
+        lex_hits = await self._lexical.retrieve(query, top_k=max(top_k, self._candidate_k))
+        if self._embedder is None or not self._vectors:
+            return lex_hits[:top_k]
+
+        q_vec = await self._embedder.embed(query)
+        lex_weight = 1.0 - self._vector_weight
+        candidates: dict[str, KnowledgeChunk] = {}
+        lex_scores: dict[str, float] = {}
+        for rank, chunk in enumerate(lex_hits):
+            candidates[chunk.chunk_id] = chunk
+            # Normalize reciprocal rank into (0, 1].
+            lex_scores[chunk.chunk_id] = 1.0 / (rank + 1.0)
+
+        vec_scores: dict[str, float] = {}
+        for cid, (chunk, vec) in self._vectors.items():
+            candidates.setdefault(cid, chunk)
+            sim = max(0.0, _cosine_similarity(q_vec, vec))
+            if sim > 0.0:
+                vec_scores[cid] = sim
+
+        fused = [
+            (
+                self._vector_weight * vec_scores.get(cid, 0.0) + lex_weight * lex_scores.get(cid, 0.0),
+                chunk,
+            )
+            for cid, chunk in candidates.items()
+        ]
+        fused.sort(key=lambda item: item[0], reverse=True)
+        return tuple(
+            KnowledgeChunk(
+                chunk_id=c.chunk_id,
+                title=c.title,
+                content=c.content,
+                score=round(score, 4),
+                source=c.source,
+            )
+            for score, c in fused[:top_k]
+        )
