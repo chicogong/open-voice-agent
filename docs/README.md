@@ -27,7 +27,9 @@ Agent. Pick the layer that matches what you need.
 
 ### 1. Strategy and roadmap
 
-- [Benchmarks & Framework Comparison (2026)](benchmarks-and-comparison.md) — real 4-model local browser benchmark (`1,574 ms` E2E on Apple Silicon) vs Pipecat, LiveKit Agents, TEN, Telnyx, ElevenLabs, Retell, Vapi, OpenAI Realtime, and Gemini Live.
+- [Benchmarks & Framework Comparison (2026)](benchmarks-and-comparison.md) — local 4-model (`1,574 ms`), L20 streaming TTS (`692 ms`), full L40+L20 (`343 ms`), `Qwen3.5-4B-FP8` Vision→TTS (`457 ms`) & 4K GUI grounding vs Skydive, Pipecat, LiveKit, Agent S, Cua, and Skyvern.
+- [Knowledge & Memory Architecture](knowledge-and-memory.md) — SQLite FTS5 incremental indexing, `HybridKnowledgeRetriever`, provenance/TTL memory, and native tools.
+- [macOS L1 Floating Guide Companion](../companions/macos-overlay/README.md) — zero-dependency Swift 6 / AppKit click-through overlay (`ova-overlay`).
 - [Voice stack strategy RFC (2026-12)](rfc-voice-stack-strategy-2026-12.md) — 2026 technical positioning, latency budget, and architecture bets.
 - [Open-source landscape (2026)](open-source-landscape.md) — comparison with LiveKit Agents, Pipecat, FastRTC, HF speech-to-speech, TEN, and evaluation suites.
 - [Roadmap](roadmap.md) — M0–M5 milestones, current status, and release gates.

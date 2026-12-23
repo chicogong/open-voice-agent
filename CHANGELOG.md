@@ -2,18 +2,25 @@
 
 All notable changes to `open-voice-agent` are documented in this file.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-23
+
+Real-time screen vision, Skydive-style L1 macOS floating guide overlay, hybrid RAG, simultaneous interpretation, 8 scenario agents, 3 switchable UIs, Docker/PyPI OIDC, and **236×–344× faster** warm local KB/memory hot paths.
 
 ### Added
 
-- **macOS L1 Floating Guide Companion (`companions/macos-overlay`)**: Zero-dependency Swift/AppKit click-through overlay daemon (`OvaOverlay.swift`, pulsing ring + frosted label pill, no Accessibility permission needed), `point_cli.py` live VLM runner, and `build_screen_point_tool()` for in-conversation visual guidance.
-- **Real-Time Screen Vision (`LatestFrameBuffer`, `VisionFrame`, `ScreenPoint`)**: Opt-in browser `getDisplayMedia` screen sharing upgraded to `1280px / q=0.82` JPEG (verified 4/4 tiny 11px UI OCR exactness at ~92 KB), adaptive sampling (1 fps active / 0.33 fps idle), 16×16 luma diff deduplication, in-memory-only sliding window (`video_frame` / `clear_vision` WS v1 controls), `parse_point_2d()` GUI grounding helper, and multimodal `image_url` attachment on `OpenAICompatibleLlm` (verified `457.3 ms` first-audio Vision → CosyVoice3 TTS and 4/4 4K `point_2d` button hits on `Qwen3.5-4B-FP8`).
-- **Hybrid RAG Retrieval (`HybridKnowledgeRetriever`)**: Zero-core-dependency `EmbeddingProvider` protocol and vector-biased linear fusion (`0.85 vector + 0.15 lexical`) over `SqliteKnowledgeBase` / `HttpKnowledgeRetriever` (`knowledge.py`).
+- **macOS L1 Floating Guide Companion (`companions/macos-overlay`)**: Zero-dependency Swift 6 / AppKit click-through overlay daemon (`OvaOverlay.swift`, 123 KB binary, pulsing ring + frosted label pill, no Accessibility permission needed), `point_cli.py` live VLM runner, and `build_screen_point_tool()` for in-conversation visual guidance.
+- **Real-Time Screen Vision (`LatestFrameBuffer`, `VisionFrame`, `ScreenPoint`)**: Opt-in browser `getDisplayMedia` screen sharing (`1280px / q=0.82` JPEG, 1 fps active / 0.33 fps idle, 16×16 luma diff dedup), in-memory-only sliding window (`video_frame` / `clear_vision` WS v1 controls), `parse_point_2d()` GUI grounding helper, and multimodal `image_url` attachment on `OpenAICompatibleLlm` (verified `457.3 ms` first-audio Vision → CosyVoice3 TTS and 4/4 4K `point_2d` button hits on `Qwen3.5-4B-FP8`).
+- **Hybrid RAG Retrieval (`HybridKnowledgeRetriever`)**: Zero-core-dependency `EmbeddingProvider` protocol, unit-normalized dense vectors, and vector-biased linear fusion (`0.85 vector + 0.15 lexical`) over `SqliteKnowledgeBase` / `HttpKnowledgeRetriever`.
 - **Simultaneous Interpretation & Pre-Translation (#7, #10)**: `IncrementalSentenceSegmenter`, `SimultaneousTranslator` (LRU cache, rolling context, glossary, numeric fidelity guardrails, 140ms debounced pre-translation), browser spoken TTS integration, and `ova interpret`.
 - **8 Scenario Agents, 3 UI Versions & SmartTurn Default (#8, #10)**: Added `interpreter`, `concierge`, and `briefing` personas with `default_mode`/`vad_profile`/`hotwords`; `?ui=studio|minimal|broadcast` themes (including warm cream `minimal` companion and dark `broadcast` desk); multi-turn `P50/P95` and `outputLatency` telemetry; `evaluation/accuracy_bench.py` (`CER`/`WER`/`numeric_exact_match_rate`/`evaluate_eot_suite`).
-- **Memory Provenance/TTL, Native Tools, CLI & Skill (#9)**: `MemoryFact` provenance/confidence/TTL with non-destructive SQLite migration, `build_memory_tools()`, incremental `mtime` KB indexing, `ova kb` / `ova memory`, `skills/open-voice-agent/SKILL.md`, and `docs/knowledge-and-memory.md`.
+- **Memory Provenance/TTL, Native Tools, CLI & Skill (#9)**: `MemoryFact` provenance/confidence/TTL with non-destructive SQLite migration, `build_memory_tools()`, incremental `mtime` KB indexing, `ova kb` / `ova memory`, `skills/open-voice-agent/SKILL.md`, `examples/screen_vision_guide.py`, and `docs/knowledge-and-memory.md`.
 - **Deployment, PyPI OIDC & Privacy Gate (#9, #10)**: `Dockerfile`, `docker-compose.yml`, `scripts/deploy_smoke.py`, `scripts/bench_hotpath.py`, `.github/workflows/publish-pypi.yml`, and `scripts/audit_privacy.py` wired into CI.
 - **Real-Time Streaming Stack (#5, #6)**: `WebSocketStreamingAsrProvider`, dual-protocol sherpa server example, pooled `OpenAICompatibleLlm`, MCP HTTP bridge, tool filler/timeout/cancellation, and browser tool-call cards.
+
+### Performance & Cleanup
+
+- **Warm local KB & memory retrieval**: Added bounded LRU query caches, SQLite `WAL`/`NORMAL`/`MEMORY` pragmas for file-backed DBs, pre-tokenized memory snapshots (with live TTL checks), and pre-normalized hybrid vectors — `kb_fts5_search_us` dropped **`378.1 → 1.1 µs` (`344×`)** and `memory_recall_us` dropped **`188.8 → 0.8 µs` (`236×`)** on `scripts/bench_hotpath.py`.
+- Deduplicated `SqliteKnowledgeBase.as_tool()` onto `build_knowledge_tools()`.
 
 ### Fixed
 

@@ -190,6 +190,43 @@ def test_hybrid_knowledge_retriever_fusion_and_edge_cases(tmp_path: Path) -> Non
         kb.close()
 
 
+def test_kb_and_memory_lru_cache_invalidation_and_ttl(tmp_path: Path) -> None:
+    kb = SqliteKnowledgeBase(tmp_path / "wal_kb.sqlite", cache_size=1)
+    try:
+        kb.add_document(chunk_id="d1", title="alpha", content="voice latency test alpha", source="a.md")
+        kb.add_document(chunk_id="d2", title="beta", content="voice latency test beta", source="b.md")
+        hit1 = kb.search_sync("alpha", top_k=1)
+        hit1_cached = kb.search_sync("alpha", top_k=1)
+        assert hit1 == hit1_cached
+        # Trigger LRU eviction (cache_size=1).
+        assert kb.search_sync("beta", top_k=1)[0].chunk_id == "d2"
+        # Mutation invalidates cached query results immediately.
+        kb.add_document(chunk_id="d1", title="alpha", content="updated alpha content", source="a.md")
+        assert "updated" in kb.search_sync("alpha", top_k=1)[0].content
+        # Deduplicated as_tool delegates to build_knowledge_tools cleanly.
+        tool = kb.as_tool(name="kb_lookup", top_k=1)
+        assert tool.name == "kb_lookup"
+        assert "updated" in asyncio.run(tool.handler({"query": "alpha"}))
+    finally:
+        kb.close()
+
+    mem = SqliteMemoryStore(tmp_path / "wal_mem.sqlite", cache_size=1)
+    try:
+        mem.remember_sync("ephemeral", "短命记忆", ttl_s=0.03)
+        mem.remember_sync("keep", "持久记忆")
+        # Populate recall cache while ephemeral is alive.
+        assert any(f.key == "ephemeral" for f in mem.recall_sync("短命", limit=2))
+        # Trigger cache hit before expiry, then wait past TTL and ensure stale cache is evicted.
+        assert any(f.key == "ephemeral" for f in mem.recall_sync("短命", limit=2))
+        time.sleep(0.05)
+        assert all(f.key != "ephemeral" for f in mem.recall_sync("短命", limit=2))
+        # Trigger LRU eviction for cache_size=1.
+        assert mem.recall_sync("持久", limit=1)[0].key == "keep"
+        assert mem.recall_sync("短命", limit=1) is not None
+    finally:
+        mem.close()
+
+
 def test_privacy_audit_script_passes_on_repo() -> None:
     import sys
 

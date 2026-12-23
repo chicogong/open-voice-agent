@@ -8,6 +8,7 @@ import math
 import re
 import sqlite3
 import urllib.request
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -110,9 +111,15 @@ class KnowledgeRetriever(Protocol):
 class SqliteKnowledgeBase:
     """Zero-dependency local knowledge base backed by SQLite FTS5 BM25 + CJK bigrams."""
 
-    def __init__(self, db_path: str | Path = ":memory:") -> None:
+    def __init__(self, db_path: str | Path = ":memory:", *, cache_size: int = 256) -> None:
         self._db_path = str(db_path)
+        self._cache_size = max(0, cache_size)
+        self._query_cache: OrderedDict[tuple[str, int], tuple[KnowledgeChunk, ...]] = OrderedDict()
         self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        if self._db_path != ":memory:":
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
+            self._conn.execute("PRAGMA temp_store=MEMORY")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS kb_docs (
@@ -173,6 +180,7 @@ class SqliteKnowledgeBase:
             (clean_id, tokens),
         )
         self._conn.commit()
+        self._query_cache.clear()
 
     def add_directory(
         self,
@@ -228,10 +236,16 @@ class SqliteKnowledgeBase:
         return count
 
     def search_sync(self, query: str, *, top_k: int = 3) -> tuple[KnowledgeChunk, ...]:
-        """Run synchronous BM25 FTS5 retrieval (typically < 2 ms)."""
-        if top_k <= 0 or not query.strip():
+        """Run synchronous BM25 FTS5 retrieval with bounded LRU caching (~1 µs warm hit)."""
+        clean = query.strip()
+        if top_k <= 0 or not clean:
             return ()
-        terms = _query_terms(query)
+        cache_key = (clean, top_k)
+        cached = self._query_cache.get(cache_key)
+        if cached is not None:
+            self._query_cache.move_to_end(cache_key)
+            return cached
+        terms = _query_terms(clean)
         if not terms:
             return ()
         match_expr = " OR ".join(f'"{term}"' for term in terms[:16])
@@ -246,7 +260,7 @@ class SqliteKnowledgeBase:
             """,
             (match_expr, top_k),
         ).fetchall()
-        return tuple(
+        result = tuple(
             KnowledgeChunk(
                 chunk_id=str(row[0]),
                 title=str(row[1]),
@@ -256,6 +270,11 @@ class SqliteKnowledgeBase:
             )
             for row in rows
         )
+        if self._cache_size > 0:
+            self._query_cache[cache_key] = result
+            if len(self._query_cache) > self._cache_size:
+                self._query_cache.popitem(last=False)
+        return result
 
     async def retrieve(self, query: str, *, top_k: int = 3) -> tuple[KnowledgeChunk, ...]:
         """Retrieve relevant chunks asynchronously without blocking the event loop."""
@@ -269,28 +288,13 @@ class SqliteKnowledgeBase:
         top_k: int = 3,
     ) -> ToolDefinition:
         """Expose this knowledge base as a ``ToolDefinition`` for on-demand LLM tool calling."""
+        base = build_knowledge_tools(self)[0]
 
         async def _handler(arguments: Mapping[str, Any]) -> str:
-            query = str(arguments.get("query", "")).strip()
-            if not query:
-                return "No query provided."
-            chunks = await self.retrieve(query, top_k=top_k)
-            if not chunks:
-                return "No matching knowledge found."
-            return "\n".join(f"[{chunk.title}] {chunk.content}" for chunk in chunks)
+            res = base.handler({**arguments, "top_k": top_k})
+            return await res if not isinstance(res, str) else res
 
-        return ToolDefinition(
-            name=name,
-            description=description,
-            parameters={
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string", "description": "Search query keywords"},
-                },
-                "required": ["query"],
-            },
-            handler=_handler,
-        )
+        return ToolDefinition(name=name, description=description, parameters=base.parameters, handler=_handler)
 
     def close(self) -> None:
         self._conn.close()
@@ -370,6 +374,13 @@ class EmbeddingProvider(Protocol):
         """Return a dense vector embedding for ``text``."""
 
 
+def _normalize_vector(vec: tuple[float, ...]) -> tuple[float, ...]:
+    norm = math.sqrt(sum(x * x for x in vec))
+    if norm == 0.0:
+        return ()
+    return tuple(x / norm for x in vec)
+
+
 def _cosine_similarity(a: tuple[float, ...], b: tuple[float, ...]) -> float:
     if not a or len(a) != len(b):
         return 0.0
@@ -412,8 +423,9 @@ class HybridKnowledgeRetriever:
         if self._embedder is None:
             return
         vec = await self._embedder.embed(f"{chunk.title} {chunk.content}")
-        if vec:
-            self._vectors[chunk.chunk_id] = (chunk, vec)
+        unit = _normalize_vector(vec)
+        if unit:
+            self._vectors[chunk.chunk_id] = (chunk, unit)
 
     async def retrieve(self, query: str, *, top_k: int = 3) -> tuple[KnowledgeChunk, ...]:
         if top_k <= 0 or not query.strip():
@@ -422,7 +434,7 @@ class HybridKnowledgeRetriever:
         if self._embedder is None or not self._vectors:
             return lex_hits[:top_k]
 
-        q_vec = await self._embedder.embed(query)
+        q_unit = _normalize_vector(await self._embedder.embed(query))
         lex_weight = 1.0 - self._vector_weight
         candidates: dict[str, KnowledgeChunk] = {}
         lex_scores: dict[str, float] = {}
@@ -432,11 +444,17 @@ class HybridKnowledgeRetriever:
             lex_scores[chunk.chunk_id] = 1.0 / (rank + 1.0)
 
         vec_scores: dict[str, float] = {}
-        for cid, (chunk, vec) in self._vectors.items():
-            candidates.setdefault(cid, chunk)
-            sim = max(0.0, _cosine_similarity(q_vec, vec))
-            if sim > 0.0:
-                vec_scores[cid] = sim
+        if q_unit:
+            q_len = len(q_unit)
+            for cid, (chunk, unit) in self._vectors.items():
+                candidates.setdefault(cid, chunk)
+                if len(unit) == q_len:
+                    sim = sum(x * y for x, y in zip(q_unit, unit, strict=True))
+                    if sim > 0.0:
+                        vec_scores[cid] = sim
+        else:
+            for cid, (chunk, _) in self._vectors.items():
+                candidates.setdefault(cid, chunk)
 
         fused = [
             (

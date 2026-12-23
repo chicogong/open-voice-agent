@@ -2,8 +2,13 @@
 
 [English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 
-A zero-core-dependency, provider-neutral Python runtime for interruptible
-realtime voice agents.
+[![Release](https://img.shields.io/github/v/release/chicogong/open-voice-agent?color=111827&label=release)](https://github.com/chicogong/open-voice-agent/releases)
+[![CI](https://github.com/chicogong/open-voice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/chicogong/open-voice-agent/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10--3.13-2563eb.svg)](pyproject.toml)
+[![Core Deps](https://img.shields.io/badge/core%20deps-0%20(stdlib)-16a34a.svg)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-f59e0b.svg)](LICENSE)
+
+A zero-core-dependency, provider-neutral Python runtime for **full-duplex voice × real-time screen vision** agents — plus a lightweight native **macOS L1 Skydive-style floating guide overlay** (`123 KB`, zero Accessibility permission needed).
 
 Open Voice Agent solves the hard boundary between a voice demo and a
 trustworthy conversation runtime: when a turn starts and ends, how backchannels
@@ -47,6 +52,36 @@ python3 scripts/deploy_smoke.py --url http://127.0.0.1:8765
 ```
 
 PyPI Trusted Publishing is configured in `.github/workflows/publish-pypi.yml` (OIDC, zero stored tokens) for release tags. See [Knowledge & Memory Architecture](docs/knowledge-and-memory.md) for provenance and TTL design.
+
+## Real-Time Screen Vision & macOS L1 Floating Guide (Skydive-style)
+
+- **Browser Screen Sharing (opt-in, in-memory only)**: Streams `1280px` JPEG (`q=0.82`, ~92 KB) at `1 fps` active / `0.33 fps` idle with **16×16 luma diff deduplication** over WebSocket v1 (`video_frame` / `clear_vision`), automatically cleared on stop or disconnect.
+- **Multimodal `OpenAICompatibleLlm` + `point_2d` Grounding**: Zero-dep `LatestFrameBuffer`, `ScreenPoint`, `parse_point_2d()`, and `build_screen_point_tool()` (`highlight_screen_element`) — see [`examples/screen_vision_guide.py`](examples/screen_vision_guide.py).
+- **Native macOS Companion (`companions/macos-overlay/`)**: 123 KB Swift 6 / AppKit click-through pulsing ring overlay (needs **zero Accessibility permissions**):
+
+```bash
+make -C companions/macos-overlay build
+python3 companions/macos-overlay/point_cli.py "the Settings button" \
+  --base-url http://127.0.0.1:18303/v1 --model Qwen/Qwen3.5-4B-FP8
+```
+
+<p align="center">
+  <img src="docs/assets/vision-grounding-demo.png" alt="4K UI Screenshot GUI Grounding — 4/4 point_2d targets hitting exact button centers" width="100%" />
+  <br />
+  <em>Live <code>Qwen/Qwen3.5-4B-FP8</code> 4K GUI grounding: 4/4 exact button center hits (1.1–1.5 s) and <code>457.3 ms</code> Vision → CosyVoice3 first audio.</em>
+</p>
+
+## Verified Latency & Hot-Path Benchmarks (2026-12)
+
+| Stack | First Audio / TTFT | Notes |
+| --- | ---: | --- |
+| **L40 `Qwen3-4B` + L40 Sherpa ASR + L20 CosyVoice3** | **`343.3 ms`** | Full-chain live streaming voice (`263–475 ms` across personas) |
+| **L40 `Qwen3.5-4B-FP8` VLM + L20 CosyVoice3** | **`457.3 ms`** | `107–184 ms` TTFT on 1280px screen frame + 4/4 11px OCR & 4K grounding |
+| **Local Ollama `qwen3:4b` + L20 CosyVoice3** | **`692.0 ms P50`** | `-56.0%` vs Kokoro CPU baseline (`0.82 ms` cancel latency) |
+| **100% Local Offline CPU (`$0/min`)** | **`1,574.2 ms`** | Silero + X-ASR + Ollama + Kokoro, zero cloud calls |
+
+Warm local runtime hot paths (`scripts/bench_hotpath.py`, bounded LRU + WAL + pre-tokenized snapshots):
+`kb_fts5_search` **`378.1 → 1.1 µs` (`344×`)** · `memory_recall` **`188.8 → 0.8 µs` (`236×`)** · `segmenter_push` **`0.55 µs`**.
 
 ## 3 Switchable Console UIs (8 Scenario Agents)
 
@@ -214,6 +249,7 @@ src/open_voice_agent/
 ├── knowledge.py   # SQLite FTS5 incremental KB, HTTP RAG & HybridKnowledgeRetriever
 ├── memory.py      # persistent SQLite memory with provenance/confidence/TTL & native tools
 ├── interpreter.py # incremental sentence segmenter & debounced simultaneous translator
+├── vision.py      # zero-dep frame ring buffer, parse_point_2d & highlight_screen_element tool
 ├── runtime/       # AgentSession, RoundController, PlaybackLedger, TurnDecisionEngine, events, contracts
 ├── audio/         # transport-independent stateful PCM normalization
 ├── vad/           # Silero VAD, adaptive endpoint policy, profiles, evaluation
