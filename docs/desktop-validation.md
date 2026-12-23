@@ -20,6 +20,10 @@ The smoke runner uses a self-owned 660×360 AppKit window, never requests microp
 | Speech | System Mandarin synthesizer wrote 57,202 PCM frames to memory. | No physical speaker or microphone assessment. |
 | Browser | Headless Chromium passed three mock turns and a separate bundled WAV → Silero → X-ASR → Ollama qwen3:4b-instruct → Kokoro run with playback acknowledgements. | Browser automation used an available Chromium headless build. Separate from desktop dictation. |
 
+## Cross-process check
+
+Run `make -C companions/macos-overlay smoke-external` from a terminal with existing screen capture access. This test checks permission before spawning a separate, nonactivating AppKit process. It selects only the fixture PID and exact title. OCR runs locally. The measured ring center (456, 118.976) in window coordinates landed within the Export rectangle (365, 80, 180, 62), including the title-bar offset. An earlier 12-second fixture expired during cold recognition and the result was rejected. The final test allows up to 80 seconds for the fixture. This exercises cross-process capture and mapping without testing the interactive menu or arbitrary third-party apps.
+
 ## Short-command ASR regression
 
 The X-ASR browser adapter discarded a final syllable on all eight tightly trimmed Tingting commands at 320 ms of internal decoder tail padding. Exact matches were 0/8, 4/8, 8/8, 8/8 and 8/8 at 320, 480, 640, 800 and 1070 ms respectively. Use the first complete setting (640 ms). These are synthetic samples from one voice. Extra zeros add decoding work without an equivalent wall-clock sleep.
