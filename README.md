@@ -2,6 +2,7 @@
 
 [English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 
+[![PyPI](https://img.shields.io/pypi/v/open-voice-agent?color=0284c7&label=pypi)](https://pypi.org/project/open-voice-agent/)
 [![Release](https://img.shields.io/github/v/release/chicogong/open-voice-agent?color=111827&label=release)](https://github.com/chicogong/open-voice-agent/releases)
 [![CI](https://github.com/chicogong/open-voice-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/chicogong/open-voice-agent/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10--3.13-2563eb.svg)](pyproject.toml)
@@ -16,9 +17,9 @@ and echo differ from deliberate barge-in, which stale outputs must be dropped,
 and what audio the user actually heard.
 
 <p align="center">
-  <img src="docs/assets/studio-hero.png" alt="Open Voice Agent Studio — 5 real personas, live waveform, 1971 ms local E2E latency, and 100% Playout Truth" width="100%" />
+  <img src="docs/assets/studio-hero.png" alt="Open Voice Agent Studio — earlier 5-persona local baseline (100% offline, Playout Truth verified); v0.3 ships 8 personas & 3 UIs" width="100%" />
   <br />
-  <em>Real 4-model local browser session (Silero VAD + X-ASR + Ollama Qwen3 + Kokoro TTS, 100% offline, $0/min) with 5 hot-swappable personas and Playout Truth verification.</em>
+  <em>Real 4-model local browser session (Silero VAD + X-ASR + Ollama Qwen3 + Kokoro TTS, 100% offline, $0/min; captured on the earlier 5-persona baseline — v0.3 ships 8 personas &amp; 3 switchable UIs below).</em>
 </p>
 
 ## Why Open Voice Agent
@@ -44,14 +45,20 @@ and what audio the user actually heard.
 - **Technical interviews & language coaching**: Use `interviewer` and `coach` personas with SmartTurn EOT to practice natural barge-in and fast follow-ups.
 - **Knowledge-grounded briefings & support**: Combine `briefing` / `support` / `concierge` personas with local RAG, persistent memory tools, and slow-tool filler phrases.
 
-## Docker Quickstart & Packaging
+## Install, Docker Quickstart & Packaging
 
 ```bash
+# Zero-core-dependency runtime from PyPI
+pip install open-voice-agent
+# Or with browser console / streaming extras:
+pip install "open-voice-agent[browser,llm]"
+
+# Or run the local console via Docker:
 docker compose up --build
 python3 scripts/deploy_smoke.py --url http://127.0.0.1:8765
 ```
 
-PyPI Trusted Publishing is configured in `.github/workflows/publish-pypi.yml` (OIDC, zero stored tokens) for release tags. See [Knowledge & Memory Architecture](docs/knowledge-and-memory.md) for provenance and TTL design.
+Published on [PyPI](https://pypi.org/project/open-voice-agent/) via OIDC Trusted Publishing (`.github/workflows/publish-pypi.yml`, zero stored tokens, signed attestations). See [Knowledge & Memory Architecture](docs/knowledge-and-memory.md) for provenance and TTL design.
 
 ## Real-Time Screen Vision & macOS L1 Floating Guide (Skydive-style)
 

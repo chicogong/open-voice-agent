@@ -87,7 +87,7 @@ __all__ = [
 def main() -> None:
     args = build_parser().parse_args()
     if args.command == "info":
-        print(f"Open Voice Agent {__version__} — v0.1 Correct Turns")
+        print(f"Open Voice Agent {__version__} — Zero-Dep Voice & Screen Runtime")
     elif args.command == "demo":
         print(json.dumps(asyncio.run(run_demo()), indent=2))
     elif args.command == "doctor":
