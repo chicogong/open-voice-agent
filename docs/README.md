@@ -8,6 +8,7 @@ Agent. Pick the layer that matches what you need.
 | I want to... | Start here | Then read |
 | --- | --- | --- |
 | use Xiao O on macOS | [Desktop Guide](desktop-guide.md) | [Validation](desktop-validation.md), [Open-source options](desktop-reuse.md) |
+| audit desktop source reuse | [Build 5 source inventory](desktop-upstreams.md) | [Third-party notices](../companions/macos-overlay/THIRD_PARTY_NOTICES.txt) |
 | plan desktop releases | [Desktop strategy](desktop-strategy.md) | [Release sequence](roadmap.md) |
 | try the 10-line Python API or local browser UI | [Project README](../README.md) | [API design](api-design.md), [Testing](testing.md) |
 | complete a first physical conversation | [15-minute path](first-conversation.md) | [Testing](testing.md), [Security](../SECURITY.md) |

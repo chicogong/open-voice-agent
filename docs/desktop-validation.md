@@ -6,6 +6,19 @@ Development branch based on b7a5e90. Apple Silicon, macOS 27.2.1, Swift 6.4.4. L
 
 The practice test activates Preview through the confirmation control, runs “帮我点设置” through the direct command path and checks Stop invalidation. The controlled external test uses a separate AppKit process. A static Export label produced no action. Preview was disabled after highlighting and the stale click was rejected. Re-enabling and locating it again permitted a single AXPress. The fixture reported success by changing its window title to “Preview received”, independently read via ScreenCaptureKit. The offer was consumed before a second confirmation. No real user application was modified. The test process had Accessibility access. The installed app needs its own authorization.
 
+## Build 5 · reuse verification
+
+The local 0.5.0 (5) candidate passed signature checks and [pinned-source verification](desktop-upstreams.md), including the bundled notices. Native checks were run on the assembled app outside the source tree.
+
+| Case | Result | Boundary |
+| --- | --- | --- |
+| Mini bar | 520 × 208 → 352 × 48 → original frame and draft. Stop cleared the active flag. Caption displayed the full Export label. | Native panel rendering, simulated running flag, plus separate continuous audio replay. |
+| Display geometry | Negative screen origins, top edge selection, clamping, missing display, arrow at two corners and center passed. | Synthetic geometry. No physical second display was required. |
+| Stop intent | 8 stop phrases and 7 non-stop inputs passed, including a quoted command. | Text-level rule tests. Speech recognition may transcribe the words differently. |
+| Continuous speech | Five synthesized utterances entered the local worker. Two native targets and the final stop were verified in compact mode. The microphone indicator switched back to off. | PCM replay. No new live recording. |
+| Vision | Local OCR identified the fixture in 379 ms. The Qwen model run took 2097 ms to first pointer. Chinese follow-up, cancellation and movement checks passed. | Single-run data on a synthetic window. |
+| Compatibility | Standalone overlay compiled. Separate-process native click and disabled-target checks passed. Python 3.11 suite passed 414 with 11 opt-in skips, coverage 90.01%. | No new three-application run or full upstream application test. |
+
 ## Build 4 · three-application acceptance
 
 Tested on macOS with Stage Manager. To reproduce, run `XIAO_TEST_VOICE=1 XIAO_AI=1 companions/macos-overlay/Scripts/test-real-apps.sh` from a trusted terminal. The test brings real windows to the foreground. Do not interact until it finishes unless testing takeover. It requires the installed worker, Tingting, ffmpeg, Chrome and local Ollama with qwen3:4b-instruct. Omit both variables to test just the deterministic sequence. Fixtures have a random identifier, an isolated Chrome profile and disposable documents. The script attempts to close only these windows and leaves the fixture directory for inspection.

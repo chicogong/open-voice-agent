@@ -6,6 +6,8 @@
 
 **v0.5 Desktop Guide · reviewed multi-window automation preview** — [Launch Xiao O on macOS](docs/desktop-guide.md) with `uv sync --frozen --extra llm` then `.venv/bin/ova desktop`. Select a window and ask by voice or text. [Validation and limits](docs/desktop-validation.md).
 
+Build 5 adds a compact listening bar, curved pointers and expanded stop phrases. [Source inventory](docs/desktop-upstreams.md) · [Third-party notices](companions/macos-overlay/THIRD_PARTY_NOTICES.txt)
+
 [English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 
 [![PyPI](https://img.shields.io/pypi/v/open-voice-agent?color=0284c7&label=pypi)](https://pypi.org/project/open-voice-agent/)

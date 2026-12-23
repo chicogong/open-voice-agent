@@ -51,6 +51,7 @@ final class Guide: NSObject, NSApplicationDelegate {
   let confirm = NSButton(title: "确认点击", target: nil, action: nil)
   var offer: ClickOffer?
   let automation = Automation()
+  let mini = MiniBar()
   let voice = Voice()
   let duplex = Duplex()
   let live = NSTextField(labelWithString: "本机识字   ·   麦克风已关闭   ·   ⌃⌥空格")
@@ -130,6 +131,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     surface.layer?.masksToBounds = true
     panel.contentView = surface
     installAutomation(surface)
+    mini.build(self)
     func add(_ view: NSView, _ x: Int, _ y: Int, _ w: Int, _ h: Int) {
       view.frame = NSRect(x: x, y: y + (y > 45 ? 26 : 0), width: w, height: h)
       surface.addSubview(view)
@@ -163,7 +165,8 @@ final class Guide: NSObject, NSApplicationDelegate {
     model.target = self
     model.action = #selector(changeMode)
     add(model, 340, 103, 94, 23)
-    button("收起", #selector(toggle), 438, 98, 70)
+    button("隐藏", #selector(toggle), 438, 98, 70)
+
     message.font = .systemFont(ofSize: 14, weight: .medium)
     message.maximumNumberOfLines = 2
     message.lineBreakMode = .byTruncatingTail
@@ -188,24 +191,26 @@ final class Guide: NSObject, NSApplicationDelegate {
     input.target = self
     input.action = #selector(submit)
     input.controlSize = .large
-    add(input, 15, 14, 278, 32)
+    add(input, 15, 14, 230, 32)
     mic.bezelColor = .systemOrange
     mic.target = self
     mic.action = #selector(dictate)
-    add(mic, 299, 13, 66, 32)
+    add(mic, 247, 13, 66, 32)
+    button("迷你", #selector(toggleCompact), 314, 13, 56)
     button("停止", #selector(stop), 370, 13, 64)
     button("退出", #selector(quit), 439, 13, 65)
-    let frame = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-    panel.setFrameTopLeftPoint(NSPoint(x: frame.midX - 260, y: frame.maxY - 12))
+    placePanel(summon: true)
   }
 
   func show() {
+    placePanel(summon: true)
     panel.orderFrontRegardless()
   }
   @objc func toggle() {
     if panel.isVisible {
       stop()
       panel.orderOut(nil)
+      if mini.expanded != nil { toggleCompact() }
     } else {
       show()
     }
@@ -339,7 +344,7 @@ final class Guide: NSObject, NSApplicationDelegate {
         echoCandidate = false
       }
       guard !key.isEmpty else { return }
-      if ["停", "停止", "请停止", "请停止说话", "停止说话", "关麦", "关闭麦克风", "stop"].contains(key) {
+      if StopIntent.matches(text) {
         stop()
         return
       }
@@ -452,6 +457,10 @@ final class Guide: NSObject, NSApplicationDelegate {
   func ask(_ raw: String) {
     let question = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     cancelTurn()
+    if StopIntent.matches(question) || question == "清除" {
+      stop()
+      return
+    }
     guard let window = target else {
       message.stringValue = "请先选择窗口。"
       return
@@ -460,10 +469,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       message.stringValue = "请输入问题。"
       return
     }
-    if ["停止", "停", "清除", "stop"].contains(question.lowercased()) {
-      stop()
-      return
-    }
+
     if automation.enabled {
       preparePlan(question)
       return
@@ -575,7 +581,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     win.hasShadow = false
     win.ignoresMouseEvents = true
     win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    let canvas = OverlayCanvasView(frame: NSRect(origin: .zero, size: frame.size))
+    let canvas = GuideCanvas(frame: NSRect(origin: .zero, size: frame.size))
     let now = Date()
     canvas.items = [
       HighlightItem(

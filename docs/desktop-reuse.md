@@ -1,5 +1,7 @@
 # Desktop Guide · open-source reuse review
 
+**Build 5 update.** Direct imports and adaptations are tracked in the [pinned source inventory](desktop-upstreams.md). Earlier sections below record the selection history.
+
 Reviewed upstream repositories on 2026-12-23. These are integration candidates, not installed dependencies or measured speedups. Licenses below are repository labels. Check the selected commit, model weights, redistributed binaries and notices independently before bundling.
 
 | Project and repository license | Where it fits | Decision and acceptance test |

@@ -6,6 +6,8 @@
 
 **v0.5 桌面自主操作开发预览** · 在 macOS 源码目录运行 `uv sync --frozen --extra llm`，再运行 `.venv/bin/ova desktop`。按 ⌃⌥空格唤醒小O，点击「练习」或选择窗口。安装本地语音运行环境后，点「开麦」即可连续提问并打断播报。默认本机识字，开启视觉模型后可连续追问。勾选「自主操作」，绑定最多三个窗口，核对计划后可连续点击、输入空白字段、滚动和切换窗口。插话可中止剩余步骤。[使用说明](docs/desktop-guide.md) · [实测记录](docs/desktop-validation.md) · [后续规划](docs/desktop-strategy.md)
 
+**Build 5** · 点「迷你」保留会话并缩小面板，点「停止」关麦。现在也能说「别再点了」「小O，马上停止」。[开源复用清单](docs/desktop-upstreams.md) · [第三方许可与署名](companions/macos-overlay/THIRD_PARTY_NOTICES.txt)
+
 [English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 
 [![PyPI](https://img.shields.io/pypi/v/open-voice-agent?color=0284c7&label=pypi)](https://pypi.org/project/open-voice-agent/)

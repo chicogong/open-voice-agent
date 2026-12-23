@@ -29,6 +29,7 @@ extension Guide {
     panel.ignoresMouseEvents = true
     input.isEditable = false
     do {
+      try testReuse()
       let commands = try ActionPlan.parse("A 点击预览，再点下一步，B 输入「小O，测试」，C 向上滚动", count: 3)
       guard commands.count == 4, commands[2] == PlannedStep(slot: 1, action: .insert("小O，测试"))
       else { throw GuideError.changed }
@@ -56,6 +57,41 @@ extension Guide {
         "PASS ScreenCaptureKit → Vision → click-through ring",
         Int(Date().timeIntervalSince(start) * 1000), "ms")
       message.stringValue = answer.answer
+      try await Task.sleep(for: .milliseconds(200))
+      if let path = env["OVA_ARROW_IMAGE"], let canvas = marker?.contentView as? GuideCanvas,
+        let item = canvas.items.first
+      {
+        let box = CGRect(
+          x: item.xNorm * canvas.bounds.width / 1000 - 160,
+          y: item.yNorm * canvas.bounds.height / 1000 - 112, width: 320, height: 224)
+        if let bitmap = canvas.bitmapImageRepForCachingDisplay(in: box) {
+          canvas.cacheDisplay(in: box, to: bitmap)
+          try bitmap.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: path))
+        }
+      }
+      toggleCompact()
+      refreshCompact()
+      guard mini.caption.stringValue == "已定位 · Export", marker?.isVisible == true else {
+        throw GuideError.changed
+      }
+      toggleCompact()
+      if let path = env["OVA_MINI_IMAGE"] {
+        panel.orderFrontRegardless()
+        toggleCompact()
+        refreshCompact()
+        defer {
+          toggleCompact()
+          panel.orderOut(nil)
+        }
+        if let view = panel.contentView,
+          let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        {
+          view.cacheDisplay(in: view.bounds, to: bitmap)
+          try bitmap.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: path))
+        }
+      }
       if let path = env["OVA_GUIDE_SMOKE_PANEL"] {
         // Render only our panel for layout inspection.
         panel.orderFrontRegardless()
@@ -107,6 +143,9 @@ extension Guide {
           try await Task.sleep(for: .milliseconds(100))
         }
         guard duplex.ready else { throw DuplexError.runtime }
+        toggleCompact()
+        refreshCompact()
+        guard mini.state.stringValue.contains("麦克风开") else { throw GuideError.speech }
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
         var checked = 0
         for i in stride(from: 0, to: data.count, by: 3072) {
@@ -122,6 +161,9 @@ extension Guide {
         }
         try await Task.sleep(for: .milliseconds(800))
         guard checked == 2, !duplex.active, marker == nil else { throw GuideError.speech }
+        refreshCompact()
+        guard mini.state.stringValue.contains("麦克风关") else { throw GuideError.speech }
+        toggleCompact()
         print("PASS continuous PCM → Silero → X-ASR → 2 native markers → spoken stop")
       }
       if model.isEnabled {
@@ -226,6 +268,64 @@ extension Guide {
     else { throw GuideError.changed }
     print("PASS bilingual labels, ambiguity, spatial hints, bounded refinement")
     stop()
+  }
+
+  func testReuse() throws {
+    let stops = [
+      "请停止操作", "小O，马上停止！", "别再点了", "取消任务", "stop scrolling",
+      "Could you stop the current task please?", "Never mind", "关麦",
+    ]
+    for text in stops where !StopIntent.matches(text) {
+      throw ActionFailure("Missed stop: " + text)
+    }
+    for text in [
+      "输入「停止」", "停止按钮在哪", "点击暂停", "stopwatch", "please stop by the store", "别停止", "帮我写上 stop",
+    ] where StopIntent.matches(text) { throw ActionFailure("False stop: " + text) }
+    let primary = CGRect(x: 0, y: 0, width: 1600, height: 900)
+    let left = CGRect(x: -1280, y: 0, width: 1280, height: 800)
+    guard
+      PanelGeometry.visibleFrame(
+        at: CGPoint(x: -60, y: 800), screens: [(primary, primary), (left, left)]) == left,
+      PanelGeometry.visibleFrame(at: .zero, screens: []) == nil
+    else { throw GuideError.changed }
+    var geometry = PanelAnchor()
+    let small = CGSize(width: 352, height: 48)
+    let big = CGSize(width: 520, height: 208)
+    let dragged = CGRect(origin: CGPoint(x: -1280, y: 100), size: small)
+    let expanded = geometry.place(in: left, current: dragged, size: big)
+    guard left.contains(expanded),
+      geometry.place(in: left, current: expanded, size: small) == dragged,
+      primary.contains(geometry.place(in: primary, current: dragged, size: big))
+    else { throw GuideError.changed }
+    for point in [CGPoint(x: 4, y: 4), CGPoint(x: 1596, y: 896), CGPoint(x: 800, y: 450)] {
+      let target = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
+      let (start, end) = ArrowGeometry.arrowToElement(target, bounds: primary, reach: 72)
+      guard primary.contains(start), primary.contains(end), !target.contains(end),
+        ArrowGeometry.arrowControl(from: start, to: end) != nil
+      else { throw GuideError.changed }
+    }
+    let original = panel.frame
+    input.stringValue = "小O draft"
+    toggleCompact()
+    guard panel.frame.size == small, mini.timer != nil else { throw GuideError.changed }
+    toggleCompact()
+    guard panel.frame == original, input.stringValue == "小O draft", mini.timer == nil else {
+      throw GuideError.changed
+    }
+    input.stringValue = ""
+    automation.running = true
+    toggleCompact()
+    guard
+      let stopButton = mini.view.subviews.compactMap({ $0 as? NSButton }).first(where: {
+        $0.title == "停止"
+      })
+    else { throw GuideError.changed }
+    stopButton.performClick(nil)
+    guard !automation.running && !duplex.active && mini.expanded != nil else {
+      throw GuideError.changed
+    }
+    toggleCompact()
+    print("PASS bilingual stop whitelist, two-display geometry, arrow edge cases, mini round trip")
   }
 
   func testSpeech() async throws {

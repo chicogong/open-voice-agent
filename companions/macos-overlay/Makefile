@@ -15,8 +15,9 @@ APP := .build/XiaoO.app
 
 guide: $(APP)/Contents/MacOS/XiaoO
 
-$(APP)/Contents/MacOS/XiaoO: Makefile Guide/Info.plist Sources/Canvas.swift $(wildcard Guide/*.swift) ../../docs/assets/xiao-o-mascot.svg
+$(APP)/Contents/MacOS/XiaoO: Makefile THIRD_PARTY_NOTICES.txt Guide/Info.plist Sources/Canvas.swift $(wildcard Guide/*.swift) ../../docs/assets/xiao-o-mascot.svg
 	@mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
+	cp THIRD_PARTY_NOTICES.txt $(APP)/Contents/Resources/
 	cp Guide/Info.plist $(APP)/Contents/
 	sed '/<feMerge>/,/<\/feMerge>/d' ../../docs/assets/xiao-o-mascot.svg > $(APP)/Contents/Resources/xiao-o-mascot.svg
 	swiftc -target $$(uname -m)-apple-macos14.0 -O Sources/Canvas.swift Guide/*.swift -o $(APP)/Contents/MacOS/XiaoO

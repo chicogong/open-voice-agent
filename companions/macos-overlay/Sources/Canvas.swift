@@ -25,7 +25,7 @@ extension NSColor {
     }
 }
 
-final class OverlayCanvasView: NSView {
+class OverlayCanvasView: NSView {
     var items: [HighlightItem] = []
 
     override var isFlipped: Bool { true }

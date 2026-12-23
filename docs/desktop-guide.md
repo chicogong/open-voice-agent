@@ -4,6 +4,16 @@
 
 ![Native panel rendered in the controlled Export fixture](assets/desktop-guide-panel.png)
 
+## Mini bar and pointing · build 5
+
+Choose **迷你** to keep the current session running in a 352 × 48 point bar. The left indicator shows microphone state, the center shows the target or task progress, and **停止** remains available. **展开** restores the original controls and draft. **隐藏** or ⌃⌥Space ends listening and cancels pending work. Reopening places an off-display panel on the pointer display. A curved arrow points to the ring without taking focus.
+
+![Mini bar showing the located Export control](assets/desktop-mini.png)
+
+Say “小O，马上停止”, “别再点了” or “please stop scrolling” to stop and close the microphone. “等一下” still interrupts the current answer while keeping the session open. Speech recognition must deliver the intended words for this distinction. Physical interruption can cancel pending actions before the final transcript is ready.
+
+[Source inventory and license notices](desktop-upstreams.md) · [Guide arrow rendering](assets/desktop-arrow.png)
+
 ## Autonomous mode · build 4
 
 1. Turn on **自主操作**. Allow Accessibility and Screen Recording when requested. For voice, grant microphone access. **开麦** stays off until selected.
