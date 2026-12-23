@@ -19,7 +19,9 @@ from open_voice_agent.protocol import (
 from open_voice_agent.vision import (
     MAX_VIDEO_FRAME_BASE64_CHARS,
     LatestFrameBuffer,
+    ScreenPoint,
     VisionFrame,
+    parse_point_2d,
 )
 
 
@@ -262,3 +264,15 @@ def test_browser_websocket_vision_frame_roundtrip_and_clear() -> None:
                 await ws.receive_json()
 
     asyncio.run(_run())
+
+
+def test_screen_point_and_parse_point_2d() -> None:
+    pt = parse_point_2d('```json\n[{"point_2d": [294, 800]}]\n```', label="start")
+    assert pt == ScreenPoint(x=294, y=800, label="start")
+    assert pt.to_pixels(1440, 900) == (423, 720)
+    assert parse_point_2d("no coords here") is None
+    assert parse_point_2d('[{"point_2d": [1200, 500]}]') is None
+    with pytest.raises(ValueError, match="coordinates"):
+        ScreenPoint(x=-1, y=500)
+    with pytest.raises(ValueError, match="positive"):
+        pt.to_pixels(0, 900)

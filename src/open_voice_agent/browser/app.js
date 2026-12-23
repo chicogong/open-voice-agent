@@ -345,14 +345,14 @@ function captureAndSendVisionFrame(force = false) {
     });
     return;
   }
-  const maxDim = 1024;
+  const maxDim = 1280;
   const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
   const width = Math.max(1, Math.round(video.videoWidth * scale));
   const height = Math.max(1, Math.round(video.videoHeight * scale));
   visionCanvas.width = width;
   visionCanvas.height = height;
   visionCtx.drawImage(video, 0, 0, width, height);
-  const dataUrl = visionCanvas.toDataURL("image/jpeg", 0.68);
+  const dataUrl = visionCanvas.toDataURL("image/jpeg", 0.82);
   const base64 = dataUrl.split(",")[1] || "";
   if (!base64) return;
   visionPrevLuma = luma;

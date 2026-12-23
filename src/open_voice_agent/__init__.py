@@ -101,7 +101,7 @@ from open_voice_agent.runtime import (
     TurnPolicyRejectedEvent,
     TurnStateEvent,
 )
-from open_voice_agent.vision import LatestFrameBuffer, VisionFrame
+from open_voice_agent.vision import LatestFrameBuffer, ScreenPoint, VisionFrame, parse_point_2d
 
 __all__ = [
     "AgentProviders",
@@ -160,6 +160,7 @@ __all__ = [
     "ScenarioReport",
     "ScenarioTurn",
     "ScenarioTurnResult",
+    "ScreenPoint",
     "SegmentationResult",
     "SessionErrorEvent",
     "SessionEvent",
@@ -202,6 +203,7 @@ __all__ = [
     "VoiceAgent",
     "detect_language",
     "load_replay_manifest",
+    "parse_point_2d",
     "verify_replay_audio",
 ]
 
