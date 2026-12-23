@@ -7,6 +7,10 @@ let window = NSWindow(
   backing: .buffered, defer: false)
 window.title = "Xiao O external fixture"
 window.center()
+if let screen = NSScreen.main {
+  // Leave the center free for system prompts and exercise a non-centered transform.
+  window.setFrameOrigin(NSPoint(x:screen.visibleFrame.minX+24,y:screen.visibleFrame.minY+24))
+}
 window.backgroundColor = .white
 window.ignoresMouseEvents = true
 let label = NSTextField(labelWithString: "Export")

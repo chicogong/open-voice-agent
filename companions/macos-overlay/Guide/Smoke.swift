@@ -88,6 +88,32 @@ extension Guide {
         stop()
       }
       try await testSpeech()
+      try await testBilingual(window: window)
+      if let path = env["OVA_DUPLEX_FIXTURE"] {
+        // First two utterances are the same commands as the text checks below.
+        try await duplex.start(replayRate: 48000)
+        for _ in 0..<150 {
+          if duplex.ready { break }
+          try await Task.sleep(for: .milliseconds(100))
+        }
+        guard duplex.ready else { throw DuplexError.runtime }
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        var checked = 0
+        for i in stride(from: 0, to: data.count, by: 3072) {
+          duplex.inject(data.subdata(in: i..<min(i + 3072, data.count)))
+          try await Task.sleep(for: .milliseconds(32))
+          if checked == 0 && previous.contains("导出") {
+            try checkMarker(control, in: fixture)
+            checked += 1
+          } else if checked == 1 && previous.contains("设置") {
+            try checkMarker(NSRect(x: 60, y: 230, width: 180, height: 62), in: fixture)
+            checked += 1
+          }
+        }
+        try await Task.sleep(for: .milliseconds(800))
+        guard checked == 2, !duplex.active, marker == nil else { throw GuideError.speech }
+        print("PASS continuous PCM → Silero → X-ASR → 2 native markers → spoken stop")
+      }
       if model.isEnabled {
         model.state = .on
         let start = Date()
@@ -127,11 +153,45 @@ extension Guide {
       try await Task.sleep(for: .milliseconds(450))
       guard !scope.isVisible(), marker == nil else { throw GuideError.changed }
       print("PASS window movement invalidates target")
+      fixture.orderOut(nil)
+      practice()
+      await job?.value
+      guard let practiceWindow, target != nil else { throw GuideError.changed }
+      for (q, i) in [("导出在哪里", 2), ("那设置呢", 0), ("预览", 1)] {
+        ask(q)
+        await job?.value
+        try checkMarker(NSRect(x: 40 + i * 200, y: 105, width: 178, height: 52), in: practiceWindow)
+      }
+      practiceWindow.close()
+      guard marker == nil, target == nil, !duplex.active else { throw GuideError.changed }
+      print("PASS practice window 3/3 and close")
       exit(0)
     } catch {
       print("FAIL desktop smoke:", error.localizedDescription)
       exit(1)
     }
+  }
+
+  func testBilingual(window: SCWindow) async throws {
+    let labels = try await Task.detached { try recognize(try await snapshot(window)) }.value
+    let qs = [
+      ("请帮我找到导出按钮", "Export"), ("那设置在哪", "Settings"), ("Export", "Export"),
+      ("Settings", "Settings"),
+    ]
+    for (q, expected) in qs {
+      guard matchLabel(labels, question: q).label == expected else { throw GuideError.changed }
+    }
+    let left = VisibleLabel(text: "Export", box: CGRect(x: 0.1, y: 0.2, width: 0.2, height: 0.1))
+    let right = VisibleLabel(text: "Export", box: CGRect(x: 0.7, y: 0.2, width: 0.2, height: 0.1))
+    let both = [left, right]
+    guard matchLabel(both, question: "导出").x == nil,
+      matchLabel(both, question: "右边的导出").x == right.x,
+      matchLabel(both, question: "左边的导出").x == left.x,
+      refine(Reply(answer: "", x: 799, y: 753, label: "Export"), labels: [right]).x == right.x,
+      refine(Reply(answer: "", x: 400, y: 753, label: "Export"), labels: [right]).x == 400
+    else { throw GuideError.changed }
+    print("PASS bilingual labels, ambiguity, spatial hints, bounded refinement")
+    stop()
   }
 
   func testSpeech() async throws {

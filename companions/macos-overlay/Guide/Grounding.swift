@@ -97,32 +97,88 @@ func stable(_ a: [UInt8], _ b: [UInt8], _ reply: Reply) -> Bool {
   return total < a.count * 3
 }
 
-func readLabel(_ image: CGImage, question: String) throws -> Reply {
+struct VisibleLabel {
+  let text: String
+  let box: CGRect  // Vision lower-left
+  var x: Int { Int((box.midX * 1000).rounded()) }
+  var y: Int { Int(((1 - box.midY) * 1000).rounded()) }
+}
+
+let labelPairs = [
+  ["导出", "export"], ["导入", "import"], ["设置", "settings", "偏好设置", "preferences"], ["分享", "share"],
+  ["保存", "save"], ["另存为", "saveas"], ["取消", "cancel"], ["关闭", "close"], ["下载", "download"],
+  ["搜索", "search"], ["复制", "copy"], ["粘贴", "paste"], ["编辑", "edit"], ["帮助", "help"], ["新建", "new"],
+  ["打印", "print"], ["删除", "delete"], ["下一步", "next"], ["上一步", "back"], ["预览", "preview"],
+  ["开始", "start"], ["暂停", "pause"], ["继续", "resume"], ["完成", "done"],
+  ["确认", "confirm", "确定", "ok"],
+]
+
+func recognize(_ image: CGImage) throws -> [VisibleLabel] {
   let request = VNRecognizeTextRequest()
   request.recognitionLanguages = ["zh-Hans", "en-US"]
   request.recognitionLevel = .accurate
+  request.customWords = labelPairs.flatMap { $0 }
   try VNImageRequestHandler(cgImage: image).perform([request])
-  func clean(_ text: String) -> String {
-    text.lowercased().filter { $0.isLetter || $0.isNumber }
+  return (request.results ?? []).compactMap { item in
+    guard let word = item.topCandidates(1).first, word.confidence >= 0.35 else { return nil }
+    return VisibleLabel(text: word.string, box: item.boundingBox)
   }
-  let q = clean(question)
-  let results = (request.results ?? []).compactMap { item -> (String, CGRect)? in
-    guard let label = item.topCandidates(1).first?.string else { return nil }
-    let name = clean(label)
-    guard name.count >= 2 && (q.contains(name) || (q.count >= 2 && name.contains(q))) else {
-      return nil
+}
+
+func matchLabel(_ labels: [VisibleLabel], question: String) -> Reply {
+  let q = normalized(question)
+  let requested = labelPairs.filter { group in group.contains { q.contains($0) } }
+  var best = 0
+  var matches: [VisibleLabel] = []
+  for label in labels {
+    let name = normalized(label.text)
+    guard name.count >= 2 && name.count <= 60 else { continue }
+    let score: Int
+    if q == name {
+      score = 500
+    } else if q.contains(name) {
+      score = 300 + name.count
+    } else if requested.contains(where: { $0.contains(name) }) {
+      score = 250
+    } else if q.count >= 2 && name.contains(q) {
+      score = 100
+    } else {
+      continue
     }
-    return (label, item.boundingBox)
-  }.sorted { $0.0.count > $1.0.count }
-  guard let (label, box) = results.first else {
-    return Reply(answer: "没找到，请输入窗口中的按钮原文。")
+    if score > best {
+      best = score
+      matches.removeAll()
+    }
+    if score == best { matches.append(label) }
   }
-  if results.count > 1 && results[1].0.count == label.count {
-    return Reply(answer: "有多个匹配项，请换一个更明确的名称。")
+  guard !matches.isEmpty else { return Reply(answer: "没找到，请输入按钮原文或开启视觉模型。") }
+  if matches.count > 1 {
+    if q.contains("左") {
+      matches = matches.filter { $0.x < 480 }
+    } else if q.contains("右") {
+      matches = matches.filter { $0.x > 520 }
+    }
+    if q.contains("上面") || q.contains("上方") {
+      matches = matches.filter { $0.y < 480 }
+    } else if q.contains("下面") || q.contains("下方") {
+      matches = matches.filter { $0.y > 520 }
+    }
   }
-  return Reply(
-    answer: "请看标记处的「" + label + "」。", x: Int(box.midX * 1000),
-    y: Int((1 - box.midY) * 1000), label: label)
+  guard matches.count == 1, let match = matches.first else {
+    return Reply(answer: "有多个匹配项，请加上左边、右边、上方或下方。")
+  }
+  return Reply(answer: "请看标记处的「" + match.text + "」。", x: match.x, y: match.y, label: match.text)
+}
+
+func refine(_ model: Reply, labels: [VisibleLabel]) -> Reply {
+  guard let x = model.x, let y = model.y, let label = model.label, !label.isEmpty else {
+    return model
+  }
+  let match = matchLabel(labels, question: label)
+  guard let mx = match.x, let my = match.y, abs(mx - x) <= 65, abs(my - y) <= 45 else {
+    return model
+  }
+  return Reply(answer: model.answer, x: mx, y: my, label: match.label)
 }
 
 @MainActor
@@ -142,7 +198,7 @@ final class ModelTurn {
     let input = Pipe()
     let output = Pipe()
     process.executableURL = URL(fileURLWithPath: python)
-    process.arguments = ["-m", "open_voice_agent.desktop_guide"]
+    process.arguments = ["-I", "-m", "open_voice_agent.desktop_guide"]
     process.standardInput = input
     process.standardOutput = output
     let bytes = try JSONEncoder().encode([
@@ -160,4 +216,8 @@ final class ModelTurn {
       return reply
     }.value
   }
+}
+
+func normalized(_ value: String) -> String {
+  value.lowercased().filter { $0.isLetter || $0.isNumber }
 }

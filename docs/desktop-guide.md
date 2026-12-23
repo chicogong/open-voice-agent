@@ -4,7 +4,19 @@
 
 ![Native panel rendered in the controlled Export fixture](assets/desktop-guide-panel.png)
 
-## Try on a Mac
+## Installed duplex preview · build 2
+
+Open XiaoO.app in your user Applications folder. The panel starts with its microphone closed and model transmission off. Use **练习** on macOS 14.4+ to open a private sample window, or **选择窗口** to pick an app. Choose **开麦** once. Ask “导出在哪里”, then interrupt with “那设置呢？”. Try “预览”. Say “等一下” to pause the response, or “停止” to close the microphone. The on-screen Stop, Hide, Quit and microphone controls work independently of recognition. The shortcut ⌃⌥Space also hides the panel and ends capture.
+
+The installed runtime runs Silero and X-ASR locally on a bounded PCM pipe. It listens through visual inference and playback. Speech onset pauses the player. New words cancel the old response. An echo or a short acknowledgement can resume it. Input ends after three minutes without a detected voice onset. Continuous listening can pick up nearby conversations. Keep **视觉模型** off for local matching. When enabled, recognized questions can send new selected-window snapshots to the configured provider during the session.
+
+Local matching supports bilingual control names and directional hints such as “右边的导出”. An ambiguous result asks for clarification. In model mode a nearby unambiguous matching OCR label can refine the model point. The system first attempts voice-processing I/O. If the device pair cannot initialize, it retries standard audio I/O with text-based echo filtering. Headphones can reduce false interruptions on that path.
+
+### Reproduce a developer install
+
+From the repository root with uv, Swift, the pinned Silero model and X-ASR files available in `.models`, run `companions/macos-overlay/Scripts/install-local.sh`. Set OVA_GUIDE_AUDIO to override the source model directory. Supply OVA_GUIDE_URL and OVA_GUIDE_MODEL only for a trusted loopback service. The installer refuses to overwrite an existing app. It uses an isolated Python environment and model copies under `~/Library/Application Support/XiaoO`. Keep the uv-managed Python installation available. This is an ad-hoc signed local preview, not a distributable package.
+
+## Try from source on a Mac
 
 macOS 14+, Xcode command line tools and a source checkout. The smoke fixture uses macOS 14.4+. The PyPI 0.3 package does not contain this Mac app.
 
@@ -13,7 +25,7 @@ uv sync --frozen --extra llm
 .venv/bin/ova desktop
 ```
 
-For local text matching only, `make -C companions/macos-overlay guide` also builds a standalone ad-hoc-signed `companions/macos-overlay/.build/XiaoO.app`. No installer, login item or Accessibility permission is required.
+For text matching and one-shot system dictation, `make -C companions/macos-overlay guide` also builds a standalone ad-hoc-signed `companions/macos-overlay/.build/XiaoO.app`. No installer, login item or Accessibility permission is required.
 
 1. Click **选择窗口**. Allow Screen Recording for the app or launching terminal if macOS requests it, then restart if needed. Select a visible window and keep it unobstructed. Opening the selector again clears the previous binding.
 2. Enter a visible label such as **Export** and press Return. Vision recognizes Chinese and English labels locally. Use the full visible name. If the target is missing or ambiguous, narrow the request. Labels shorter than two characters and icon-only buttons are poor OCR targets.
@@ -36,4 +48,4 @@ Ask “请帮我找到导出按钮”, then “那设置呢？”. A single isol
 
 Window selection enumerates visible window metadata. Only the selected window is captured on a question. Target validation compares window ID, PID, bounds, z-order and sampled grayscale differences. This is heuristic and can miss tiny updates or translucent overlays. After drawing, the guide monitors window visibility and geometry, not continuous in-window content. Ask again after navigation. No click, typing, autonomous execution or Accessibility control path exists here.
 
-The desktop app uses one-shot Speech recognition and native synthesis. It does not yet implement always-on duplex, native playback acknowledgements or voice-only barge-in while speaking. Start another question or press Stop to interrupt. A fixed shortcut can conflict with other apps. Use the menu bar in that case. Keep the terminal open for the CLI launch.
+A plain source build without the audio worker uses one-shot Speech dictation. To enable continuous mode from source, sync the asr, vad and llm extras and point OVA_GUIDE_AUDIO at the model directory when running the desktop CLI. Native playback does not yet produce word-level playback acknowledgements. A fixed shortcut can conflict with other apps. Use the menu bar in that case. Keep the terminal open for the CLI launch.
