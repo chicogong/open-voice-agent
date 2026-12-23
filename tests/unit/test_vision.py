@@ -21,6 +21,7 @@ from open_voice_agent.vision import (
     LatestFrameBuffer,
     ScreenPoint,
     VisionFrame,
+    build_screen_point_tool,
     parse_point_2d,
 )
 
@@ -276,3 +277,23 @@ def test_screen_point_and_parse_point_2d() -> None:
         ScreenPoint(x=-1, y=500)
     with pytest.raises(ValueError, match="positive"):
         pt.to_pixels(0, 900)
+
+
+def test_build_screen_point_tool() -> None:
+    seen: list[ScreenPoint] = []
+
+    async def _on_highlight(point: ScreenPoint) -> None:
+        seen.append(point)
+
+    tool = build_screen_point_tool(_on_highlight)
+    assert tool.name == "highlight_screen_element"
+
+    async def _run() -> None:
+        assert "Error" in await tool.handler({"x": True, "y": 100})
+        assert "Error" in await tool.handler({"x": 100, "y": "bad"})
+        assert "Error" in await tool.handler({"x": 1500, "y": 100})
+        ok = await tool.handler({"x": 294, "y": 800, "label": "Start"})
+        assert "Highlighted 'Start'" in ok
+        assert seen == [ScreenPoint(x=294, y=800, label="Start")]
+
+    asyncio.run(_run())

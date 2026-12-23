@@ -101,7 +101,13 @@ from open_voice_agent.runtime import (
     TurnPolicyRejectedEvent,
     TurnStateEvent,
 )
-from open_voice_agent.vision import LatestFrameBuffer, ScreenPoint, VisionFrame, parse_point_2d
+from open_voice_agent.vision import (
+    LatestFrameBuffer,
+    ScreenPoint,
+    VisionFrame,
+    build_screen_point_tool,
+    parse_point_2d,
+)
 
 __all__ = [
     "AgentProviders",
@@ -201,6 +207,7 @@ __all__ = [
     "TurnStateEvent",
     "VisionFrame",
     "VoiceAgent",
+    "build_screen_point_tool",
     "detect_language",
     "load_replay_manifest",
     "parse_point_2d",

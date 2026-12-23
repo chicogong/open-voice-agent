@@ -10,6 +10,7 @@ htmlcov/
 .coverage
 dist/
 build/
+.build/
 *.egg-info/
 .models/
 

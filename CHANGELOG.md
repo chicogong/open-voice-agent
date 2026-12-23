@@ -6,6 +6,7 @@ All notable changes to `open-voice-agent` are documented in this file.
 
 ### Added
 
+- **macOS L1 Floating Guide Companion (`companions/macos-overlay`)**: Zero-dependency Swift/AppKit click-through overlay daemon (`OvaOverlay.swift`, pulsing ring + frosted label pill, no Accessibility permission needed), `point_cli.py` live VLM runner, and `build_screen_point_tool()` for in-conversation visual guidance.
 - **Real-Time Screen Vision (`LatestFrameBuffer`, `VisionFrame`, `ScreenPoint`)**: Opt-in browser `getDisplayMedia` screen sharing upgraded to `1280px / q=0.82` JPEG (verified 4/4 tiny 11px UI OCR exactness at ~92 KB), adaptive sampling (1 fps active / 0.33 fps idle), 16×16 luma diff deduplication, in-memory-only sliding window (`video_frame` / `clear_vision` WS v1 controls), `parse_point_2d()` GUI grounding helper, and multimodal `image_url` attachment on `OpenAICompatibleLlm` (verified `457.3 ms` first-audio Vision → CosyVoice3 TTS and 4/4 4K `point_2d` button hits on `Qwen3.5-4B-FP8`).
 - **Hybrid RAG Retrieval (`HybridKnowledgeRetriever`)**: Zero-core-dependency `EmbeddingProvider` protocol and vector-biased linear fusion (`0.85 vector + 0.15 lexical`) over `SqliteKnowledgeBase` / `HttpKnowledgeRetriever` (`knowledge.py`).
 - **Simultaneous Interpretation & Pre-Translation (#7, #10)**: `IncrementalSentenceSegmenter`, `SimultaneousTranslator` (LRU cache, rolling context, glossary, numeric fidelity guardrails, 140ms debounced pre-translation), browser spoken TTS integration, and `ova interpret`.
