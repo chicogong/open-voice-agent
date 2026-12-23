@@ -8,8 +8,13 @@ from __future__ import annotations
 
 import re
 from collections import deque
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from time import time
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from open_voice_agent.runtime.providers import ToolDefinition
 
 ALLOWED_VISION_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 ALLOWED_VISION_SOURCES = frozenset({"screen", "camera"})
@@ -46,6 +51,46 @@ def parse_point_2d(text: str, *, label: str = "") -> ScreenPoint | None:
     if not 0 <= x <= 1000 or not 0 <= y <= 1000:
         return None
     return ScreenPoint(x=x, y=y, label=label)
+
+
+def build_screen_point_tool(
+    on_highlight: Callable[[ScreenPoint], Awaitable[None]],
+) -> ToolDefinition:
+    """Expose a zero-dependency LLM tool to highlight a screen element via an L1 overlay callback."""
+    from open_voice_agent.runtime.providers import ToolDefinition
+
+    async def _highlight(args: Mapping[str, Any]) -> str:
+        raw_x = args.get("x")
+        raw_y = args.get("y")
+        label = str(args.get("label") or "").strip()
+        if isinstance(raw_x, bool) or not isinstance(raw_x, (int, float)):
+            return "Error: x must be a number in [0, 1000]."
+        if isinstance(raw_y, bool) or not isinstance(raw_y, (int, float)):
+            return "Error: y must be a number in [0, 1000]."
+        try:
+            point = ScreenPoint(x=round(float(raw_x)), y=round(float(raw_y)), label=label)
+        except ValueError as err:
+            return f"Error: {err}"
+        await on_highlight(point)
+        return f"Highlighted '{label or 'target'}' at ({point.x}, {point.y})."
+
+    return ToolDefinition(
+        name="highlight_screen_element",
+        description=(
+            "Draw a non-intrusive visual ring around a UI element on the user's screen "
+            "using normalized [0, 1000] top-left coordinates."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer", "description": "Normalized X coordinate (0-1000)."},
+                "y": {"type": "integer", "description": "Normalized Y coordinate (0-1000)."},
+                "label": {"type": "string", "description": "Short tooltip label for the target."},
+            },
+            "required": ["x", "y"],
+        },
+        handler=_highlight,
+    )
 
 
 def _now_ms() -> int:
