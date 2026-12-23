@@ -6,6 +6,7 @@ disk, and cleared immediately when screen sharing stops or the socket closes.
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from dataclasses import dataclass
 from time import time
@@ -14,6 +15,37 @@ ALLOWED_VISION_MIME_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 ALLOWED_VISION_SOURCES = frozenset({"screen", "camera"})
 MAX_VIDEO_FRAME_BASE64_CHARS = 384 * 1024
 MAX_WS_MESSAGE_BYTES = 512 * 1024
+_POINT_2D_RE = re.compile(r'"point_2d"\s*:\s*\[\s*(\d{1,4})\s*,\s*(\d{1,4})\s*\]')
+
+
+@dataclass(frozen=True, slots=True)
+class ScreenPoint:
+    """Normalized GUI grounding coordinate in the ``[0, 1000]`` frame used by Qwen3.5 / Qwen3-VL."""
+
+    x: int
+    y: int
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.x <= 1000 or not 0 <= self.y <= 1000:
+            raise ValueError("ScreenPoint coordinates must be in [0, 1000]")
+
+    def to_pixels(self, width: int, height: int) -> tuple[int, int]:
+        """Map normalized ``[0, 1000]`` coordinates to target screen/logical pixels."""
+        if width <= 0 or height <= 0:
+            raise ValueError("width and height must be positive")
+        return round(self.x * width / 1000), round(self.y * height / 1000)
+
+
+def parse_point_2d(text: str, *, label: str = "") -> ScreenPoint | None:
+    """Extract the first normalized ``{"point_2d": [x, y]}`` coordinate from VLM output."""
+    match = _POINT_2D_RE.search(text)
+    if match is None:
+        return None
+    x, y = int(match.group(1)), int(match.group(2))
+    if not 0 <= x <= 1000 or not 0 <= y <= 1000:
+        return None
+    return ScreenPoint(x=x, y=y, label=label)
 
 
 def _now_ms() -> int:

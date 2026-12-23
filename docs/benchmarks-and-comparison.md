@@ -111,3 +111,37 @@
    - 已在 `a9547bc` 新增可选 `SmartTurnEngine`（`LinguisticEotPredictor` + 延迟导入 `OnnxEotPredictor`），保持默认 `LocalRuleTurnEngine` 零依赖；后续可接入端侧声学权重模型进一步降低思考停顿误判。
 3. **传输层扩展**：
    - 当前浏览器工作台采用本地 WebSocket PCM16；面向公网弱网与移动端的生产部署，后续可在 `transport/` 下并行增加 WebRTC DataChannel / AudioTrack 适配器，复用同一套 `AgentSession` 内核。
+
+## 5. 实时屏幕理解、4K GUI Grounding 与多模态端到端实测（2026-12-23）
+
+在远端单卡 L40 的剩余显存（`~9.4 GiB` 空闲，不打扰既有文本 LLM / ASR / 其他常驻服务）上部署 `axteam/Qwen3.5-4B-FP8-dynamic`（Apache-2.0，vLLM 0.28.0，`--kv-cache-dtype fp8 --enforce-eager --default-chat-template-kwargs '{"enable_thinking": false}' --tool-call-parser qwen3_coder`，实载 **`5.35 GiB`**，常驻剩余 `2.5 GiB`），通过 `open-voice-agent` 的 `OpenAICompatibleLlm` + `LatestFrameBuffer` 实测：
+
+| 场景 | 输入规格 | `TTFT` / 首音 | 总耗时 | 实测结果 |
+| --- | --- | ---: | ---: | --- |
+| UI 截图问答（`studio`） | `1024px JPEG q=68`（54 KB） | `133.9 ms` | `1,497 ms` | 产品名与 8 通道精确；11px 极小数字出现轻度误读 |
+| **UI 截图小字 OCR（高清）** | **`1280px JPEG q=82`（92 KB）** | **`175.5 ms`** | **`824 ms`** | **4/4 极小数字精确命中**（浏览器端采样默认值已同步升级至 `1280px / q=0.82`） |
+| 暗色主题识别（`broadcast`） | `1024px JPEG q=68`（54 KB） | `126.5 ms` | `670 ms` | 背景风格与选中人设精确 |
+| Python 终端报错 OCR | `1024×576 JPEG`（60 KB） | **`107.1 ms`** | `2,226 ms` | 6/6 精确（报错类、文件行号、502、4820 ms、端口、修复命令） |
+| 双帧时序对比（`latest(2)`） | Studio → Broadcast | `199.5 ms` | **`471 ms`** | 准确识别浅色 → 深色切换 |
+| 多模态结构化工具调用 | 终端报错图 + `qwen3_coder` | — | `2,266 ms` | 4/4 JSON 字段精确命中 |
+| **4K UI `point_2d` 按钮定位** | 4 个按钮（`3840×2160` 原图缩放） | `1,096 – 1,481 ms` | — | **4/4 目标全部命中按钮中心**（可配合 `parse_point_2d()` 输出屏幕坐标） |
+| **端到端看屏 → 双流式语音** | VLM + CosyVoice3 WS TTS | **`184.1 ms`** TTFT / **`457.3 ms`** 首音 | `2,173 ms` | 产出 `10.7 s` 24 kHz 音频，半秒内开口播报报错与修复方案 |
+
+<p align="center">
+  <img src="assets/vision-grounding-demo.png" alt="4K UI Screenshot GUI Grounding — 4/4 point_2d targets hitting exact button centers" width="100%" />
+  <br />
+  <em>实测 `Qwen3.5-4B-FP8` 在 `3840×2160` 界面截图上的 `point_2d` 按钮定位：#1 开始对话 (1237 ms)、#2 停止共享 (1096 ms)、#3 导播台 (1342 ms)、#4 同声传译 (1481 ms)，4/4 全部命中目标中心。</em>
+</p>
+
+> **关键工程发现**：关闭 `Qwen3.5` 默认思考输出（`enable_thinking: false`）将视觉 TTFT 从 `1,126.1 ms` 压缩至 `107–184 ms`；将浏览器帧采样升至 `1280px / q=0.82`（仍远低于 `384 KB` 单帧上限）即可稳定读取 UI 11px 极小数字；对于单帧复杂中文菜单指路，4B 模型偶发幻觉，生产级点击执行前仍应叠加 macOS `AXUIElement` 元素校验或更高参数量模型（如 `Qwen3.5-9B-FP8` / 专用 `mantis-v3-qwen3.5-0.8b` 指针）。
+
+### 开源 Desktop/GUI 方案对照（2026-12）
+
+| 方案 | 定位 | 关键特性 | 许可证 |
+| --- | --- | --- | --- |
+| **OpenAI Skydive** | 闭源桌面标杆（2026-12-14 发布） | 实时音视频流 + 边说边操作 + 屏幕高亮标注 + 接管/双 Esc 停止 | 闭源（Pro / Business） |
+| **Agent S (Simular)** | 开源全桌面框架 | OSWorld 72.6%（S3），规划模型 + Grounding 模型分离 | Apache-2.0 |
+| **Cua (`trycua/cua`)** | 桌面自动化基础设施 | macOS VM 沙盒（Lume）+ 跨平台 `Cua Driver` | MIT 核心 |
+| **UI-TARS Desktop** | 桌面 GUI 客户端 | 原生 macOS/Windows，repo 已于 2026 归档冻结在 v0.2.4 | Apache-2.0 |
+| **Skyvern** | 浏览器工作流 | Playwright + 视觉定位，仅限浏览器非系统桌面 | AGPL-3.0 |
+| **`open-voice-agent`** | **开源语音+视觉实时运行时** | **0 核心依赖、SmartTurn 打断、`457 ms` 看屏首音、`parse_point_2d()`；可对接轻量 macOS 伴生悬浮标注/AX 桥接** | **MIT** |
