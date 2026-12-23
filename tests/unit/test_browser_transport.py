@@ -898,3 +898,49 @@ def test_local_rule_turn_engine_decisions_and_validation() -> None:
     assert _map_turnpilot_kind("suppress") is TurnAction.IGNORE
     assert _map_turnpilot_kind("hold") is TurnAction.WAIT
     assert isinstance(TurnPilotBridgeAdapter.is_available(), bool)
+
+
+def test_stage_ui_assets_and_markup() -> None:
+    """Verify v0.4 scenario-first stage HTML markers, stage-engine.js, and WebP portrait assets."""
+    import aiohttp
+
+    app = create_browser_app(model_factory=EnergyModel)
+
+    async def scenario() -> None:
+        runner = aiohttp.web.AppRunner(app)
+        await runner.setup()
+        site = aiohttp.web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        try:
+            async with aiohttp.ClientSession() as client:
+                async with client.get(f"{base}/") as resp:
+                    assert resp.status == 200
+                    html = await resp.text()
+                    assert 'data-ui-theme="companion"' in html
+                    assert 'id="companionStage"' in html
+                    assert 'id="assistantStage"' in html
+                    assert 'id="devLabToggle"' in html
+                    assert "/assets/stage-engine.js" in html
+
+                async with client.get(f"{base}/assets/stage-engine.js") as resp:
+                    assert resp.status == 200
+                    js = await resp.text()
+                    assert "__ovaStage" in js
+
+                for name in (
+                    "companion-idle.webp",
+                    "companion-talk.webp",
+                    "companion-blink.webp",
+                ):
+                    async with client.get(f"{base}/assets/{name}") as resp:
+                        assert resp.status == 200
+                        assert "webp" in resp.headers.get("Content-Type", "").lower()
+                        raw = await resp.read()
+                        assert raw[:4] == b"RIFF"
+                        assert raw[8:12] == b"WEBP"
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(scenario())

@@ -7,10 +7,14 @@ from urllib.parse import urlsplit
 
 ALLOWED_BROWSER_ASSETS: dict[str, str] = {
     "app.js": "application/javascript",
+    "stage-engine.js": "application/javascript",
     "audio-worklet.js": "application/javascript",
     "styles.css": "text/css",
     "favicon.svg": "image/svg+xml",
     "sample-question.wav": "audio/wav",
+    "companion-idle.webp": "image/webp",
+    "companion-talk.webp": "image/webp",
+    "companion-blink.webp": "image/webp",
 }
 
 

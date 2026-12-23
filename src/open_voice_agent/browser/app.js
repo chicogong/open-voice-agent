@@ -191,15 +191,22 @@ const FALLBACK_PERSONAS = [
 ];
 
 const UI_THEME_KEY = "ova_ui_theme";
-const VALID_UI_THEMES = new Set(["studio", "minimal", "broadcast"]);
+const VALID_UI_THEMES = new Set(["companion", "assistant", "studio"]);
+const LEGACY_THEME_MAP = { minimal: "assistant", broadcast: "studio" };
 const latencyHistory = [];
 
-function applyUiTheme(theme, { persist = true } = {}) {
-  const resolved = VALID_UI_THEMES.has(theme) ? theme : "studio";
+function resolveUiTheme(theme) {
+  const mapped = LEGACY_THEME_MAP[theme] || theme;
+  return VALID_UI_THEMES.has(mapped) ? mapped : "companion";
+}
+
+function applyUiTheme(theme, { persist = true, manual = false } = {}) {
+  const resolved = resolveUiTheme(theme);
   document.body.dataset.uiTheme = resolved;
   elements.uiSwitches?.forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.uiTheme === resolved);
   });
+  window.__ovaStage?.setTheme(resolved, { manual });
   if (persist) {
     try { localStorage.setItem(UI_THEME_KEY, resolved); } catch (_) { /* ignore */ }
   }
@@ -209,9 +216,9 @@ function initUiTheme() {
   const paramTheme = new URLSearchParams(location.search).get("ui");
   let saved = null;
   try { saved = localStorage.getItem(UI_THEME_KEY); } catch (_) { /* ignore */ }
-  applyUiTheme(paramTheme || saved || "studio", { persist: Boolean(paramTheme) });
+  applyUiTheme(paramTheme || saved || "companion", { persist: Boolean(paramTheme), manual: Boolean(paramTheme) });
   elements.uiSwitches?.forEach((btn) => {
-    btn.addEventListener("click", () => applyUiTheme(btn.dataset.uiTheme || "studio"));
+    btn.addEventListener("click", () => applyUiTheme(btn.dataset.uiTheme || "companion", { persist: true, manual: true }));
   });
 }
 
@@ -628,6 +635,7 @@ function setConnection(label, live = false) {
 
 function setVoiceState(state, label) {
   document.body.dataset.voiceState = state;
+  window.__ovaStage?.setVoiceState(state, label);
   elements.stateKicker.textContent = label;
 }
 
@@ -669,6 +677,10 @@ function selectPersona(personaId) {
   const found = personas.find((item) => item.id === personaId);
   if (!found) return;
   updatePersonaUi(found, { resetGreeting: true });
+  const suggestedStage = window.__ovaStage?.onPersonaSelected(found.id);
+  if (suggestedStage) {
+    applyUiTheme(suggestedStage, { persist: false, manual: false });
+  }
   if (found.default_mode) {
     sendSetMode(found.default_mode);
   }
@@ -996,6 +1008,7 @@ function handleServerMessage(message) {
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
     elements.vadState.textContent = message.state;
     elements.energy.textContent = `${message.energy_dbfs.toFixed(1)} dBFS`;
+    window.__ovaStage?.setAudioLevel((message.energy_dbfs + 55) / 45);
   } else if (message.type === "vad_event") {
     addEvent(message);
     if (message.event === "speech_start" && screenStream) captureAndSendVisionFrame(true);

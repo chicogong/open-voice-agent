@@ -8,7 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/assets/styles.css">
   </head>
-  <body data-voice-state="idle" data-demo-mode="false" data-ui-theme="studio">
+  <body data-voice-state="idle" data-demo-mode="false" data-ui-theme="companion">
     <main class="app-shell">
       <header class="app-bar">
         <a class="brand" href="/" aria-label="Open Voice Agent 首页">
@@ -19,11 +19,12 @@
           </span>
         </a>
         <div class="bar-badges">
-          <div class="ui-switcher" role="group" aria-label="界面版本切换">
-            <button type="button" class="ui-switch active" data-ui-theme="studio">控制台</button>
-            <button type="button" class="ui-switch" data-ui-theme="minimal">极简</button>
-            <button type="button" class="ui-switch" data-ui-theme="broadcast">导播台</button>
+          <div class="ui-switcher" role="group" aria-label="场景舞台切换">
+            <button type="button" class="ui-switch active" data-ui-theme="companion">虚拟陪伴</button>
+            <button type="button" class="ui-switch" data-ui-theme="assistant">智能助手</button>
+            <button type="button" class="ui-switch" data-ui-theme="studio">工程台</button>
           </div>
+          <button type="button" class="lab-toggle-btn" id="devLabToggle" aria-expanded="false" title="展开/收起开发者诊断抽屉 (⌘D)">Lab</button>
           <span class="pill-badge smart-turn-pill" id="smartTurnBadge" title="TurnDecisionEngine 实时话权闸门">
             <span class="pill-dot" aria-hidden="true"></span>
             <span id="smartTurnText">Smart Turn · 默认开启</span>
@@ -90,6 +91,37 @@
             <p id="stateKicker" class="state-kicker">安静等待</p>
             <h1 id="conversationTitle">和小O 开始对话</h1>
             <p id="instruction" class="conversation-hint">你好，我是小O。开口说句话、敲个字，或者点「共享屏幕」让我帮你看看画面吧。</p>
+          </div>
+
+          <div id="companionStage" class="companion-stage" aria-label="虚拟陪伴动态人像舞台">
+            <div class="companion-visual">
+              <canvas id="companionHaloCanvas" class="companion-halo-canvas" width="420" height="420" aria-hidden="true"></canvas>
+              <div id="companionPortraitCard" class="companion-portrait-card">
+                <img id="companionImgIdle" class="portrait-layer portrait-idle" src="/assets/companion-idle.webp" alt="虚拟陪伴人像" width="640" height="640">
+                <img id="companionImgBlink" class="portrait-layer portrait-blink" src="/assets/companion-blink.webp" alt="" aria-hidden="true" width="640" height="640">
+                <img id="companionImgTalk" class="portrait-layer portrait-talk" src="/assets/companion-talk.webp" alt="" aria-hidden="true" width="640" height="640">
+              </div>
+            </div>
+            <div class="stage-live-pill">
+              <span class="stage-live-dot" aria-hidden="true"></span>
+              <span id="companionStatePill">安静等待</span>
+            </div>
+          </div>
+
+          <div id="assistantStage" class="assistant-stage" aria-label="智能助手流体声波舞台">
+            <div class="assistant-orb-wrap">
+              <canvas id="assistantOrbCanvas" class="assistant-orb-canvas" width="360" height="360" aria-hidden="true"></canvas>
+            </div>
+            <div class="stage-live-pill assistant-live-pill">
+              <span class="stage-live-dot" aria-hidden="true"></span>
+              <span id="assistantStatePill">智能助手待命</span>
+            </div>
+            <div class="assistant-caps-strip" aria-label="助手运行能力">
+              <span class="cap-chip" id="capRagChip">RAG 知识库</span>
+              <span class="cap-chip" id="capMemChip">长期记忆</span>
+              <span class="cap-chip" id="capMcpChip">MCP 工具</span>
+              <span class="cap-chip" id="capVisChip">屏幕视觉</span>
+            </div>
           </div>
 
           <div class="voice-orb" aria-hidden="true">
@@ -213,7 +245,7 @@
         </details>
       </section>
 
-      <details class="developer-lab" id="developerLab" open>
+      <details class="developer-lab" id="developerLab">
         <summary>
           <span>
             <strong>Developer Lab</strong>
@@ -289,6 +321,7 @@
         </div>
       </details>
     </main>
+    <script type="module" src="/assets/stage-engine.js"></script>
     <script type="module" src="/assets/app.js"></script>
   </body>
 </html>

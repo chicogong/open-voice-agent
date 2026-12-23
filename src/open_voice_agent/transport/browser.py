@@ -213,7 +213,7 @@ def create_browser_app(
         name = request.match_info["name"]
         if name not in ALLOWED_BROWSER_ASSETS:
             raise web.HTTPNotFound()
-        if name == "sample-question.wav":
+        if name == "sample-question.wav" or name.endswith(".webp"):
             return web.Response(
                 body=_browser_asset_bytes(name),
                 content_type=ALLOWED_BROWSER_ASSETS[name],
