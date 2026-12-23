@@ -1,0 +1,20 @@
+# Desktop Guide · open-source reuse review
+
+Reviewed upstream repositories on 2026-12-23. These are integration candidates, not installed dependencies or measured speedups. Licenses below are repository labels. Check the selected commit, model weights, redistributed binaries and notices independently before bundling.
+
+| Project and repository license | Where it fits | Decision and acceptance test |
+| --- | --- | --- |
+| [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) · MIT | User-configurable global shortcut | First small Swift package to evaluate if collisions recur. Compare remapping, persistence and conflict handling against the current fixed Carbon shortcut. |
+| [WhisperKit / Argmax](https://github.com/argmaxinc/argmax-oss-swift) · MIT | Apple Silicon speech recognition | First ASR fallback candidate when system Mandarin dictation is unavailable. Test bilingual labels, final syllables, real-time factor, download size, cold start and memory on the same clips as X-ASR. Keep model downloads opt-in. |
+| [FluidAudio](https://github.com/FluidInference/FluidAudio) · Apache-2.0 | Swift Core ML audio and voice activity detection | Compare endpoint timing on pauses, background speech and barge-in. Verify the particular model's Mandarin coverage. Keep turn policy in the runtime. |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · MIT | Reproducible offline baseline | Run the CLI on the benchmark set using a multilingual model. Measure CPU cost and trailing-word errors before considering a packaged library. |
+| [AXSwift](https://github.com/tmandry/AXSwift) · MIT | v0.5 structured element discovery | Prototype a read-only resolver behind an optional permission gate. Measure title, role and rectangle coverage in AppKit, browsers and Electron. Revalidate before any separately authorized action. |
+| [Peekaboo](https://github.com/openclaw/Peekaboo) · MIT | External macOS comparison / MCP | Benchmark the same fixture via its CLI. Keep input-capable tools out of Guide. Compare target accuracy and permission footprint before considering an Assist adapter. |
+| [Cua](https://github.com/trycua/cua) · MIT | Isolated desktop testing | Reproduce window moves, cancellation and focus races in a disposable environment for Assist. Score on real hardware separately. Avoid adding virtualization to the end-user install. |
+| [Screenpipe](https://github.com/screenpipe/screenpipe) | Historical desktop context | Defer. Continuous logging changes Guide's question-triggered capture model. Any history experiment needs separate retention controls and license review. |
+
+## Integration boundary
+
+Keep ScreenCaptureKit, Vision OCR, AppKit and on-device Speech as the self-contained first path. Reuse this repository's AgentSession, OpenAICompatibleLlm, ScreenPoint and overlay canvas for opt-in vision. No new third-party Python or Swift dependency is needed for the basic guide.
+
+Start evaluation with 30 utterances (10 Mandarin, 10 mixed technical terms, 10 corrections), both with and without a trailing pause. For structured grounding, reuse the [100-task plan](desktop-strategy.md). Adopt a dependency only after measuring the same inputs and reporting regressions, binary size, platform floor and permission changes. Use adapters so that disabling the experimental component restores the native baseline.

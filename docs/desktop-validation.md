@@ -1,0 +1,38 @@
+# Desktop Guide validation · 2026-12-23
+
+Development branch based on b7a5e90. Apple Silicon, macOS 27.2.1, Swift 6.4.4. Local ad-hoc build. No public release. See [user guide](desktop-guide.md) and [quality targets](desktop-strategy.md).
+
+## Repeat the native test
+
+```bash
+uv sync --frozen --extra llm --extra dev --extra test
+.venv/bin/ova desktop --smoke --long
+```
+
+The smoke runner uses a self-owned 660×360 AppKit window, never requests microphone input and exits after its checks. Only the fixture with Export and Settings is eligible for capture. When the two [model variables](desktop-guide.md) are present, smoke mode automatically sends this synthetic fixture to the configured service. Unset them for a local-only run. Use a logged-in Mac desktop. Keep the fixture visible. No user typing is needed.
+
+| Check | Evidence | Limit |
+| --- | --- | --- |
+| Native capture → Vision OCR → marker | 393 ms in the final long run. Export center inside its known rectangle. Window visible and ignores mouse events. | Warm system models. Cold compilation of the Vision model took tens of seconds on first use. |
+| Still frame | Fresh submit after 31 seconds rendered Export. Browser buffer regression separately covers refresh, expiry, out-of-order duplicate and clear. | No claim about continuous video. |
+| Model turn | Qwen3.5-4B-FP8 via AgentSession, 1369 ms to first marker on this run. Chinese Export request and “那设置呢？” both hit the expected rectangles using the actual overlay transform and submitted history. | Two controls on one fixture. Single-run timings, not percentiles or end-of-speech latency. |
+| Cancellation and drift | Immediate cancel and in-flight worker cancellation left no pointer or saved turn. Moving the window removed a visible marker. Missing OCR label abstained. Synthetic changed target pixels failed the stability check. | Does not establish zero errors in other applications. |
+| Speech | System Mandarin synthesizer wrote 57,202 PCM frames to memory. | No physical speaker or microphone assessment. |
+| Browser | Headless Chromium passed three mock turns and a separate bundled WAV → Silero → X-ASR → Ollama qwen3:4b-instruct → Kokoro run with playback acknowledgements. | Browser automation used an available Chromium headless build. Separate from desktop dictation. |
+
+## Short-command ASR regression
+
+The X-ASR browser adapter discarded a final syllable on all eight tightly trimmed Tingting commands at 320 ms of internal decoder tail padding. Exact matches were 0/8, 4/8, 8/8, 8/8 and 8/8 at 320, 480, 640, 800 and 1070 ms respectively. Use the first complete setting (640 ms). These are synthetic samples from one voice. Extra zeros add decoding work without an equivalent wall-clock sleep.
+
+```bash
+uv sync --frozen --extra dev --extra test --extra asr
+OVA_ASR_MODEL_DIR=.models/x-asr OVA_COMMAND_REGRESSION=1 \
+  OVA_ASR_SAMPLE=src/open_voice_agent/browser/sample-question.wav \
+  .venv/bin/pytest -q tests/model/test_sherpa_asr.py
+```
+
+Requires the X-ASR model files, macOS Tingting and ffmpeg. Both model tests passed. The main Python 3.11 quality run passed 412 tests, skipped 11 opt-in tests and measured 90.09% Python coverage. Swift is outside this percentage. Ruff, mypy, documentation, privacy checks and source/wheel build are independent gates.
+
+## Before declaring v0.4 accepted
+
+On a fresh user profile, test first-launch permissions, denial and restart, hotkey conflicts, real Mandarin/English microphone input, speaker interruption, Bluetooth, application switching during inference, window resizing, multiple displays and full-screen spaces. Use disposable documents. Confirm that a user can return to work without focus loss. Run the [100-task evaluation](desktop-strategy.md) before making accuracy or competitor comparisons. Signing, notarization and release remain separate work.

@@ -4,6 +4,8 @@
   <img src="docs/assets/xiao-o-mascot.svg" alt="小O (Xiao O) — 看得见、听得着的桌面语音助理" width="136" height="136" />
 </p>
 
+**v0.4 桌面指引开发预览** · 在 macOS 源码目录运行 `uv sync --frozen --extra llm`，再运行 `.venv/bin/ova desktop`。按 ⌃⌥空格唤醒小O，选择窗口，输入按钮原文或点「说话」。默认本机识字，开启视觉模型后可连续追问。只做指引，不代替点击。[使用说明](docs/desktop-guide.md) · [实测记录](docs/desktop-validation.md) · [后续规划](docs/desktop-strategy.md)
+
 [English](https://github.com/chicogong/open-voice-agent#readme) | [简体中文](https://github.com/chicogong/open-voice-agent/blob/main/README.zh-CN.md)
 
 [![PyPI](https://img.shields.io/pypi/v/open-voice-agent?color=0284c7&label=pypi)](https://pypi.org/project/open-voice-agent/)
