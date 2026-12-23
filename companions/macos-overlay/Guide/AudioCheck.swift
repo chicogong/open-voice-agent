@@ -4,6 +4,7 @@ import AppKit
 extension Guide {
   // Explicit, bounded hardware test. Never forward recognized speech to a model or log it.
   func audioCheck() async {
+    let boot = DispatchTime.now().uptimeNanoseconds
     var finals = 0
     var elapsed: UInt64?
     var failure = false
@@ -26,7 +27,9 @@ extension Guide {
         let start = DispatchTime.now().uptimeNanoseconds
         self.audioEvent(event)
         if let onset, !duplex.speaking, elapsed == nil {
-          if let injected { print("injectionToVadMs=\((onset-injected)/1_000_000)") }
+          if let injected, onset >= injected {
+            print("injectionToVadMs=\((onset-injected)/1_000_000)")
+          }
           elapsed = (DispatchTime.now().uptimeNanoseconds - onset) / 1_000_000
           print(
             "playerStopCallUs=\((DispatchTime.now().uptimeNanoseconds - start)/1000) afterVadMs=\(elapsed!) synthetic=\(synthetic)"
@@ -42,6 +45,7 @@ extension Guide {
         try await Task.sleep(for: .milliseconds(100))
       }
       guard duplex.ready else { throw DuplexError.route }
+      print("readyMs=\((DispatchTime.now().uptimeNanoseconds - boot)/1_000_000)")
       print("READY echoControl=\(duplex.echoControl)")
       fflush(stdout)
       if let replay {
@@ -80,6 +84,8 @@ extension Guide {
       let ok =
         duplex.audibleBuffers > 0 && rendered && outputAdvanced && duplex.packets > 0
         && duplex.peak > 0 && !failure
+        && (env["OVA_INTERRUPT_PCM"] == nil
+          || (synthetic && elapsed != nil && finals > 0 && (onset ?? 0) >= (injected ?? 0)))
       print(
         "tapPackets=\(duplex.packets) nonzero=\(duplex.peak > 0) playerScheduled=\(rendered) playerClockAdvanced=\(outputAdvanced) interrupted=\(elapsed != nil) transcripts=\(finals)"
       )

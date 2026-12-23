@@ -271,7 +271,12 @@ extension Guide {
             try await binding.activate()
             active = step.slot
           }
-          try await Task.sleep(for: .milliseconds(250))
+          // Verified steps can advance early. Keep a takeover window for text writes.
+          if case .insert = step.action {
+            try await Task.sleep(for: .milliseconds(250))
+          } else {
+            try await Task.sleep(for: .milliseconds(80))
+          }
           let result = try await binding.execute(step.action)
           try Task.checkCancellation()
           a.completed.append(result)

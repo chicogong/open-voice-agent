@@ -22,17 +22,67 @@ enum DuplexError: LocalizedError {
 final class AudioPipe: @unchecked Sendable {
   private let process = Process()
   private let writer = DispatchQueue(label: "org.openvoiceagent.audio.write")
-  private let available = DispatchSemaphore(value: 12)
+  private let available = DispatchSemaphore(value: 0)
+  func enableCapture() { for _ in 0..<12 { available.signal() } }
   private var stimulus = Data()
   func substitute(_ bytes: Data) { writer.async { [self] in stimulus = bytes } }
+  // All reference state lives on writer. The queued PCM is 24 kHz mono.
+  private var reference = ArraySlice<Int16>()
+  private var phase = 0
+  private var paused = false
+  private var pairedRate = 0
+
+  func schedule(_ pcm: AVAudioPCMBuffer) {
+    guard pairedRate > 0, let samples = pcm.floatChannelData?[0] else { return }
+    let copy = (0..<Int(pcm.frameLength)).map { Int16(max(-1, min(1, samples[$0])) * 32767) }
+    writer.async { [self] in
+      if reference.count + copy.count <= 24000 * 120 { reference.append(contentsOf: copy) }
+    }
+  }
+
+  func pauseReference(_ value: Bool) { writer.async { [self] in paused = value } }
+  func clearReference() {
+    writer.async { [self] in
+      reference = []
+      phase = 0
+      paused = false
+    }
+  }
+
+  private func paired(_ data: Data) -> Data {
+    guard pairedRate > 0 else { return data }
+    var result = Data(count: data.count * 2)
+    result.withUnsafeMutableBytes { dest in
+      data.withUnsafeBytes { src in
+        let out = dest.bindMemory(to: Int16.self)
+        let mic = src.bindMemory(to: Int16.self)
+        for i in mic.indices {
+          out[2 * i] = mic[i]
+          guard !paused, let sample = reference.first else { continue }
+          out[2 * i + 1] = sample
+          phase += 24000
+          while phase >= pairedRate && !reference.isEmpty {
+            reference.removeFirst()
+            phase -= pairedRate
+          }
+        }
+      }
+    }
+    return result
+  }
   private let input = Pipe()
   private let output = Pipe()
 
   func start(
-    python: String, models: String, rate: Int, receive: @escaping @Sendable (AudioEvent) -> Void
+    python: String, models: String, rate: Int, softwareEcho: Bool,
+    receive: @escaping @Sendable (AudioEvent) -> Void
   ) throws {
     process.executableURL = URL(fileURLWithPath: python)
     process.arguments = ["-I", "-u", "-m", "open_voice_agent.desktop_audio", models, String(rate)]
+    if softwareEcho {
+      pairedRate = rate
+      process.arguments?.append("--paired")
+    }
     process.standardInput = input
     process.standardOutput = output
     try process.run()
@@ -58,13 +108,13 @@ final class AudioPipe: @unchecked Sendable {
     guard available.wait(timeout: .now()) == .success else { return }
     writer.async { [self] in
       defer { available.signal() }
-      if stimulus.isEmpty {
-        try? input.fileHandleForWriting.write(contentsOf: data)
-      } else {
+      var packet = data
+      if !stimulus.isEmpty {
         let count = min(data.count, stimulus.count)
-        try? input.fileHandleForWriting.write(contentsOf: stimulus.prefix(count))
+        packet.replaceSubrange(0..<count, with: stimulus.prefix(count))
         stimulus.removeFirst(count)
       }
+      try? input.fileHandleForWriting.write(contentsOf: paired(packet))
     }
   }
 
@@ -86,12 +136,17 @@ final class Duplex {
   private var outputTapped = false
   private(set) var audibleBuffers = 0
   private(set) var lastAudioNs: UInt64 = 0
-  private var tapped = false
+  private var sink: AVAudioSinkNode?
   private var watchdog: Task<Void, Never>?
   private(set) var ready = false
   private(set) var echoControl = false
+  var echoStatus: String { echoControl ? "系统消回声" : "软件抑回声" }
   private(set) var rendered = false
-  private(set) var speaking = false
+  private var lastSpeechEnd = Date.distantPast
+  var inPlaybackTail: Bool { Date().timeIntervalSince(lastSpeechEnd) < 0.55 }
+  private(set) var speaking = false {
+    didSet { if oldValue && !speaking { lastSpeechEnd = Date() } }
+  }
   private(set) var packets = 0
   private(set) var peak: Float = 0
   var active: Bool { pipe != nil }
@@ -101,7 +156,21 @@ final class Duplex {
     return env["OVA_GUIDE_PYTHON"] != nil && env["OVA_GUIDE_AUDIO"] != nil
   }
 
-  func start(replayRate: Int? = nil, useAEC: Bool = true) async throws {
+  private struct UnsupportedVoiceRoute: Error {}
+  func start(replayRate: Int? = nil) async throws {
+    do {
+      try await configure(replayRate: replayRate, useAEC: true)
+    } catch is UnsupportedVoiceRoute {
+      // Release the failed voice IO unit before creating a second graph.
+      stop()
+      let token = session
+      try await Task.sleep(for: .milliseconds(180))
+      guard session == token else { throw CancellationError() }
+      try await configure(replayRate: nil, useAEC: false)
+    }
+  }
+
+  private func configure(replayRate: Int?, useAEC: Bool) async throws {
     stop()
     let token = session
     guard let python = ProcessInfo.processInfo.environment["OVA_GUIDE_PYTHON"],
@@ -118,9 +187,10 @@ final class Duplex {
       let graph = AVAudioEngine()
       engine = graph
       let node = graph.inputNode
+      _ = graph.outputNode
       if useAEC {
         do { try node.setVoiceProcessingEnabled(true) } catch {
-          return try await start(useAEC: false)
+          throw UnsupportedVoiceRoute()
         }
       }
       echoControl = node.isVoiceProcessingEnabled
@@ -152,58 +222,64 @@ final class Duplex {
         }
         outputTapped = true
       }
-      tapped = true
-      node.installTap(onBus: 0, bufferSize: 512, format: format) { [weak self] buf, _ in
-        guard let channel = buf.floatChannelData?[0] else { return }
-        var bytes = Data(count: Int(buf.frameLength) * 2)
+      // A sink follows the device IO quantum. A tap may batch ~100 ms despite bufferSize.
+      let diagnostic = CommandLine.arguments.contains("--audio-check")
+      let capture = AVAudioSinkNode { [weak self] _, count, buffers in
+        guard let raw = buffers.pointee.mBuffers.mData else { return 0 }
+        let channel = raw.assumingMemoryBound(to: Float.self)
+        var bytes = Data(count: Int(count) * 2)
         var level: Float = 0
         bytes.withUnsafeMutableBytes { mem in
           let pcm = mem.bindMemory(to: Int16.self)
-          for i in 0..<pcm.count {
+          for i in pcm.indices {
             let value = min(1, max(-1, channel[i]))
             level = max(level, abs(value))
             pcm[i] = Int16(value * 32767)
           }
         }
         input.send(bytes)
-        Task { @MainActor [weak self, level] in
-          guard let self, self.session == token else { return }
-          self.packets += 1
-          self.peak = max(self.peak, level)
+        if diagnostic {
+          Task { @MainActor [weak self, level] in
+            guard let self, self.session == token else { return }
+            self.packets += 1
+            self.peak = max(self.peak, level)
+          }
         }
+        return 0
+      }
+      sink = capture
+      graph.attach(capture)
+      graph.connect(node, to: capture, format: nil)
+      // Resolve unsupported voice-processing routes before paying for model startup.
+      // The sink discards frames until the worker is ready.
+      do { if useAEC { try graph.start() } } catch {
+        if CommandLine.arguments.contains("--audio-check") { print("startError", error) }
+        throw UnsupportedVoiceRoute()
       }
     }
-    try input.start(python: python, models: models, rate: rate) { [weak self] event in
+    try input.start(
+      python: python, models: models, rate: rate, softwareEcho: replayRate == nil && !echoControl
+    ) { [weak self] event in
       DispatchQueue.main.async {
         guard let self, self.session == token else { return }
         if event.type == "ready" {
-          do {
-            try self.engine?.start()
-            self.ready = true
-            self.watchdog?.cancel()
-            if let graph = self.engine {
-              self.routeObserver = NotificationCenter.default.addObserver(
-                forName: .AVAudioEngineConfigurationChange, object: graph, queue: .main
-              ) { [weak self] _ in
-                Task { @MainActor in
-                  guard let self, self.session == token else { return }
-                  self.receive?(AudioEvent(type: "route"))
-                }
-              }
-            }
-          } catch {
-            if useAEC {
-              Task { @MainActor in
-                guard self.session == token else { return }
-                do { try await self.start(useAEC: false) } catch {
-                  if !(error is CancellationError) { self.receive?(AudioEvent(type: "route")) }
-                }
-              }
-            } else {
+          if let graph = self.engine {
+            do { if !graph.isRunning { try graph.start() } } catch {
               self.receive?(AudioEvent(type: "route"))
+              return
             }
-            return
+            self.routeObserver = NotificationCenter.default.addObserver(
+              forName: .AVAudioEngineConfigurationChange, object: graph, queue: .main
+            ) { [weak self] _ in
+              Task { @MainActor in
+                guard let self, self.session == token else { return }
+                self.receive?(AudioEvent(type: "route"))
+              }
+            }
           }
+          self.pipe?.enableCapture()
+          self.ready = true
+          self.watchdog?.cancel()
         }
         self.receive?(event)
       }
@@ -214,11 +290,24 @@ final class Duplex {
     }
   }
 
+  private func play(_ player: AVAudioPlayerNode) {
+    guard engine?.isRunning == true, player.lastRenderTime != nil else {
+      receive?(AudioEvent(type: "route"))
+      return
+    }
+    if #available(macOS 27.0, *) {
+      do { try player.playAudio() } catch { receive?(AudioEvent(type: "route")) }
+    } else {
+      player.play()
+    }
+  }
+
   private(set) var held = false
   func hold(_ enabled: Bool) {
     guard let player, speaking, enabled != held else { return }
     held = enabled
-    if enabled { player.pause() } else if rendered && engine?.isRunning == true { player.play() }
+    pipe?.pauseReference(enabled)
+    if enabled { player.pause() } else if rendered { play(player) }
   }
 
   var playingFrames: Int64 {
@@ -280,8 +369,9 @@ final class Duplex {
           return pcm
         }
         guard status != .error, out.frameLength > 0 else { return }
+        self.pipe?.schedule(out)
         player.scheduleBuffer(out)
-        if !self.held && !player.isPlaying { player.play() }
+        if !self.held && !player.isPlaying { self.play(player) }
         self.rendered = true
       }
     }
@@ -289,6 +379,7 @@ final class Duplex {
 
   func silence() {
     outputID += 1
+    pipe?.clearReference()
     player?.stop()
     held = false
     synth?.stopSpeaking(at: .immediate)
@@ -308,15 +399,14 @@ final class Duplex {
         graph.mainMixerNode.removeTap(onBus: 0)
         outputTapped = false
       }
-      if tapped {
-        graph.inputNode.removeTap(onBus: 0)
-        tapped = false
-      }
+      if let sink { graph.detach(sink) }
+      sink = nil
     }
     player = nil
     engine = nil
     pipe?.close()
     pipe = nil
+    lastSpeechEnd = .distantPast
     ready = false
     echoControl = false
   }

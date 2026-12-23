@@ -56,7 +56,7 @@ final class Guide: NSObject, NSApplicationDelegate {
   let duplex = Duplex()
   let live = NSTextField(labelWithString: "本机识字   ·   麦克风已关闭   ·   ⌃⌥空格")
   private var lastSpoken = ""
-  private var echoUntil = Date.distantPast
+  private let acknowledgements = ["嗯", "嗯嗯", "哦", "好", "好的", "啊"]
   private var heardDuringSpeech = false
   private var awaitingIntent = false
   private var echoCandidate = false
@@ -299,7 +299,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     switch event.type {
     case "ready":
       mic.title = "关麦"
-      live.stringValue = "● 连续聆听中 · 说话即可打断 · 停止可关麦"
+      live.stringValue = "● 连续聆听 · \(duplex.echoStatus) · 说话即可打断"
       resetIdleTimer()
     case "closed", "route":
       stop()
@@ -312,13 +312,12 @@ final class Guide: NSObject, NSApplicationDelegate {
         message.stringValue = "语音打断 · 已核对 \(completed) 步，后续步骤已取消。"
       }
       clearClick()
-      heardDuringSpeech = duplex.speaking || Date() < echoUntil
+      heardDuringSpeech = duplex.speaking || duplex.inPlaybackTail
       awaitingIntent = duplex.speaking
       echoCandidate = false
       if awaitingIntent {
         // Pause on acoustic onset. Commit the interruption only on new words.
         duplex.hold(true)
-        echoUntil = Date().addingTimeInterval(0.65)
       } else {
         cancelTurn()
       }
@@ -328,7 +327,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       let key = normalized(event.text ?? "")
       if awaitingIntent && !key.isEmpty {
         echoCandidate = normalized(lastSpoken).contains(key)
-        if !echoCandidate && !["嗯", "哦", "好", "好的", "啊"].contains(key) {
+        if !echoCandidate && !acknowledgements.contains(key) {
           cancelTurn()
           awaitingIntent = false
         }
@@ -337,7 +336,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     case "final":
       let text = event.text ?? ""
       let key = normalized(text)
-      live.stringValue = "● 连续聆听中 · 说话即可打断"
+      live.stringValue = "● 连续聆听 · \(duplex.echoStatus) · 说话即可打断"
       defer {
         duplex.hold(false)
         awaitingIntent = false
@@ -353,7 +352,7 @@ final class Guide: NSObject, NSApplicationDelegate {
         message.stringValue = "已打断，继续听你说。"
         return
       }
-      guard !["嗯", "哦", "啊", "好的", "好"].contains(key) else { return }
+      guard !acknowledgements.contains(key) else { return }
       if heardDuringSpeech && normalized(lastSpoken).contains(key) && key.count >= 2 { return }
       ask(text)
     default: break
@@ -377,7 +376,6 @@ final class Guide: NSObject, NSApplicationDelegate {
     lastSpoken = ""
     awaitingIntent = false
     echoCandidate = false
-    echoUntil = .distantPast
     live.stringValue = (model.state == .on ? "视觉模型" : "本机识字") + "   ·   麦克风已关闭   ·   ⌃⌥空格"
     cancelTurn()
     previous = ""
@@ -516,7 +514,6 @@ final class Guide: NSObject, NSApplicationDelegate {
         if sound.state == .on {
           if duplex.ready {
             lastSpoken = reply.answer
-            echoUntil = Date().addingTimeInterval(1.5)
             duplex.say(reply.answer)
           } else {
             voice.say(reply.answer)

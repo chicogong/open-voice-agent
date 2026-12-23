@@ -6,12 +6,22 @@ import json
 import os
 import sys
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 from open_voice_agent.asr import SherpaOnnxRecognizer
 from open_voice_agent.asr.model import StreamingAsr
 from open_voice_agent.audio.normalizer import PcmInputFormat, StreamingPcmNormalizer
-from open_voice_agent.vad import PCM_FRAME_MS, PcmFrame, SileroVadOnnx, VadEventType, VadProcessor, get_vad_profile
+from open_voice_agent.desktop_echo import PairedInput
+from open_voice_agent.vad import (
+    PCM_FRAME_MS,
+    AdaptiveVadPolicy,
+    PcmFrame,
+    SileroVadOnnx,
+    VadEventType,
+    VadProcessor,
+    get_vad_profile,
+)
 
 
 class DuplexInput:
@@ -44,9 +54,10 @@ class DuplexInput:
             yield {"type": "final", "text": final.text if final else "", "at": frame.start_ms + PCM_FRAME_MS}
 
 
-def main(directory: Path, rate: int) -> None:
-    normalizer = StreamingPcmNormalizer(PcmInputFormat(rate), quality="LQ")
-    vad = VadProcessor(SileroVadOnnx(directory / "silero_vad.onnx"), get_vad_profile("fast").build_policy())
+def main(directory: Path, rate: int, paired: bool = False) -> None:
+    normalizer = PairedInput(rate) if paired else StreamingPcmNormalizer(PcmInputFormat(rate), quality="LQ")
+    config = replace(get_vad_profile("fast").config, start_window_ms=96, end_silence_ms=320)
+    vad = VadProcessor(SileroVadOnnx(directory / "silero_vad.onnx"), AdaptiveVadPolicy(config))
     pipeline = DuplexInput(vad, SherpaOnnxRecognizer.from_model_dir(directory / "x-asr").create_stream())
     print('{"type":"ready"}', flush=True)
     while data := os.read(sys.stdin.fileno(), 8192):
@@ -56,4 +67,4 @@ def main(directory: Path, rate: int) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), int(sys.argv[2]))
+    main(Path(sys.argv[1]), int(sys.argv[2]), "--paired" in sys.argv[3:])
