@@ -1,3 +1,6 @@
+import { createAudioPlayer } from "./audio-player.js";
+import { createVisionClient } from "./vision-client.js";
+
 const $ = (id) => document.getElementById(id);
 const elements = {
   start: $("startButton"), sample: $("sampleButton"), audioInput: $("audioInput"),
@@ -201,12 +204,8 @@ let audioPumping = false;
 let bargeInTotal = 0;
 let turnLlmFinal = true;
 let turnHasAudio = false;
-let playbackFinishTimer = null;
 let waveform = new Float32Array(512);
 let wavePhase = 0;
-const playbackSources = new Map();
-const playbackNextTime = new Map();
-const playbackStartTimers = new Map();
 
 const TURN_ACTION_LABELS = {
   interrupt: "真实打断 · 放行",
@@ -229,191 +228,29 @@ let activeMode = "conversation";
 let sourceLang = "zh-CN";
 let targetLang = "en-US";
 
-// Adaptive screen-vision frame sampler (opt-in, in-memory only, zero disk writes).
-let screenStream;
-let visionTimer;
-let visionPrevLuma;
-let visionSentCount = 0;
-let visionSkippedCount = 0;
-let visionAttachedToLlm = false;
-const visionCanvas = document.createElement("canvas");
-const visionCtx = visionCanvas.getContext("2d");
-const visionThumbCanvas = document.createElement("canvas");
-visionThumbCanvas.width = 16;
-visionThumbCanvas.height = 16;
-const visionThumbCtx = visionThumbCanvas.getContext("2d", { willReadFrequently: true });
+const vision = createVisionClient({
+  elements,
+  sendJson: (payload) => socket?.send(JSON.stringify(payload)),
+  isConnected: () => socket?.readyState === WebSocket.OPEN,
+  setError,
+  appendSafeEvent,
+});
 
-function updateVisionUi({ active, statsText, pillText }) {
-  if (elements.visionBar) elements.visionBar.hidden = !active;
-  if (elements.screenShare) {
-    const label = active ? "停止共享" : "共享屏幕";
-    elements.screenShare.setAttribute("aria-pressed", active ? "true" : "false");
-    elements.screenShare.setAttribute("aria-label", label);
-    const labelEl = elements.screenShare.querySelector(".btn-text");
-    if (labelEl) {
-      labelEl.textContent = label;
-    } else {
-      elements.screenShare.textContent = label;
-    }
-  }
-  if (elements.visionStats && statsText) elements.visionStats.textContent = statsText;
-  if (elements.visionStatus && pillText) {
-    elements.visionStatus.textContent = pillText;
-    elements.visionStatus.classList.toggle("enabled", active);
-  }
-}
-
-function computeThumbLuma(video) {
-  if (!visionThumbCtx) return null;
-  visionThumbCtx.drawImage(video, 0, 0, 16, 16);
-  const pixels = visionThumbCtx.getImageData(0, 0, 16, 16).data;
-  const luma = new Uint8Array(256);
-  for (let i = 0; i < 256; i += 1) {
-    const o = i * 4;
-    luma[i] = Math.round(pixels[o] * 0.299 + pixels[o + 1] * 0.587 + pixels[o + 2] * 0.114);
-  }
-  return luma;
-}
-
-function lumaMeanDiff(prev, next) {
-  if (!prev || !next || prev.length !== next.length) return 255;
-  let total = 0;
-  for (let i = 0; i < next.length; i += 1) total += Math.abs(prev[i] - next[i]);
-  return total / next.length;
-}
-
-function lumaSignature(luma) {
-  // Compact 16-char hex signature for server-side duplicate protection.
-  let out = "";
-  for (let i = 0; i < 16; i += 1) {
-    let sum = 0;
-    for (let j = 0; j < 16; j += 1) sum += luma[i * 16 + j];
-    out += (Math.round(sum / 16) >> 4).toString(16);
-  }
-  return out;
-}
-
-function scheduleNextVisionTick() {
-  if (visionTimer) window.clearTimeout(visionTimer);
-  if (!screenStream) return;
-  const voiceState = document.body.dataset.voiceState;
-  const intervalMs = voiceState === "listening" || voiceState === "thinking" ? 1000 : 3000;
-  visionTimer = window.setTimeout(() => {
-    captureAndSendVisionFrame(false);
-    scheduleNextVisionTick();
-  }, intervalMs);
-}
-
-function captureAndSendVisionFrame(force = false) {
-  const video = elements.visionVideo;
-  if (!screenStream || !video || !visionCtx || video.readyState < 2 || !video.videoWidth) return;
-  const luma = computeThumbLuma(video);
-  const diff = lumaMeanDiff(visionPrevLuma, luma);
-  if (!force && visionPrevLuma && diff < 4.0) {
-    visionSkippedCount += 1;
-    updateVisionUi({
-      active: true,
-      statsText: `画面未变已跳过 · 已发 ${visionSentCount} 帧 / 省 ${visionSkippedCount} 帧`,
-    });
-    return;
-  }
-  const maxDim = 1280;
-  const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
-  const width = Math.max(1, Math.round(video.videoWidth * scale));
-  const height = Math.max(1, Math.round(video.videoHeight * scale));
-  visionCanvas.width = width;
-  visionCanvas.height = height;
-  visionCtx.drawImage(video, 0, 0, width, height);
-  const dataUrl = visionCanvas.toDataURL("image/jpeg", 0.82);
-  const base64 = dataUrl.split(",")[1] || "";
-  if (!base64) return;
-  visionPrevLuma = luma;
-  if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({
-      type: "video_frame",
-      mime_type: "image/jpeg",
-      data: base64,
-      captured_at_ms: Date.now(),
-      source: "screen",
-      width,
-      height,
-      signature: luma ? lumaSignature(luma) : "",
-    }));
-    visionSentCount += 1;
-    const kb = Math.round((base64.length * 3) / 4 / 1024);
-    const modeTag = visionAttachedToLlm ? "随提问送入 LLM" : "已缓存等待视觉 LLM";
-    updateVisionUi({
-      active: true,
-      statsText: `${width}×${height} · ~${kb}KB · 已发 ${visionSentCount} / 省 ${visionSkippedCount} 帧 · ${modeTag}`,
-      pillText: `屏幕共享 · ${visionSentCount} 帧`,
-    });
-  } else {
-    updateVisionUi({
-      active: true,
-      statsText: "预览已就绪 · 开始对话或用示例音频后自动传帧",
-      pillText: "屏幕预览就绪",
-    });
-  }
-}
-
-async function startScreenShare() {
-  if (!navigator.mediaDevices?.getDisplayMedia) {
-    setError("当前浏览器不支持屏幕共享（getDisplayMedia）。");
-    return;
-  }
-  setError();
-  try {
-    screenStream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 1, max: 2 } },
-      audio: false,
-    });
-    visionPrevLuma = undefined;
-    visionSentCount = 0;
-    visionSkippedCount = 0;
-    const [track] = screenStream.getVideoTracks();
-    track?.addEventListener("ended", () => stopScreenShare({ notify: true }));
-    if (elements.visionVideo) {
-      elements.visionVideo.srcObject = screenStream;
-      await elements.visionVideo.play().catch(() => {});
-    }
-    updateVisionUi({
-      active: true,
-      statsText: "等待首帧采样（说话 1fps / 静默 0.33fps，静止自动跳过）",
-      pillText: "屏幕共享中",
-    });
-    window.setTimeout(() => {
-      captureAndSendVisionFrame(true);
-      scheduleNextVisionTick();
-    }, 250);
-    if (elements.liveAssistant) elements.liveAssistant.textContent = "看到啦，只放在内存里看，不会保存哦。";
-    appendSafeEvent("event-start", "VISION", "已开启屏幕共享", "仅内存环形缓存，不落盘");
-  } catch (error) {
-    screenStream = undefined;
-    if (error && error.name !== "NotAllowedError") {
-      setError(error instanceof Error ? error.message : "无法开启屏幕共享");
-    }
-  }
-}
-
-function stopScreenShare({ notify = true } = {}) {
-  if (visionTimer) window.clearTimeout(visionTimer);
-  visionTimer = undefined;
-  const hadStream = Boolean(screenStream);
-  screenStream?.getTracks().forEach((track) => track.stop());
-  screenStream = undefined;
-  visionPrevLuma = undefined;
-  if (elements.visionVideo) elements.visionVideo.srcObject = null;
-  if (notify && hadStream && socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: "clear_vision" }));
-  }
-  updateVisionUi({ active: false, statsText: "", pillText: "视觉待机" });
-  if (hadStream) {
-    if (elements.liveAssistant) elements.liveAssistant.textContent = "好，不看屏幕了，缓存已清空。";
-    appendSafeEvent("event-backchannel", "VISION", "已停止屏幕共享", "服务端缓存帧已清空");
-  }
-}
-
-let screenHighlightTimer;
+const audioPlayer = createAudioPlayer({
+  getContext: () => context,
+  isConnected: () => socket?.readyState === WebSocket.OPEN,
+  sendJson: (payload) => socket?.send(JSON.stringify(payload)),
+  isTurnLlmFinal: () => turnLlmFinal,
+  onAudioScheduled: () => { turnHasAudio = true; },
+  onSpeaking: () => {
+    elements.ttsStatus.textContent = "正在播放";
+    setVoiceState("speaking", `${activePersona.name} 正在说`);
+  },
+  onSynthesizingNext: () => {
+    elements.ttsStatus.textContent = "正在合成下一句";
+  },
+  onCompleted: () => markPlaybackCompleted(),
+});
 
 function timeAwareGreeting(persona) {
   if (!persona || persona.id !== "nova") return persona?.greeting || "我在这里，随时可以开始。";
@@ -422,24 +259,6 @@ function timeAwareGreeting(persona) {
   if (hour >= 12 && hour < 18) return "下午好，我是小O。随时在听，说句话或者把画面给我看就行。";
   if (hour >= 18 && hour < 23) return "晚上好，我是小O。今天还顺利吗？有需要随时叫我。";
   return "夜深了，我是小O。早点休息，有急事的话我陪你快速搞定。";
-}
-
-function showScreenHighlight(xNorm, yNorm, label) {
-  const ring = elements.visionHighlightRing;
-  if (ring) {
-    const cx = Math.max(0, Math.min(100, Number(xNorm) / 10));
-    const cy = Math.max(0, Math.min(100, Number(yNorm) / 10));
-    ring.style.left = `${cx}%`;
-    ring.style.top = `${cy}%`;
-    ring.title = label || "";
-    ring.hidden = false;
-    if (screenHighlightTimer) window.clearTimeout(screenHighlightTimer);
-    screenHighlightTimer = window.setTimeout(() => { ring.hidden = true; }, 6000);
-  }
-  if (elements.liveAssistant && label) {
-    elements.liveAssistant.textContent = `在这儿呢，帮你圈出「${label}」啦。`;
-  }
-  appendSafeEvent("event-start", "GUIDE", label ? `已定位：${label}` : "已定位屏幕目标", `(${xNorm}, ${yNorm})`);
 }
 
 async function sendTextTurn(rawText) {
@@ -453,24 +272,13 @@ async function sendTextTurn(rawText) {
       fileSessionActive = true;
       await connectSession(16000);
     }
-    if (screenStream) captureAndSendVisionFrame(true);
+    if (vision.isSharing()) vision.captureNow(true);
     socket.send(JSON.stringify({ type: "text_turn", text }));
     if (elements.textTurnInput) elements.textTurnInput.value = "";
     setVoiceState("thinking", "正在思考");
   } catch (error) {
     setError(error instanceof Error ? error.message : "发送文字问题失败");
   }
-}
-
-function sendVisionDetail(detail) {
-  if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: "set_vision_detail", detail }));
-  }
-}
-
-function toggleScreenShare() {
-  if (screenStream) stopScreenShare({ notify: true });
-  else void startScreenShare();
 }
 
 function applyModeUi(mode, nextSrc, nextDst) {
@@ -507,7 +315,7 @@ function sendSetMode(mode) {
 }
 
 function sendManualInterrupt() {
-  cancelAllPlayback();
+  audioPlayer.cancelAll();
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: "interrupt" }));
   }
@@ -709,15 +517,8 @@ function refreshInputControls() {
   if (elements.interrupt) elements.interrupt.disabled = !connected || stopping;
 }
 
-function clearPlaybackFinishTimer() {
-  if (playbackFinishTimer !== null) {
-    window.clearTimeout(playbackFinishTimer);
-    playbackFinishTimer = null;
-  }
-}
-
 function markPlaybackCompleted() {
-  clearPlaybackFinishTimer();
+  audioPlayer.clearFinishTimer();
   elements.ttsStatus.textContent = "播放完成";
   setVoiceState("listening", "继续听你说");
   if (elements.conversationTitle && socket?.readyState === WebSocket.OPEN) {
@@ -728,16 +529,6 @@ function markPlaybackCompleted() {
       ? "本轮回答已完成 · 点击“用示例音频测试”继续追问，或点击“结束”关闭会话"
       : "麦克风持续监听中 · 可随时继续提问或打断";
   }
-}
-
-function schedulePlaybackCompletionCheck(delayMs = 420) {
-  clearPlaybackFinishTimer();
-  playbackFinishTimer = window.setTimeout(() => {
-    playbackFinishTimer = null;
-    if (playbackSources.size === 0 && turnLlmFinal) {
-      markPlaybackCompleted();
-    }
-  }, delayMs);
 }
 
 let waveformCtx = null;
@@ -763,8 +554,7 @@ function shouldRunWaveform() {
 
 function ensureWaveformLoop() {
   if (shouldRunWaveform() && !waveformRaf) {
-    waveformRaf = document.addEventListener("visibilitychange", ensureWaveformLoop);
-ensureWaveformLoop();
+    waveformRaf = requestAnimationFrame(drawWaveform);
   } else if (!shouldRunWaveform() && waveformRaf) {
     cancelAnimationFrame(waveformRaf);
     waveformRaf = 0;
@@ -855,85 +645,6 @@ function addEvent(message) {
   );
 }
 
-function cancelPlayback(turnId) {
-  clearPlaybackFinishTimer();
-  const sources = playbackSources.get(turnId) || new Set();
-  playbackSources.delete(turnId);
-  playbackNextTime.delete(turnId);
-  const timers = playbackStartTimers.get(turnId) || new Map();
-  playbackStartTimers.delete(turnId);
-  for (const timer of timers.values()) window.clearTimeout(timer);
-  for (const source of sources) {
-    try { source.stop(); } catch (_) { /* already stopped */ }
-  }
-}
-
-function cancelAllPlayback() {
-  for (const turnId of playbackSources.keys()) cancelPlayback(turnId);
-}
-
-function scheduleAudio(message) {
-  if (!context || context.state === "closed") return;
-  turnHasAudio = true;
-  clearPlaybackFinishTimer();
-  const binary = atob(message.payload);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  const view = new DataView(bytes.buffer);
-  const sampleCount = bytes.byteLength / message.sample_width;
-  const frameCount = sampleCount / message.channels;
-  const buffer = context.createBuffer(message.channels, frameCount, message.sample_rate);
-  for (let channel = 0; channel < message.channels; channel += 1) {
-    const output = buffer.getChannelData(channel);
-    for (let frame = 0; frame < frameCount; frame += 1) {
-      output[frame] = view.getInt16((frame * message.channels + channel) * 2, true) / 32768;
-    }
-  }
-  const source = context.createBufferSource();
-  source.buffer = buffer;
-  source.connect(context.destination);
-  const sources = playbackSources.get(message.turn_id) || new Set();
-  sources.add(source);
-  playbackSources.set(message.turn_id, sources);
-  const startAt = Math.max(context.currentTime + 0.02, playbackNextTime.get(message.turn_id) || 0);
-  playbackNextTime.set(message.turn_id, startAt + buffer.duration);
-  const timers = playbackStartTimers.get(message.turn_id) || new Map();
-  const timer = window.setTimeout(() => {
-    timers.delete(message.frame_id);
-    if (socket?.readyState === WebSocket.OPEN && playbackSources.get(message.turn_id)?.has(source)) {
-      socket.send(JSON.stringify({ type: "playback_started", turn_id: message.turn_id, frame_id: message.frame_id }));
-    }
-  }, Math.max(0, (startAt - context.currentTime) * 1000));
-  timers.set(message.frame_id, timer);
-  playbackStartTimers.set(message.turn_id, timers);
-  elements.ttsStatus.textContent = "正在播放";
-  setVoiceState("speaking", `${activePersona.name} 正在说`);
-  source.addEventListener("ended", () => {
-    const active = playbackSources.get(message.turn_id);
-    if (!active?.has(source)) return;
-    active.delete(source);
-    const activeTimers = playbackStartTimers.get(message.turn_id);
-    if (activeTimers?.has(message.frame_id)) {
-      window.clearTimeout(activeTimers.get(message.frame_id));
-      activeTimers.delete(message.frame_id);
-    }
-    if (active.size === 0) {
-      playbackSources.delete(message.turn_id);
-      playbackNextTime.delete(message.turn_id);
-      playbackStartTimers.delete(message.turn_id);
-      if (turnLlmFinal) {
-        schedulePlaybackCompletionCheck(420);
-      } else {
-        elements.ttsStatus.textContent = "正在合成下一句";
-      }
-    }
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "playback_ack", turn_id: message.turn_id, frame_id: message.frame_id }));
-    }
-  });
-  source.start(startAt);
-}
-
 function appendHistoryLine(listEl, stamp, text) {
   const paragraph = document.createElement("p");
   const timestamp = document.createElement("small");
@@ -1020,27 +731,15 @@ const SERVER_HANDLERS = {
 
   vad_event(message) {
     addEvent(message);
-    if (message.event === "speech_start" && screenStream) captureAndSendVisionFrame(true);
+    if (message.event === "speech_start" && vision.isSharing()) vision.captureNow(true);
   },
 
   screen_highlight(message) {
-    showScreenHighlight(message.x, message.y, message.label || "");
+    vision.showHighlight(message.x, message.y, message.label || "");
   },
 
   vision_status(message) {
-    visionAttachedToLlm = Boolean(message.attached_to_llm);
-    if (elements.visionStatus) {
-      elements.visionStatus.textContent = message.sharing ? `屏幕共享 · ${message.buffered_frames} 帧缓存` : "视觉待机";
-      elements.visionStatus.classList.toggle("enabled", Boolean(message.sharing));
-    }
-    if (elements.visionBar && message.sharing) {
-      const kb = Math.round((Number(message.last_frame_bytes) || 0) / 1024);
-      const modeTag = visionAttachedToLlm ? "随提问送入 LLM" : "已缓存等待视觉 LLM";
-      elements.visionBar.hidden = false;
-      if (elements.visionStats) {
-        elements.visionStats.textContent = `缓存 ${message.buffered_frames} 帧 · ~${kb}KB · 已收 ${message.accepted_frames} / 去重 ${message.deduped_frames} · ${modeTag}`;
-      }
-    }
+    vision.handleStatus(message);
   },
 
   transcript(message) {
@@ -1050,7 +749,7 @@ const SERVER_HANDLERS = {
     }
     turnLlmFinal = false;
     turnHasAudio = false;
-    clearPlaybackFinishTimer();
+    audioPlayer.clearFinishTimer();
     const text = message.text || "（未识别到文字）";
     appendHistoryLine(elements.transcriptList, `${(message.at_ms / 1000).toFixed(2)}s`, text);
     elements.liveTranscript.textContent = text;
@@ -1072,7 +771,7 @@ const SERVER_HANDLERS = {
     }
     elements.llmStatus.textContent = message.is_final ? "回答完成" : message.text ? "正在回答" : "正在思考";
     elements.liveAssistant.textContent = message.text || "正在生成第一段文字…";
-    if (turnHasAudio || playbackSources.size > 0) {
+    if (turnHasAudio || audioPlayer.hasActivePlayback()) {
       setVoiceState("speaking", `${activePersona.name} 正在说`);
     } else {
       setVoiceState(message.text ? "speaking" : "thinking", message.text ? `${activePersona.name} 正在回答` : "正在思考");
@@ -1081,14 +780,14 @@ const SERVER_HANDLERS = {
     const finalText = message.text || "（模型未返回文字）";
     appendHistoryLine(elements.assistantList, `TURN ${message.turn_id}`, finalText);
     elements.liveAssistant.textContent = finalText;
-    if (playbackSources.size === 0) {
+    if (!audioPlayer.hasActivePlayback()) {
       if (elements.ttsStatus.classList.contains("enabled")) {
         if (turnHasAudio || !message.text) {
-          schedulePlaybackCompletionCheck(420);
+          audioPlayer.scheduleCompletionCheck(420);
         } else {
           elements.ttsStatus.textContent = "正在合成首帧";
           setVoiceState("thinking", `${activePersona.name} 正在合成语音`);
-          schedulePlaybackCompletionCheck(15000);
+          audioPlayer.scheduleCompletionCheck(15000);
         }
       } else {
         setVoiceState("listening", "继续听你说");
@@ -1099,7 +798,7 @@ const SERVER_HANDLERS = {
   assistant_cancelled(message) {
     turnLlmFinal = true;
     turnHasAudio = false;
-    cancelPlayback(message.turn_id);
+    audioPlayer.cancelTurn(message.turn_id);
     if (activeToolCalls.size > 0) {
       const names = Array.from(activeToolCalls.values()).map((entry) => entry.name).join(", ");
       activeToolCalls.clear();
@@ -1150,7 +849,7 @@ const SERVER_HANDLERS = {
     appendSafeEvent(isErr ? "event-bargein" : "event-tool-done", `TURN ${message.turn_id}`, `工具${isErr ? "失败" : "返回"} · ${message.name}`, outSummary);
   },
 
-  audio_frame: scheduleAudio,
+  audio_frame: (message) => audioPlayer.schedule(message),
 
   playback_state(message) {
     const sentSec = (message.sent_ms / 1000).toFixed(2);
@@ -1250,7 +949,7 @@ function connectSession(sampleRate) {
       const message = JSON.parse(event.data);
       handleServerMessage(message);
       if (message.type === "ready") {
-        if (screenStream) captureAndSendVisionFrame(true);
+        if (vision.isSharing()) vision.captureNow(true);
         resolve();
       }
     });
@@ -1385,9 +1084,8 @@ async function cleanup(label) {
   inputGeneration += 1;
   turnLlmFinal = true;
   turnHasAudio = false;
-  cancelAllPlayback();
-  const wasSharing = Boolean(screenStream);
-  stopScreenShare({ notify: false });
+  audioPlayer.cancelAll();
+  const wasSharing = vision.stop({ notify: false });
   stream?.getTracks().forEach((track) => track.stop());
   capture?.disconnect();
   if (context && context.state !== "closed") await context.close();
@@ -1419,10 +1117,10 @@ async function cleanup(label) {
 
 elements.start.addEventListener("click", startListening);
 elements.sample.addEventListener("click", playSample);
-elements.screenShare?.addEventListener("click", toggleScreenShare);
-elements.visionStop?.addEventListener("click", () => stopScreenShare({ notify: true }));
+elements.screenShare?.addEventListener("click", () => vision.toggle());
+elements.visionStop?.addEventListener("click", () => vision.stop({ notify: true }));
 elements.visionDetailSelect?.addEventListener("change", (event) => {
-  sendVisionDetail(event.target.value);
+  vision.sendDetail(event.target.value);
 });
 elements.textTurnForm?.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1452,8 +1150,8 @@ elements.clear.addEventListener("click", () => {
   elements.events.innerHTML = '<li class="empty-event">开始对话后，事件会出现在这里。</li>';
 });
 window.addEventListener("beforeunload", () => {
-  stopScreenShare({ notify: false });
-  cancelAllPlayback();
+  vision.stop({ notify: false });
+  audioPlayer.cancelAll();
   stream?.getTracks().forEach((track) => track.stop());
 });
 
@@ -1466,4 +1164,5 @@ void loadHealth();
 // Expose deterministic protocol handler and UI theme switcher for QA.
 window.__ovaHandleServerMessage = handleServerMessage;
 window.__ovaSetUiTheme = (theme) => applyUiTheme(theme, { persist: false });
-requestAnimationFrame(drawWaveform);
+document.addEventListener("visibilitychange", ensureWaveformLoop);
+ensureWaveformLoop();
