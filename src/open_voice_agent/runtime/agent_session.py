@@ -272,6 +272,8 @@ class AgentSession:
         self._conversation_history_turns = conversation_history_turns
         self._generation = 0
         self._active_turn_id: int | None = None
+        self._active_turn_interruptible = True
+        self._queued_transcripts: list[tuple[str, Mapping[str, int] | None]] = []
         self._task: asyncio.Task[None] | None = None
         self._closed = False
         self._ready_emitted = False
@@ -448,12 +450,22 @@ class AgentSession:
 
         return directive
 
+    @property
+    def is_turn_interruptible(self) -> bool:
+        return self._active_turn_interruptible
+
+    @property
+    def queued_transcripts(self) -> tuple[str, ...]:
+        return tuple(item[0] for item in self._queued_transcripts)
+
     async def start_turn(
         self,
         transcript: str,
         *,
         initial_milestones: Mapping[str, int] | None = None,
         round_id: str | None = None,
+        interruptible: bool = True,
+        queue_if_protected: bool = False,
     ) -> int:
         if self._closed:
             raise RuntimeError("session is closed")
@@ -467,6 +479,21 @@ class AgentSession:
 
         pending_turn_id = self._pending_utterance_turn_id if round_id is None else None
         if pending_turn_id is None:
+            if self.active_turn_id is not None and not self._active_turn_interruptible:
+                if queue_if_protected:
+                    self._queued_transcripts.append((prompt, initial_milestones))
+                    return self.active_turn_id
+                active_turn_id = self.active_turn_id
+                await self._emit(
+                    TurnPolicyRejectedEvent(
+                        session_id=self.session_id,
+                        action=TurnPolicyAction.TURN_REPLACEMENT,
+                        reason="active turn is marked non-interruptible",
+                        turn_id=active_turn_id,
+                        round_id=(self._round_id(active_turn_id) if active_turn_id is not None else None),
+                    )
+                )
+                raise RuntimeError("active turn is marked non-interruptible")
             if self.active_turn_id is not None and not self.turn_policy.allow_turn_replacement:
                 active_turn_id = self.active_turn_id
                 await self._emit(
@@ -497,6 +524,7 @@ class AgentSession:
         elif active.round_id != resolved_round_id:
             raise RuntimeError(f"active round does not match: {active.round_id}")
         self._active_turn_id = turn_id
+        self._active_turn_interruptible = interruptible
         try:
             await self._emit_turn_state(turn_id, resolved_round_id, RoundState.CREATED)
             self.controller.transition(
@@ -679,9 +707,17 @@ class AgentSession:
                 self._pending_utterance_turn_id = None
         return transcript
 
-    async def interrupt(self, *, reason: str = "user_speech") -> int | None:
+    async def interrupt(self, *, reason: str = "user_speech", force: bool = False) -> int | None:
         task = self._task
         turn_id = self._active_turn_id
+        if (
+            not force
+            and task is not None
+            and not task.done()
+            and turn_id is not None
+            and not self._active_turn_interruptible
+        ):
+            return None
         if task is None or task.done() or turn_id is None:
             turn_id = self._pending_utterance_turn_id
             if turn_id is None:
@@ -725,6 +761,7 @@ class AgentSession:
             await task
         self._task = None
         self._active_turn_id = None
+        self._active_turn_interruptible = True
         self._reconcile_interrupted_history(turn_id, round_id)
         await self._mark_latency(turn_id, "turn_interrupted")
         await self._emit(TurnCancelledEvent(self.session_id, turn_id, round_id, reason))
@@ -748,7 +785,8 @@ class AgentSession:
         if self._closed:
             return
         self._closed = True
-        await self.interrupt(reason="session_closed")
+        self._queued_transcripts.clear()
+        await self.interrupt(reason="session_closed", force=True)
         if self._active_asr is not None:
             self._active_asr.finish()
             self._active_asr = None
@@ -926,6 +964,22 @@ class AgentSession:
         if generation == self._generation and self._task is current:
             self._task = None
             self._active_turn_id = None
+            self._active_turn_interruptible = True
+            if not self._closed and self._queued_transcripts:
+                queued = self._queued_transcripts[:]
+                self._queued_transcripts.clear()
+                merged_text = " ".join(item[0] for item in queued).strip()
+                milestones = queued[-1][1]
+                if merged_text:
+                    async def _dispatch_queued() -> None:
+                        if self._closed:
+                            return
+                        with contextlib.suppress(Exception):
+                            await self.start_turn(merged_text, initial_milestones=milestones)
+
+                    bg_task = asyncio.create_task(_dispatch_queued(), name="agent-session-queued-turn")
+                    self._background_tasks.add(bg_task)
+                    bg_task.add_done_callback(self._background_tasks.discard)
 
     async def _run(self, turn_id: int, generation: int, round_id: str, transcript: str) -> None:
         text = ""
