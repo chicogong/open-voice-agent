@@ -2338,3 +2338,341 @@ body[data-ui-theme="companion"] .quick-prompts,
 body[data-ui-theme="assistant"] .quick-prompts {
   margin: 0 22px 10px;
 }
+/* === MINIMALIST RESTRAINT PASS (v0.4.2) === */
+
+/* Remove noisy gradients and extra developer clutter in consumer stages */
+body[data-ui-theme="companion"] {
+  background: radial-gradient(60% 50% at 50% 18%, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0) 70%), #0a0c10;
+}
+body[data-ui-theme="assistant"] {
+  background: radial-gradient(60% 48% at 50% 0%, rgba(148, 163, 184, 0.09) 0%, rgba(148, 163, 184, 0) 70%), #f7f7f5;
+}
+
+/* Monochrome top switcher (no loud orange/pink gradient) */
+body[data-ui-theme="companion"] .brand-mark i {
+  background: #e2e8f0;
+}
+body[data-ui-theme="companion"] .ui-switch.active {
+  background: #f8fafc;
+  color: #090b10;
+  box-shadow: none;
+}
+body[data-ui-theme="assistant"] .ui-switch.active {
+  background: #111827;
+  color: #ffffff;
+  box-shadow: none;
+}
+body[data-ui-theme="assistant"] .smart-turn-pill {
+  display: none;
+}
+
+/* Hide redundant mascot header & dev-only clutter on consumer stages */
+body[data-ui-theme="companion"] .agent-row,
+body[data-ui-theme="assistant"] .agent-row {
+  display: none;
+}
+body[data-ui-theme="companion"] .mode-bar,
+body[data-ui-theme="assistant"] .mode-bar,
+body[data-ui-theme="companion"] .quick-prompts,
+body[data-ui-theme="assistant"] .quick-prompts {
+  display: none;
+}
+
+/* Ultra-clean single-line persona pills (hide CH 01 labels and 2nd-line descriptions) */
+body[data-ui-theme="companion"] .persona-bar,
+body[data-ui-theme="assistant"] .persona-bar {
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 18px 8px;
+  border-bottom: none;
+  background: transparent;
+}
+body[data-ui-theme="companion"] .persona-chip,
+body[data-ui-theme="assistant"] .persona-chip {
+  min-width: auto;
+  padding: 6px 13px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  box-shadow: none;
+}
+body[data-ui-theme="companion"] .persona-chip::before,
+body[data-ui-theme="assistant"] .persona-chip::before,
+body[data-ui-theme="companion"] .persona-chip span,
+body[data-ui-theme="assistant"] .persona-chip span {
+  display: none !important;
+}
+body[data-ui-theme="companion"] .persona-chip {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #94a3b8;
+}
+body[data-ui-theme="companion"] .persona-chip strong {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: inherit;
+}
+body[data-ui-theme="companion"] .persona-chip:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f1f5f9;
+}
+body[data-ui-theme="companion"] .persona-chip.active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  box-shadow: none;
+}
+body[data-ui-theme="assistant"] .persona-chip {
+  background: transparent;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  color: #64748b;
+}
+body[data-ui-theme="assistant"] .persona-chip strong {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: inherit;
+}
+body[data-ui-theme="assistant"] .persona-chip:hover {
+  background: rgba(15, 23, 42, 0.04);
+  color: #0f172a;
+}
+body[data-ui-theme="assistant"] .persona-chip.active {
+  background: #111827;
+  border-color: #111827;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+/* Calm portrait & orb ring (zero neon glow) */
+body[data-ui-theme="companion"] .companion-portrait-card {
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+body[data-ui-theme="companion"][data-voice-state="speaking"] .companion-portrait-card {
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.55), 0 0 0 1.5px rgba(253, 230, 196, 0.55), 0 0 36px rgba(253, 230, 196, 0.16);
+}
+body[data-ui-theme="companion"][data-voice-state="listening"] .companion-portrait-card {
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.55), 0 0 0 1.5px rgba(186, 230, 253, 0.55), 0 0 32px rgba(186, 230, 253, 0.14);
+}
+
+body[data-ui-theme="companion"] .stage-live-dot {
+  background: #e2e8f0;
+  box-shadow: none;
+}
+body[data-ui-theme="companion"][data-voice-state="speaking"] .stage-live-dot {
+  background: #fde6c4;
+  box-shadow: 0 0 8px rgba(253, 230, 196, 0.6);
+}
+
+/* Assistant capability chips: ultra-quiet neutral border, no bright purple dots */
+body[data-ui-theme="assistant"] .assistant-live-pill {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.09);
+  color: #334155;
+}
+body[data-ui-theme="assistant"] .assistant-live-pill .stage-live-dot {
+  background: #2563eb;
+  box-shadow: none;
+}
+body[data-ui-theme="assistant"] .cap-chip {
+  background: transparent;
+  border-color: rgba(15, 23, 42, 0.08);
+  color: #64748b;
+}
+body[data-ui-theme="assistant"] .cap-chip::before {
+  background: #94a3b8;
+}
+
+/* Captions: calm monochrome, no orange/purple tint bars */
+body[data-ui-theme="companion"] .agent-caption {
+  background: rgba(255, 255, 255, 0.03);
+}
+body[data-ui-theme="companion"] .agent-caption span {
+  color: #cbd5e1;
+}
+body[data-ui-theme="assistant"] .agent-caption {
+  background: rgba(15, 23, 42, 0.02);
+}
+body[data-ui-theme="assistant"] .agent-caption span {
+  color: #0f172a;
+}
+
+/* Primary controls: hide dev audio buttons in consumer stage, use calm matte monochrome CTA */
+body[data-ui-theme="companion"] #sampleAudioButton,
+body[data-ui-theme="companion"] .file-action,
+body[data-ui-theme="assistant"] #sampleAudioButton,
+body[data-ui-theme="assistant"] .file-action {
+  display: none !important;
+}
+
+body[data-ui-theme="companion"] .primary-controls,
+body[data-ui-theme="assistant"] .primary-controls {
+  justify-content: center;
+  padding: 10px 22px 14px;
+  gap: 10px;
+}
+
+body[data-ui-theme="companion"] .primary-action {
+  background: #f8fafc;
+  color: #090b10;
+  border: 1px solid #f8fafc;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  min-width: 148px;
+  min-height: 44px;
+  font-weight: 600;
+}
+body[data-ui-theme="companion"] .primary-action:hover:not(:disabled) {
+  background: #ffffff;
+  filter: none;
+}
+
+body[data-ui-theme="assistant"] .primary-action {
+  background: #111827;
+  color: #ffffff;
+  border: 1px solid #111827;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+  min-width: 148px;
+  min-height: 44px;
+  font-weight: 600;
+}
+body[data-ui-theme="assistant"] .primary-action:hover:not(:disabled) {
+  background: #1f2937;
+  filter: none;
+}
+
+body[data-ui-theme="companion"] .primary-controls button:not(.primary-action) {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+  min-height: 40px;
+  padding: 0 16px;
+}
+body[data-ui-theme="companion"] .primary-controls button:not(.primary-action):hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+body[data-ui-theme="assistant"] .primary-controls button:not(.primary-action) {
+  background: transparent;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  color: #475569;
+  min-height: 40px;
+  padding: 0 16px;
+}
+body[data-ui-theme="assistant"] .primary-controls button:not(.primary-action):hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.24);
+  color: #0f172a;
+}
+
+/* Quiet monochrome text send button */
+body[data-ui-theme="companion"] .text-turn-bar button {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  font-weight: 500;
+}
+body[data-ui-theme="companion"] .text-turn-bar button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+}
+body[data-ui-theme="assistant"] .text-turn-bar button {
+  background: #111827;
+  border: 1px solid #111827;
+  color: #ffffff;
+  font-weight: 500;
+}
+
+body[data-ui-theme="companion"] .stop-action,
+body[data-ui-theme="assistant"] .stop-action {
+  margin-left: 0;
+}
+
+@media (max-width: 680px) {
+  body[data-ui-theme="companion"] .persona-bar,
+  body[data-ui-theme="assistant"] .persona-bar {
+    justify-content: flex-start;
+  }
+}
+/* === ULTRA-CLEAN BUTTON & CHROME POLISH (v0.4.3) === */
+
+/* Slim 30px single-line persona pills (not tall circles) */
+body[data-ui-theme="companion"] .persona-chip,
+body[data-ui-theme="assistant"] .persona-chip {
+  min-height: 30px !important;
+  height: 30px;
+  padding: 0 13px !important;
+  line-height: 1;
+}
+
+/* Hide dev-only sample audio & file upload in consumer stages */
+body[data-ui-theme="companion"] #sampleButton,
+body[data-ui-theme="companion"] .file-action,
+body[data-ui-theme="assistant"] #sampleButton,
+body[data-ui-theme="assistant"] .file-action {
+  display: none !important;
+}
+
+/* Hide disabled Interrupt / Stop buttons when idle so consumer stage only shows 2 crisp actions */
+body[data-ui-theme="companion"] #interruptButton:disabled,
+body[data-ui-theme="companion"] #stopButton:disabled,
+body[data-ui-theme="assistant"] #interruptButton:disabled,
+body[data-ui-theme="assistant"] #stopButton:disabled {
+  display: none !important;
+}
+
+/* Monochrome mic icon inside primary CTA */
+body[data-ui-theme="companion"] .primary-action .mic-icon,
+body[data-ui-theme="assistant"] .primary-action .mic-icon {
+  color: currentColor;
+  stroke: currentColor;
+  fill: none;
+}
+
+/* Hide closed Developer Lab bar in consumer stages (toggled via top-right LAB button) */
+body[data-ui-theme="companion"] #developerLab:not([open]),
+body[data-ui-theme="assistant"] #developerLab:not([open]) {
+  display: none !important;
+}
+body[data-ui-theme="companion"] #developerLab[open] {
+  background: rgba(15, 20, 30, 0.92);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+body[data-ui-theme="companion"] #developerLab[open] summary {
+  background: transparent;
+  color: #e2e8f0;
+}
+
+/* Subtle history & footer note */
+body[data-ui-theme="companion"] .conversation-history:not([open]),
+body[data-ui-theme="assistant"] .conversation-history:not([open]) {
+  border-color: transparent;
+  background: transparent;
+}
+body[data-ui-theme="companion"] .privacy-note,
+body[data-ui-theme="assistant"] .privacy-note {
+  text-align: center;
+  opacity: 0.55;
+}
+
+/* Fix mobile text-turn send button width */
+@media (max-width: 680px) {
+  body[data-ui-theme="companion"] .text-turn-bar,
+  body[data-ui-theme="assistant"] .text-turn-bar {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  body[data-ui-theme="companion"] .text-turn-bar input,
+  body[data-ui-theme="assistant"] .text-turn-bar input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  body[data-ui-theme="companion"] .text-turn-bar button,
+  body[data-ui-theme="assistant"] .text-turn-bar button {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    padding: 0 16px;
+    white-space: nowrap;
+  }
+}

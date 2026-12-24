@@ -101,11 +101,11 @@ function drawCompanionHalo(ctx, w, h, t, level, vs) {
   const baseR = Math.min(w, h) * 0.365;
 
   const palettes = {
-    idle: ["rgba(245, 169, 98, 0.36)", "rgba(96, 189, 240, 0.22)", "rgba(255, 224, 178, 0.14)"],
-    listening: ["rgba(52, 211, 153, 0.52)", "rgba(56, 189, 248, 0.34)", "rgba(167, 243, 208, 0.18)"],
-    thinking: ["rgba(167, 139, 250, 0.52)", "rgba(251, 191, 36, 0.32)", "rgba(196, 181, 253, 0.18)"],
-    speaking: ["rgba(251, 146, 60, 0.62)", "rgba(244, 114, 182, 0.34)", "rgba(56, 189, 248, 0.24)"],
-    interrupted: ["rgba(248, 113, 113, 0.65)", "rgba(251, 146, 60, 0.35)", "rgba(254, 202, 202, 0.20)"],
+    idle: ["rgba(226, 232, 240, 0.16)", "rgba(148, 163, 184, 0.08)", "rgba(255, 255, 255, 0.04)"],
+    listening: ["rgba(186, 230, 253, 0.34)", "rgba(125, 211, 252, 0.18)", "rgba(224, 242, 254, 0.10)"],
+    thinking: ["rgba(203, 213, 225, 0.30)", "rgba(148, 163, 184, 0.16)", "rgba(241, 245, 249, 0.08)"],
+    speaking: ["rgba(253, 230, 196, 0.40)", "rgba(226, 232, 240, 0.20)", "rgba(255, 255, 255, 0.10)"],
+    interrupted: ["rgba(248, 113, 113, 0.36)", "rgba(226, 232, 240, 0.16)", "rgba(254, 202, 202, 0.08)"],
   };
   const pal = palettes[vs] || palettes.idle;
   const breathe = Math.sin(t * 1.45) * 4.5;
