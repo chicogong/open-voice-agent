@@ -185,5 +185,10 @@ export function createAudioCapture({
       fileSessionActive = Boolean(value);
     },
     isPumping: () => audioPumping,
+    getOutputLatencyMs: () => (
+      context && Number.isFinite(context.outputLatency) && context.outputLatency > 0
+        ? context.outputLatency * 1000
+        : 0
+    ),
   };
 }

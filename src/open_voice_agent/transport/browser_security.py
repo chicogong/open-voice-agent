@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 ALLOWED_BROWSER_ASSETS: dict[str, str] = {
     "app.js": "application/javascript",
+    "server-handlers.js": "application/javascript",
     "stage-engine.js": "application/javascript",
     "vision-client.js": "application/javascript",
     "audio-capture.js": "application/javascript",
