@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -273,7 +274,7 @@ class AgentSession:
         self._generation = 0
         self._active_turn_id: int | None = None
         self._active_turn_interruptible = True
-        self._queued_transcripts: list[tuple[str, Mapping[str, int] | None]] = []
+        self._queued_transcripts: deque[tuple[str, Mapping[str, int] | None]] = deque(maxlen=16)
         self._task: asyncio.Task[None] | None = None
         self._closed = False
         self._ready_emitted = False
@@ -538,6 +539,7 @@ class AgentSession:
         except Exception as error:
             self.controller.fail(resolved_round_id, stage="transport", error=str(error))
             self._active_turn_id = None
+            self._active_turn_interruptible = True
             raise
         self._task = asyncio.create_task(
             self._run(turn_id, generation, resolved_round_id, prompt),
@@ -966,7 +968,7 @@ class AgentSession:
             self._active_turn_id = None
             self._active_turn_interruptible = True
             if not self._closed and self._queued_transcripts:
-                queued = self._queued_transcripts[:]
+                queued = list(self._queued_transcripts)
                 self._queued_transcripts.clear()
                 merged_text = " ".join(item[0] for item in queued).strip()
                 milestones = queued[-1][1]

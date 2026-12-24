@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
@@ -40,9 +41,11 @@ class DynamicSilenceConfig:
         if not self.points:
             raise ValueError("points must not be empty")
         prev_ms = 0
-        for speech_ms, _percent in self.points:
+        for speech_ms, percent in self.points:
             if speech_ms <= prev_ms:
                 raise ValueError("speech_ms in points must be positive and strictly increasing")
+            if not math.isfinite(percent):
+                raise ValueError("percent in points must be finite")
             prev_ms = speech_ms
         if self.min_silence_ms < PCM_FRAME_MS:
             raise ValueError(f"min_silence_ms must be >= {PCM_FRAME_MS}")

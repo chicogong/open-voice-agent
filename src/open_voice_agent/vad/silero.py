@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from open_voice_agent.vad.frame import PCM_SAMPLE_RATE, PCM_SAMPLES_PER_FRAME, PcmFrame
 
-_SESSION_CACHE: dict[tuple[int, str], Any] = {}
+_SESSION_CACHE: dict[tuple[Any, str], Any] = {}
 _SESSION_CACHE_LOCK = threading.Lock()
 
 
@@ -26,7 +26,7 @@ def _create_onnx_session(ort: Any, model_path: Path) -> Any:
 def _get_or_create_session(ort: Any, model_path: Path, *, use_session_cache: bool = True) -> Any:
     if not use_session_cache:
         return _create_onnx_session(ort, model_path)
-    cache_key = (id(ort.InferenceSession), str(model_path.resolve()))
+    cache_key = (ort.InferenceSession, str(model_path.resolve()))
     with _SESSION_CACHE_LOCK:
         cached = _SESSION_CACHE.get(cache_key)
         if cached is not None:

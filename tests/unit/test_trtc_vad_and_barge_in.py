@@ -214,3 +214,32 @@ def test_non_interruptible_turn_protects_barge_in_and_queues_transcript() -> Non
         await session.close()
 
     asyncio.run(_run())
+
+
+def test_dynamic_silence_rejects_non_finite_percent() -> None:
+    with pytest.raises(ValueError, match="finite"):
+        DynamicSilenceConfig(points=((1000, float("nan")),))
+    with pytest.raises(ValueError, match="finite"):
+        DynamicSilenceConfig(points=((1000, float("inf")),))
+
+
+def test_non_interruptible_queue_is_bounded_and_resets_on_close() -> None:
+    async def _run() -> None:
+        events: list[SessionEvent] = []
+        llm = _SlowGateLlm()
+        session = AgentSession(session_id="test-bounded", llm=llm, emit=events.append)
+
+        await session.start_turn("protected intro", interruptible=False)
+        await asyncio.sleep(0.01)
+        for idx in range(20):
+            await session.start_turn(f"msg-{idx}", queue_if_protected=True)
+
+        assert len(session.queued_transcripts) == 16
+        assert session.queued_transcripts[0] == "msg-4"
+        assert session.queued_transcripts[-1] == "msg-19"
+
+        await session.close()
+        assert session.queued_transcripts == ()
+        assert session.is_turn_interruptible is True
+
+    asyncio.run(_run())
