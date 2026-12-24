@@ -104,3 +104,13 @@ def test_browser_javascript_no_inner_html() -> None:
             assert "innerHTML" not in line, (
                 f"Disallowed innerHTML in {name}:{lineno}: {line.strip()}"
             )
+
+
+def test_browser_app_js_uses_audio_capture_context_accessors() -> None:
+    import re
+
+    app_source = browser_asset("app.js")
+    capture_source = browser_asset("audio-capture.js")
+    assert re.search(r"\bcontext\b", app_source) is None, "app.js must not reference undeclared bare 'context'"
+    assert "getContext:" in capture_source
+    assert "ensureContext:" in capture_source

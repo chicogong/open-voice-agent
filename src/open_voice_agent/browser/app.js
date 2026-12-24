@@ -232,7 +232,7 @@ const vision = createVisionClient({
 });
 
 const audioPlayer = createAudioPlayer({
-  getContext: () => context,
+  getContext: () => audioCapture.getContext(),
   isConnected: () => socket?.readyState === WebSocket.OPEN,
   sendJson: (payload) => socket?.send(JSON.stringify(payload)),
   isTurnLlmFinal: () => turnLlmFinal,
@@ -261,8 +261,7 @@ async function sendTextTurn(rawText) {
   if (!text) return;
   setError();
   try {
-    if (!context || context.state === "closed") context = new AudioContext();
-    if (context.state !== "running") await context.resume().catch(() => {});
+    await audioCapture.ensureContext();
     if (socket?.readyState !== WebSocket.OPEN) {
       audioCapture.setFileSessionActive(true);
       await connectSession(16000);

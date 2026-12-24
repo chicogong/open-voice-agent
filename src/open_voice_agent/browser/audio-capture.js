@@ -179,6 +179,12 @@ export function createAudioCapture({
     stopTracksSync,
     stopAll,
     isMicActive: () => Boolean(stream),
+    getContext: () => context,
+    ensureContext: async () => {
+      if (!context || context.state === "closed") context = new AudioContext();
+      if (context.state !== "running") await context.resume().catch(() => {});
+      return context;
+    },
     hasActiveContext: () => Boolean(stream || context),
     isFileSessionActive: () => fileSessionActive,
     setFileSessionActive: (value) => {
