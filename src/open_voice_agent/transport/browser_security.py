@@ -11,6 +11,7 @@ ALLOWED_BROWSER_ASSETS: dict[str, str] = {
     "app.js": "application/javascript",
     "stage-engine.js": "application/javascript",
     "vision-client.js": "application/javascript",
+    "audio-capture.js": "application/javascript",
     "audio-player.js": "application/javascript",
     "audio-worklet.js": "application/javascript",
     "styles.css": "text/css",

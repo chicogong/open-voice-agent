@@ -1,3 +1,4 @@
+import { createAudioCapture } from "./audio-capture.js";
 import { createAudioPlayer } from "./audio-player.js";
 import { createVisionClient } from "./vision-client.js";
 
@@ -192,15 +193,8 @@ if (demoMode && elements.demoNotice) {
   elements.inputMode.textContent = "Mock 演示模式 · 固定转写与合成音 · 不调用真实 Provider";
 }
 
-let stream;
-let context;
-let capture;
-let mute;
 let socket;
 let stopping = false;
-let inputGeneration = 0;
-let fileSessionActive = false;
-let audioPumping = false;
 let bargeInTotal = 0;
 let turnLlmFinal = true;
 let turnHasAudio = false;
@@ -269,7 +263,7 @@ async function sendTextTurn(rawText) {
     if (!context || context.state === "closed") context = new AudioContext();
     if (context.state !== "running") await context.resume().catch(() => {});
     if (socket?.readyState !== WebSocket.OPEN) {
-      fileSessionActive = true;
+      audioCapture.setFileSessionActive(true);
       await connectSession(16000);
     }
     if (vision.isSharing()) vision.captureNow(true);
@@ -475,7 +469,7 @@ async function loadPersonas() {
     if (!Array.isArray(payload.personas) || payload.personas.length === 0) return;
     personas = payload.personas;
     if (elements.personaBar) {
-      elements.personaBar.innerHTML = "";
+      elements.personaBar.replaceChildren();
       personas.forEach((persona) => {
         const button = document.createElement("button");
         button.type = "button";
@@ -509,8 +503,9 @@ function resetMetrics() {
 
 function refreshInputControls() {
   const connected = socket?.readyState === WebSocket.OPEN;
-  const canInject = fileSessionActive && connected && !audioPumping && !stopping;
-  elements.start.disabled = Boolean(stream || fileSessionActive || connected);
+  const fileActive = audioCapture.isFileSessionActive();
+  const canInject = fileActive && connected && !audioCapture.isPumping() && !stopping;
+  elements.start.disabled = Boolean(audioCapture.isMicActive() || fileActive || connected);
   elements.sample.disabled = connected ? !canInject : false;
   elements.audioInput.disabled = connected ? !canInject : false;
   elements.stop.disabled = !connected || stopping;
@@ -525,7 +520,7 @@ function markPlaybackCompleted() {
     elements.conversationTitle.textContent = `正在和 ${activePersona.name} 对话`;
   }
   if (!demoMode && socket?.readyState === WebSocket.OPEN) {
-    elements.inputMode.textContent = fileSessionActive
+    elements.inputMode.textContent = audioCapture.isFileSessionActive()
       ? "本轮回答已完成 · 点击“用示例音频测试”继续追问，或点击“结束”关闭会话"
       : "麦克风持续监听中 · 可随时继续提问或打断";
   }
@@ -692,7 +687,7 @@ const SERVER_HANDLERS = {
     elements.liveAssistant.textContent = message.llm.enabled
       ? timeAwareGreeting(activePersona)
       : "使用 --llm 启动服务后，回答会逐字出现在这里。";
-    if (capture && mute) capture.connect(mute).connect(context.destination);
+    audioCapture.activateMicGraph();
   },
 
   persona_updated(message) {
@@ -933,6 +928,7 @@ function handleServerMessage(message) {
 
 function connectSession(sampleRate) {
   return new Promise((resolve, reject) => {
+    let settled = false;
     const protocol = location.protocol === "https:" ? "wss" : "ws";
     socket = new WebSocket(`${protocol}://${location.host}/ws/vad`);
     socket.addEventListener("open", () => {
@@ -948,155 +944,65 @@ function connectSession(sampleRate) {
     socket.addEventListener("message", (event) => {
       const message = JSON.parse(event.data);
       handleServerMessage(message);
-      if (message.type === "ready") {
+      if (message.type === "ready" && !settled) {
+        settled = true;
         if (vision.isSharing()) vision.captureNow(true);
         resolve();
       }
     });
     socket.addEventListener("close", () => {
-      if (!stopping && (stream || context)) cleanup("连接已断开");
+      if (!settled) {
+        settled = true;
+        reject(new Error("本地语音服务在就绪前关闭了连接。"));
+      }
+      if (!stopping && audioCapture.hasActiveContext()) cleanup("连接已断开");
     });
     socket.addEventListener("error", () => {
       const error = new Error("无法连接本地语音服务。请确认服务仍在运行。");
       setError(error.message);
-      reject(error);
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
     });
   });
 }
 
-async function startListening() {
-  setError();
-  resetMetrics();
-  setConnection("请求麦克风权限");
-  setVoiceState("listening", "等待麦克风");
-  elements.inputMode.textContent = demoMode
-    ? "Mock 麦克风输入 · 仅验证交互链路，不代表真实识别效果"
-    : "麦克风模式 · 不保存原始音频";
-  elements.start.disabled = true;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-    context = new AudioContext();
-    await context.audioWorklet.addModule("/assets/audio-worklet.js");
-    await context.resume();
-    const source = context.createMediaStreamSource(stream);
-    capture = new AudioWorkletNode(context, "pcm-capture");
-    mute = context.createGain();
-    mute.gain.value = 0;
-    capture.port.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) consumePcm(event.data);
-      else if (event.data?.type === "stopped" && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "stop" }));
-    };
-    source.connect(capture);
-    await connectSession(context.sampleRate);
-  } catch (error) {
-    cleanup("未连接");
-    setError(error instanceof Error ? error.message : "无法启动麦克风");
-  }
-}
-
-function monoSamples(audioBuffer) {
-  const output = new Float32Array(audioBuffer.length);
-  for (let channel = 0; channel < audioBuffer.numberOfChannels; channel += 1) {
-    const source = audioBuffer.getChannelData(channel);
-    for (let index = 0; index < source.length; index += 1) output[index] += source[index] / audioBuffer.numberOfChannels;
-  }
-  return output;
-}
-
-async function pumpAudio(samples, sampleRate, generation) {
-  const frameLength = Math.max(1, Math.round(sampleRate * 0.032));
-  const silenceFrames = Math.ceil(0.8 / 0.032);
-  for (let offset = 0; offset < samples.length + frameLength * silenceFrames; offset += frameLength) {
-    if (generation !== inputGeneration || socket?.readyState !== WebSocket.OPEN) {
-      audioPumping = false;
-      refreshInputControls();
-      return;
-    }
-    const pcm = new Int16Array(frameLength);
-    for (let index = 0; index < frameLength; index += 1) {
-      const sample = samples[offset + index] || 0;
-      pcm[index] = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
-    }
-    consumePcm(pcm.buffer);
-    await new Promise((resolve) => window.setTimeout(resolve, 32));
-  }
-  elements.inputMode.textContent = "测试音频已送入 · 等待本地回答";
-  setVoiceState("thinking", "正在理解测试音频");
-  audioPumping = false;
-  refreshInputControls();
-}
-
-async function startAudioTest(file, label) {
-  if (audioPumping) {
-    setError("上一段测试音频仍在输入，请稍后再试。");
-    return;
-  }
-  setError();
-  if (!fileSessionActive) resetMetrics();
-  setConnection(fileSessionActive ? "继续输入音频" : "正在读取音频", fileSessionActive);
-  setVoiceState("thinking", "准备测试音频");
-  elements.inputMode.textContent = `${label} · 真实 4 模型推理验证`;
-  audioPumping = true;
-  refreshInputControls();
-  try {
-    if (file.size > 20 * 1024 * 1024) throw new Error("请选择 20 MB 以内的音频文件。");
-    if (!context || context.state === "closed") context = new AudioContext();
-    if (context.state !== "running") await context.resume();
-    const decoded = await context.decodeAudioData(await file.arrayBuffer());
-    if (decoded.duration > 60) throw new Error("请选择 60 秒以内的音频文件。");
-    const generation = ++inputGeneration;
-    if (socket?.readyState !== WebSocket.OPEN) {
-      fileSessionActive = true;
-      await connectSession(decoded.sampleRate);
-    }
-    void pumpAudio(monoSamples(decoded), decoded.sampleRate, generation);
-  } catch (error) {
-    audioPumping = false;
-    if (!socket || socket.readyState !== WebSocket.OPEN) await cleanup("准备就绪");
-    else refreshInputControls();
-    setError(error instanceof Error ? error.message : "无法读取这段音频");
-  }
-}
-
-async function playSample() {
-  try {
-    const response = await fetch("/assets/sample-question.wav");
-    if (!response.ok) throw new Error("示例音频暂不可用。");
-    const blob = await response.blob();
-    await startAudioTest(new File([blob], "sample-question.wav", { type: "audio/wav" }), "内置示例问题");
-  } catch (error) {
-    setError(error instanceof Error ? error.message : "示例音频暂不可用。");
-  }
-}
+const audioCapture = createAudioCapture({
+  elements,
+  onPcm: consumePcm,
+  onWorkletStopped: () => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "stop" }));
+  },
+  isSocketOpen: () => socket?.readyState === WebSocket.OPEN,
+  connectSession,
+  isDemoMode: () => demoMode,
+  resetMetrics,
+  refreshInputControls,
+  setConnection,
+  setVoiceState,
+  setError,
+  cleanup,
+});
 
 function stopListening() {
   if (!socket || stopping) return;
   stopping = true;
   elements.stop.disabled = true;
   setConnection("正在收尾");
-  if (capture) capture.port.postMessage({ type: "stop" });
-  else if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "stop" }));
+  if (!audioCapture.requestWorkletStop() && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "stop" }));
+  }
 }
 
 async function cleanup(label) {
-  inputGeneration += 1;
   turnLlmFinal = true;
   turnHasAudio = false;
   audioPlayer.cancelAll();
   const wasSharing = vision.stop({ notify: false });
-  stream?.getTracks().forEach((track) => track.stop());
-  capture?.disconnect();
-  if (context && context.state !== "closed") await context.close();
-  stream = undefined;
-  context = undefined;
-  capture = undefined;
-  mute = undefined;
+  await audioCapture.stopAll();
   socket = undefined;
   stopping = false;
-  fileSessionActive = false;
-  audioPumping = false;
   setConnection(label);
   setVoiceState("idle", "安静等待");
   if (elements.liveAssistant && label === "已停止") {
@@ -1115,8 +1021,8 @@ async function cleanup(label) {
   refreshInputControls();
 }
 
-elements.start.addEventListener("click", startListening);
-elements.sample.addEventListener("click", playSample);
+elements.start.addEventListener("click", () => void audioCapture.startMic());
+elements.sample.addEventListener("click", () => void audioCapture.playSample());
 elements.screenShare?.addEventListener("click", () => vision.toggle());
 elements.visionStop?.addEventListener("click", () => vision.stop({ notify: true }));
 elements.visionDetailSelect?.addEventListener("change", (event) => {
@@ -1133,7 +1039,7 @@ elements.quickPromptChips?.forEach((chip) => {
 });
 elements.audioInput.addEventListener("change", () => {
   const file = elements.audioInput.files?.[0];
-  if (file) void startAudioTest(file, `音频测试 · ${file.name}`);
+  if (file) void audioCapture.startAudioTest(file, `音频测试 · ${file.name}`);
   elements.audioInput.value = "";
 });
 elements.stop.addEventListener("click", stopListening);
@@ -1147,12 +1053,15 @@ window.addEventListener("keydown", (event) => {
   }
 });
 elements.clear.addEventListener("click", () => {
-  elements.events.innerHTML = '<li class="empty-event">开始对话后，事件会出现在这里。</li>';
+  const emptyItem = document.createElement("li");
+  emptyItem.className = "empty-event";
+  emptyItem.textContent = "开始对话后，事件会出现在这里。";
+  elements.events.replaceChildren(emptyItem);
 });
 window.addEventListener("beforeunload", () => {
   vision.stop({ notify: false });
   audioPlayer.cancelAll();
-  stream?.getTracks().forEach((track) => track.stop());
+  audioCapture.stopTracksSync();
 });
 
 initUiTheme();

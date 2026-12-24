@@ -95,12 +95,12 @@ def test_browser_javascript_syntax_guardrail() -> None:
         assert result.returncode == 0, f"JS syntax check failed for {name}: {result.stderr}"
 
 
-def test_browser_javascript_no_interpolated_inner_html() -> None:
+def test_browser_javascript_no_inner_html() -> None:
     for name in ALLOWED_BROWSER_ASSETS:
         if not name.endswith(".js"):
             continue
         source = browser_asset(name)
         for lineno, line in enumerate(source.splitlines(), start=1):
-            assert not ("innerHTML" in line and "${" in line), (
-                f"Unsafe interpolated innerHTML in {name}:{lineno}: {line.strip()}"
+            assert "innerHTML" not in line, (
+                f"Disallowed innerHTML in {name}:{lineno}: {line.strip()}"
             )

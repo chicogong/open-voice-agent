@@ -190,6 +190,9 @@ def test_aiohttp_server_serves_assets_and_streams_websocket() -> None:
                     assert "default-src 'self'" in response.headers["Content-Security-Policy"]
                 async with client.get(f"http://127.0.0.1:{port}/assets/app.js") as response:
                     assert response.status == 200
+                    assert "createAudioCapture" in await response.text()
+                async with client.get(f"http://127.0.0.1:{port}/assets/audio-capture.js") as response:
+                    assert response.status == 200
                     assert "getUserMedia" in await response.text()
                 async with client.get(f"http://127.0.0.1:{port}/assets/sample-question.wav") as response:
                     assert response.status == 200

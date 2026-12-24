@@ -103,60 +103,126 @@ class BrowserWsContext:
     target_lang: str
 
 
-async def handle_browser_websocket(request: Any, ctx: BrowserWsContext) -> Any:
-    """Handle a single full-duplex browser voice WebSocket session."""
-    from aiohttp import WSMsgType, web
+class BrowserWsSession:
+    """Stateful per-connection controller bridging browser WebSocket frames and AgentSession."""
 
-    if not is_valid_ws_origin(request.headers.get("Origin"), request.host):
-        raise web.HTTPForbidden(text="WebSocket origin must match the diagnostics server")
-    socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_WS_MESSAGE_BYTES)
-    await socket.prepare(request)
-    # Keep persona and screen-vision buffers isolated per socket. Share the
-    # underlying inference engines and their application-owned lifecycle.
-    frame_buffer = LatestFrameBuffer(max_frames=4, max_age_ms=30_000)
-    session_llm = copy(ctx.llm_provider) if hasattr(ctx.llm_provider, "system_prompt") else ctx.llm_provider
-    vision_attached = isinstance(session_llm, OpenAICompatibleLlm)
-    if isinstance(session_llm, OpenAICompatibleLlm):
-        session_llm.set_image_supplier(lambda: frame_buffer.latest(2))
-    session_tts = (
-        copy(ctx.tts_provider)
-        if hasattr(ctx.tts_provider, "speaker_id") or hasattr(ctx.tts_provider, "speed")
-        else ctx.tts_provider
+    __slots__ = (
+        "_active_mode",
+        "_agent_session",
+        "_ctx",
+        "_deferred_barge_in_frames",
+        "_frame_buffer",
+        "_pre_translate_task",
+        "_send_lock",
+        "_session_llm",
+        "_session_tts",
+        "_socket",
+        "_speech_end_ns",
+        "_speech_start_ns",
+        "_text_turn_seq",
+        "_translator",
+        "_vad_session",
+        "_vision_attached",
     )
-    session = BrowserVadSession(
-        ctx.model_factory,
-        asr_enabled=ctx.asr_provider is not None,
-        llm_enabled=session_llm is not None,
-        tts_enabled=session_tts is not None,
-        knowledge_enabled=ctx.knowledge is not None,
-        memory_enabled=ctx.memory is not None,
-        tool_names=tuple(t.name for t in ctx.active_tools),
-        vad_profile=ctx.vad_profile,
-        mode=ctx.mode,
-    )
-    active_mode = ctx.mode
-    translator = (
-        SimultaneousTranslator(session_llm, source_lang=ctx.source_lang, target_lang=ctx.target_lang)
-        if session_llm is not None
-        else None
-    )
-    pre_translate_task: asyncio.Task[None] | None = None
-    send_lock = asyncio.Lock()
-    speech_start_ns: int | None = None
-    speech_end_ns: int | None = None
 
-    async def emit(message: BrowserServerMessage) -> None:
-        async with send_lock:
-            if not socket.closed:
-                await socket.send_json(message.as_dict())
+    def __init__(self, socket: Any, ctx: BrowserWsContext) -> None:
+        self._socket = socket
+        self._ctx = ctx
+        self._send_lock = asyncio.Lock()
+        self._frame_buffer = LatestFrameBuffer(max_frames=4, max_age_ms=30_000)
 
-    async def emit_session(event: SessionEvent) -> None:
+        # Keep persona and screen-vision buffers isolated per socket while sharing
+        # the underlying inference engines and their application-owned lifecycle.
+        self._session_llm = (
+            copy(ctx.llm_provider) if hasattr(ctx.llm_provider, "system_prompt") else ctx.llm_provider
+        )
+        self._vision_attached = isinstance(self._session_llm, OpenAICompatibleLlm)
+        if isinstance(self._session_llm, OpenAICompatibleLlm):
+            self._session_llm.set_image_supplier(lambda: self._frame_buffer.latest(2))
+
+        self._session_tts = (
+            copy(ctx.tts_provider)
+            if hasattr(ctx.tts_provider, "speaker_id") or hasattr(ctx.tts_provider, "speed")
+            else ctx.tts_provider
+        )
+        self._vad_session = BrowserVadSession(
+            ctx.model_factory,
+            asr_enabled=ctx.asr_provider is not None,
+            llm_enabled=self._session_llm is not None,
+            tts_enabled=self._session_tts is not None,
+            knowledge_enabled=ctx.knowledge is not None,
+            memory_enabled=ctx.memory is not None,
+            tool_names=tuple(t.name for t in ctx.active_tools),
+            vad_profile=ctx.vad_profile,
+            mode=ctx.mode,
+        )
+        self._active_mode = ctx.mode
+        self._translator = (
+            SimultaneousTranslator(
+                self._session_llm,
+                source_lang=ctx.source_lang,
+                target_lang=ctx.target_lang,
+            )
+            if self._session_llm is not None
+            else None
+        )
+        self._pre_translate_task: asyncio.Task[None] | None = None
+        self._speech_start_ns: int | None = None
+        self._speech_end_ns: int | None = None
+        self._text_turn_seq = count(1)
+        self._deferred_barge_in_frames: list[PcmFrame] | None = None
+
+        socket_tools = list(ctx.active_tools)
+        if self._vision_attached and not any(t.name == "highlight_screen_element" for t in socket_tools):
+            socket_tools.append(build_screen_point_tool(self._emit_screen_highlight))
+
+        self._agent_session = (
+            AgentSession.from_config(
+                AgentSessionConfig(
+                    session_id=f"browser-{next(ctx.session_ids)}",
+                    # This direct user-facing transport already exposes these
+                    # values in WebSocket v1 and opts in explicitly.
+                    event_privacy=SessionEventPrivacy(
+                        include_played_text=True,
+                        include_provider_error_message=True,
+                    ),
+                    turn_policy=ctx.turn_policy,
+                ),
+                AgentProviders(
+                    asr=ctx.asr_provider,
+                    llm=self._session_llm,
+                    tts=self._session_tts,
+                ),
+                emit=self._emit_session,
+                emit_audio=self._emit_audio if self._session_tts is not None else None,
+                provider_lifecycle=ctx.provider_lifecycle,
+                round_id_factory=lambda turn_id: f"browser-turn-{turn_id}",
+                turn_engine=ctx.turn_engine_factory() if ctx.turn_engine_factory is not None else None,
+                tools=tuple(socket_tools),
+                knowledge=ctx.knowledge,
+                memory=ctx.memory,
+            )
+            if ctx.asr_provider is not None or self._session_llm is not None
+            else None
+        )
+
+    # ── Wire emitters ────────────────────────────────────────────────────
+
+    async def _send_json(self, payload: dict[str, Any]) -> None:
+        async with self._send_lock:
+            if not self._socket.closed:
+                await self._socket.send_json(payload)
+
+    async def _emit(self, message: BrowserServerMessage) -> None:
+        await self._send_json(message.as_dict())
+
+    async def _emit_session(self, event: SessionEvent) -> None:
         message = session_event_to_browser_message(event)
         if message is not None:
-            await emit(message)
+            await self._emit(message)
 
-    async def emit_audio(frame: AudioFrame) -> None:
-        await emit(
+    async def _emit_audio(self, frame: AudioFrame) -> None:
+        await self._emit(
             AudioFrameMessage(
                 turn_id=int(str(frame.round_id).removeprefix("browser-turn-")),
                 frame_id=frame.frame_id,
@@ -169,85 +235,134 @@ async def handle_browser_websocket(request: Any, ctx: BrowserWsContext) -> Any:
             )
         )
 
-    async def reject_protocol(error: BrowserProtocolError, *, close_code: int = 1003) -> None:
-        await emit(
+    async def _emit_screen_highlight(self, point: ScreenPoint) -> None:
+        await self._send_json(
+            {
+                "type": "screen_highlight",
+                "x": point.x,
+                "y": point.y,
+                "label": point.label,
+            }
+        )
+
+    async def _emit_vision_status(self, **extra: Any) -> None:
+        await self._send_json(
+            {
+                "type": "vision_status",
+                **self._frame_buffer.status(attached_to_llm=self._vision_attached),
+                **extra,
+            }
+        )
+
+    async def _reject_protocol(self, error: BrowserProtocolError, *, close_code: int = 1003) -> None:
+        await self._emit(
             ErrorMessage(
                 code=error.code,
                 message=str(error),
                 supported_versions=error.supported_versions,
             )
         )
-        await socket.close(code=close_code, message=b"invalid protocol message")
+        await self._socket.close(code=close_code, message=b"invalid protocol message")
 
-    async def reject_provider(error: SessionProviderError) -> None:
-        await emit(ErrorMessage(stage=error.stage.value, message=str(error)))
-        await socket.close(code=1011, message=b"provider failure")
+    async def _reject_provider(self, error: SessionProviderError) -> None:
+        await self._emit(ErrorMessage(stage=error.stage.value, message=str(error)))
+        await self._socket.close(code=1011, message=b"provider failure")
 
-    text_turn_seq = count(1)
+    # ── Persona & interpreter helpers ────────────────────────────────────
 
-    async def emit_screen_highlight(point: ScreenPoint) -> None:
-        async with send_lock:
-            if not socket.closed:
-                await socket.send_json(
-                    {
-                        "type": "screen_highlight",
-                        "x": point.x,
-                        "y": point.y,
-                        "label": point.label,
-                    }
-                )
+    def _apply_persona(self, persona_id: str, *, clear_history: bool = False) -> VoicePersona:
+        persona = get_persona(persona_id)
+        if self._session_llm is not None and hasattr(self._session_llm, "system_prompt"):
+            self._session_llm.system_prompt = persona.system_prompt
+        if self._session_tts is not None:
+            if hasattr(self._session_tts, "speaker_id"):
+                max_speakers = getattr(self._session_tts, "num_speakers", None)
+                if max_speakers is None or persona.tts_speaker < max_speakers:
+                    self._session_tts.speaker_id = persona.tts_speaker
+            if hasattr(self._session_tts, "speed"):
+                self._session_tts.speed = persona.tts_speed
+        if clear_history and self._agent_session is not None:
+            self._agent_session.clear_history()
+        return persona
 
-    socket_tools = list(ctx.active_tools)
-    if vision_attached and not any(t.name == "highlight_screen_element" for t in socket_tools):
-        socket_tools.append(build_screen_point_tool(emit_screen_highlight))
-
-    agent_session = (
-        AgentSession.from_config(
-            AgentSessionConfig(
-                session_id=f"browser-{next(ctx.session_ids)}",
-                # This direct user-facing transport already exposes these
-                # values in WebSocket v1 and opts in explicitly.
-                event_privacy=SessionEventPrivacy(
-                    include_played_text=True,
-                    include_provider_error_message=True,
-                ),
-                turn_policy=ctx.turn_policy,
-            ),
-            AgentProviders(
-                asr=ctx.asr_provider,
-                llm=session_llm,
-                tts=session_tts,
-            ),
-            emit=emit_session,
-            emit_audio=emit_audio if session_tts is not None else None,
-            provider_lifecycle=ctx.provider_lifecycle,
-            round_id_factory=lambda turn_id: f"browser-turn-{turn_id}",
-            turn_engine=ctx.turn_engine_factory() if ctx.turn_engine_factory is not None else None,
-            tools=tuple(socket_tools),
-            knowledge=ctx.knowledge,
-            memory=ctx.memory,
-        )
-        if ctx.asr_provider is not None or session_llm is not None
-        else None
-    )
-    deferred_barge_in_frames: list[PcmFrame] | None = None
-
-    async def cancel_pre_translate() -> None:
-        nonlocal pre_translate_task
-        if pre_translate_task is not None and not pre_translate_task.done():
-            pre_translate_task.cancel()
+    async def _cancel_pre_translate(self) -> None:
+        task = self._pre_translate_task
+        if task is not None and not task.done():
+            task.cancel()
             with suppress(BaseException):
-                await pre_translate_task
-        pre_translate_task = None
+                await task
+        self._pre_translate_task = None
 
-    async def emit_transcript(
+    async def _synthesize_translation(self, text: str, utterance_id: int) -> None:
+        tts = self._session_tts
+        if tts is None or not text.strip():
+            return
+        round_id = f"browser-turn-{utterance_id}"
+        if isinstance(tts, StreamingInputTTSProvider):
+            tts_stream = await tts.open_stream(round_id=round_id)
+            try:
+                await tts_stream.send_text(text)
+                await tts_stream.flush()
+                async for frame in tts_stream.frames():
+                    await self._emit_audio(frame)
+            finally:
+                await tts_stream.aclose()
+        else:
+            async for frame in tts.synthesize(text, round_id=round_id):
+                await self._emit_audio(frame)
+
+    async def _emit_interpreter_transcript(self, transcript: SessionTranscript) -> None:
+        assert self._translator is not None
+        translator = self._translator
+        if not transcript.is_final:
+            await self._cancel_pre_translate()
+
+            async def _run_pre() -> None:
+                upd = await translator.pre_translate(transcript.text)
+                if upd is not None:
+                    await self._emit(
+                        TranslationMessage(
+                            utterance_id=transcript.utterance_id,
+                            source_lang=upd.source_lang,
+                            target_lang=upd.target_lang,
+                            source_text=upd.source_text,
+                            translated_text=upd.translated_text,
+                            is_final=False,
+                            is_pre_translation=True,
+                            latency_ms=upd.latency_ms,
+                        )
+                    )
+
+            self._pre_translate_task = asyncio.create_task(_run_pre())
+            return
+
+        await self._cancel_pre_translate()
+        committed = await translator.commit_and_translate(transcript.text, force_final=True)
+        for upd in committed:
+            await self._emit(
+                TranslationMessage(
+                    utterance_id=transcript.utterance_id,
+                    source_lang=upd.source_lang,
+                    target_lang=upd.target_lang,
+                    source_text=upd.source_text,
+                    translated_text=upd.translated_text,
+                    is_final=True,
+                    is_pre_translation=False,
+                    latency_ms=upd.latency_ms,
+                )
+            )
+            await self._synthesize_translation(upd.translated_text, transcript.utterance_id)
+        self._speech_start_ns = None
+        self._speech_end_ns = None
+
+    async def _emit_transcript(
+        self,
         transcript: SessionTranscript,
         *,
         at_ms: int,
         observed_ns: int,
     ) -> None:
-        nonlocal speech_start_ns, speech_end_ns, pre_translate_task
-        await emit(
+        await self._emit(
             TranscriptMessage(
                 utterance_id=transcript.utterance_id,
                 text=transcript.text,
@@ -255,345 +370,292 @@ async def handle_browser_websocket(request: Any, ctx: BrowserWsContext) -> Any:
                 at_ms=at_ms,
             )
         )
-        if active_mode == "interpreter" and translator is not None and transcript.text.strip():
-            if not transcript.is_final:
-                await cancel_pre_translate()
-
-                async def _run_pre() -> None:
-                    upd = await translator.pre_translate(transcript.text)
-                    if upd is not None:
-                        await emit(
-                            TranslationMessage(
-                                utterance_id=transcript.utterance_id,
-                                source_lang=upd.source_lang,
-                                target_lang=upd.target_lang,
-                                source_text=upd.source_text,
-                                translated_text=upd.translated_text,
-                                is_final=False,
-                                is_pre_translation=True,
-                                latency_ms=upd.latency_ms,
-                            )
-                        )
-
-                pre_translate_task = asyncio.create_task(_run_pre())
-                return
-            await cancel_pre_translate()
-            committed = await translator.commit_and_translate(transcript.text, force_final=True)
-            for upd in committed:
-                await emit(
-                    TranslationMessage(
-                        utterance_id=transcript.utterance_id,
-                        source_lang=upd.source_lang,
-                        target_lang=upd.target_lang,
-                        source_text=upd.source_text,
-                        translated_text=upd.translated_text,
-                        is_final=True,
-                        is_pre_translation=False,
-                        latency_ms=upd.latency_ms,
-                    )
-                )
-                if session_tts is not None and upd.translated_text.strip():
-                    round_id = f"browser-turn-{transcript.utterance_id}"
-                    if isinstance(session_tts, StreamingInputTTSProvider):
-                        tts_stream = await session_tts.open_stream(round_id=round_id)
-                        try:
-                            await tts_stream.send_text(upd.translated_text)
-                            await tts_stream.flush()
-                            async for frame in tts_stream.frames():
-                                await emit_audio(frame)
-                        finally:
-                            await tts_stream.aclose()
-                    else:
-                        async for frame in session_tts.synthesize(upd.translated_text, round_id=round_id):
-                            await emit_audio(frame)
-            speech_start_ns = None
-            speech_end_ns = None
+        if self._active_mode == "interpreter" and self._translator is not None and transcript.text.strip():
+            await self._emit_interpreter_transcript(transcript)
             return
         if (
-            agent_session is not None
-            and session_llm is not None
+            self._agent_session is not None
+            and self._session_llm is not None
             and transcript.is_final
             and transcript.text.strip()
         ):
             initial = {
-                "speech_start": speech_start_ns or observed_ns,
-                "speech_end": speech_end_ns or observed_ns,
+                "speech_start": self._speech_start_ns or observed_ns,
+                "speech_end": self._speech_end_ns or observed_ns,
                 "asr_final": observed_ns,
             }
-            await agent_session.start_turn(
+            await self._agent_session.start_turn(
                 transcript.text,
                 initial_milestones=initial,
             )
-            speech_start_ns = None
-            speech_end_ns = None
+            self._speech_start_ns = None
+            self._speech_end_ns = None
 
-    async def send_responses(responses: list[BrowserOutput]) -> None:
-        nonlocal speech_start_ns, speech_end_ns, deferred_barge_in_frames
+    # ── VAD action handlers ──────────────────────────────────────────────
+
+    async def _handle_speech_start(self, action: SpeechStartAction) -> None:
+        self._speech_start_ns = action.observed_ns
+        self._speech_end_ns = None
+        agent = self._agent_session
+        if agent is None:
+            await self._emit(action.message)
+            return
+        if self._ctx.turn_engine_factory is not None and agent.is_assistant_speaking:
+            snr_db = action.message.energy_dbfs - action.message.noise_floor_dbfs
+            echo_likely = action.message.probability < 0.72 or snr_db < 14.0
+            directive = await agent.evaluate_turn(
+                now_ms=action.at_ms,
+                speech_active=True,
+                echo_likely=echo_likely,
+            )
+            if directive.action is not TurnAction.INTERRUPT:
+                self._deferred_barge_in_frames = list(action.pre_roll)
+                await self._emit(action.message)
+                return
+        self._deferred_barge_in_frames = None
+        result = await agent.start_utterance(action.pre_roll)
+        # Preserve v1 cancellation-before-speech-start wire order.
+        # Provider cancellation has already completed; this is
+        # only a transport delivery barrier.
+        await agent.wait_event_sink_idle()
+        await self._emit(action.message)
+        for transcript_update in result.transcripts:
+            await self._emit_transcript(
+                transcript_update,
+                at_ms=action.at_ms,
+                observed_ns=action.observed_ns,
+            )
+
+    async def _handle_speech_frame(self, action: SpeechFrameAction) -> None:
+        agent = self._agent_session
+        if agent is None:
+            return
+        if self._deferred_barge_in_frames is not None:
+            self._deferred_barge_in_frames.append(action.frame)
+            if agent.is_assistant_speaking:
+                directive = await agent.evaluate_turn(
+                    now_ms=action.at_ms,
+                    speech_active=True,
+                )
+                if directive.action is not TurnAction.INTERRUPT:
+                    return
+            buffered = tuple(self._deferred_barge_in_frames)
+            self._deferred_barge_in_frames = None
+            result = await agent.start_utterance(buffered)
+            for transcript_update in result.transcripts:
+                await self._emit_transcript(
+                    transcript_update,
+                    at_ms=action.at_ms,
+                    observed_ns=action.observed_ns,
+                )
+            return
+        frame_update = await agent.accept_audio_async(action.frame)
+        if frame_update is not None:
+            await self._emit_transcript(
+                frame_update,
+                at_ms=action.at_ms,
+                observed_ns=action.observed_ns,
+            )
+
+    async def _handle_speech_end(self, action: SpeechEndAction) -> None:
+        self._speech_end_ns = action.observed_ns
+        if action.message is not None:
+            await self._emit(action.message)
+        agent = self._agent_session
+        if agent is None:
+            return
+        if self._deferred_barge_in_frames is not None:
+            await agent.evaluate_turn(now_ms=action.at_ms, speech_active=False)
+            self._deferred_barge_in_frames = None
+            return
+        if action.frame is not None:
+            frame_update = await agent.accept_audio_async(action.frame)
+            if frame_update is not None:
+                await self._emit_transcript(
+                    frame_update,
+                    at_ms=action.at_ms,
+                    observed_ns=action.observed_ns,
+                )
+        final_update = await agent.finish_utterance_async()
+        if final_update is not None:
+            if self._ctx.turn_engine_factory is not None and final_update.text.strip():
+                await agent.evaluate_turn(
+                    now_ms=action.at_ms + 600,
+                    speech_active=False,
+                    transcript=final_update.text,
+                    is_final=True,
+                )
+            await self._emit_transcript(
+                final_update,
+                at_ms=action.at_ms,
+                observed_ns=monotonic_ns(),
+            )
+
+    async def _send_responses(self, responses: list[BrowserOutput]) -> None:
         for response in responses:
             if isinstance(response, SpeechStartAction):
-                speech_start_ns = response.observed_ns
-                speech_end_ns = None
-                if agent_session is not None:
-                    if ctx.turn_engine_factory is not None and agent_session.is_assistant_speaking:
-                        snr_db = response.message.energy_dbfs - response.message.noise_floor_dbfs
-                        echo_likely = response.message.probability < 0.72 or snr_db < 14.0
-                        directive = await agent_session.evaluate_turn(
-                            now_ms=response.at_ms,
-                            speech_active=True,
-                            echo_likely=echo_likely,
-                        )
-                        if directive.action is not TurnAction.INTERRUPT:
-                            deferred_barge_in_frames = list(response.pre_roll)
-                            await emit(response.message)
-                            continue
-                    deferred_barge_in_frames = None
-                    result = await agent_session.start_utterance(response.pre_roll)
-                    # Preserve v1 cancellation-before-speech-start wire order.
-                    # Provider cancellation has already completed; this is
-                    # only a transport delivery barrier.
-                    await agent_session.wait_event_sink_idle()
-                    await emit(response.message)
-                    for transcript_update in result.transcripts:
-                        await emit_transcript(
-                            transcript_update,
-                            at_ms=response.at_ms,
-                            observed_ns=response.observed_ns,
-                        )
-                else:
-                    await emit(response.message)
-                continue
-            if isinstance(response, SpeechFrameAction):
-                if agent_session is not None:
-                    if deferred_barge_in_frames is not None:
-                        deferred_barge_in_frames.append(response.frame)
-                        if agent_session.is_assistant_speaking:
-                            directive = await agent_session.evaluate_turn(
-                                now_ms=response.at_ms,
-                                speech_active=True,
-                            )
-                            if directive.action is not TurnAction.INTERRUPT:
-                                continue
-                        buffered = tuple(deferred_barge_in_frames)
-                        deferred_barge_in_frames = None
-                        result = await agent_session.start_utterance(buffered)
-                        for transcript_update in result.transcripts:
-                            await emit_transcript(
-                                transcript_update,
-                                at_ms=response.at_ms,
-                                observed_ns=response.observed_ns,
-                            )
-                        continue
-                    frame_update = await agent_session.accept_audio_async(response.frame)
-                    if frame_update is not None:
-                        await emit_transcript(
-                            frame_update,
-                            at_ms=response.at_ms,
-                            observed_ns=response.observed_ns,
-                        )
-                continue
-            if isinstance(response, SpeechEndAction):
-                speech_end_ns = response.observed_ns
-                if response.message is not None:
-                    await emit(response.message)
-                if agent_session is not None:
-                    if deferred_barge_in_frames is not None:
-                        await agent_session.evaluate_turn(
-                            now_ms=response.at_ms,
-                            speech_active=False,
-                        )
-                        deferred_barge_in_frames = None
-                        continue
-                    if response.frame is not None:
-                        frame_update = await agent_session.accept_audio_async(response.frame)
-                        if frame_update is not None:
-                            await emit_transcript(
-                                frame_update,
-                                at_ms=response.at_ms,
-                                observed_ns=response.observed_ns,
-                            )
-                    final_update = await agent_session.finish_utterance_async()
-                    if final_update is not None:
-                        if ctx.turn_engine_factory is not None and final_update.text.strip():
-                            await agent_session.evaluate_turn(
-                                now_ms=response.at_ms + 600,
-                                speech_active=False,
-                                transcript=final_update.text,
-                                is_final=True,
-                            )
-                        await emit_transcript(
-                            final_update,
-                            at_ms=response.at_ms,
-                            observed_ns=monotonic_ns(),
-                        )
-                continue
-            await emit(response)
+                await self._handle_speech_start(response)
+            elif isinstance(response, SpeechFrameAction):
+                await self._handle_speech_frame(response)
+            elif isinstance(response, SpeechEndAction):
+                await self._handle_speech_end(response)
+            else:
+                await self._emit(response)
 
-    def apply_persona(persona_id: str, *, clear_history: bool = False) -> VoicePersona:
-        persona = get_persona(persona_id)
-        if session_llm is not None and hasattr(session_llm, "system_prompt"):
-            session_llm.system_prompt = persona.system_prompt
-        if session_tts is not None:
-            if hasattr(session_tts, "speaker_id"):
-                max_speakers = getattr(session_tts, "num_speakers", None)
-                if max_speakers is None or persona.tts_speaker < max_speakers:
-                    session_tts.speaker_id = persona.tts_speaker
-            if hasattr(session_tts, "speed"):
-                session_tts.speed = persona.tts_speed
-        if clear_history and agent_session is not None:
-            agent_session.clear_history()
-        return persona
+    # ── Control & message dispatch ───────────────────────────────────────
 
-    try:
-        async for message in socket:
-            if message.type is WSMsgType.TEXT:
-                try:
-                    payload = json.loads(message.data)
-                    if not isinstance(payload, dict):
-                        raise BrowserProtocolError("invalid_message", "text message must be a JSON object")
-                    if not session.started:
-                        hello = parse_hello_message(payload)
-                        if hello.persona is not None:
-                            apply_persona(hello.persona)
-                        await emit(session.start(hello))
-                        continue
+    async def _handle_control(self, control: Any) -> None:
+        if isinstance(control, StopMessage):
+            await self._send_responses(self._vad_session.finish())
+            await self._socket.close(code=1000, message=b"stream complete")
+            return
+        if isinstance(control, SetPersonaMessage):
+            updated = self._apply_persona(control.persona, clear_history=True)
+            await self._send_json({"type": "persona_updated", "persona": updated.as_public_dict()})
+            return
+        if isinstance(control, SetModeMessage):
+            self._active_mode = control.mode
+            if self._translator is not None:
+                self._translator.configure(
+                    source_lang=control.source_lang,
+                    target_lang=control.target_lang,
+                )
+            await self._send_json(
+                {
+                    "type": "mode_updated",
+                    "mode": self._active_mode,
+                    "source_lang": self._translator.source_lang if self._translator else self._ctx.source_lang,
+                    "target_lang": self._translator.target_lang if self._translator else self._ctx.target_lang,
+                }
+            )
+            return
+        if isinstance(control, InterruptMessage):
+            await self._cancel_pre_translate()
+            if self._agent_session is not None:
+                await self._agent_session.interrupt(reason="manual_interrupt")
+            return
+        if isinstance(control, VideoFrameMessage):
+            self._frame_buffer.push(
+                VisionFrame(
+                    mime_type=control.mime_type,
+                    data_base64=control.data,
+                    captured_at_ms=control.captured_at_ms,
+                    source=control.source,
+                    width=control.width,
+                    height=control.height,
+                    signature=control.signature,
+                )
+            )
+            await self._emit_vision_status()
+            return
+        if isinstance(control, ClearVisionMessage):
+            self._frame_buffer.clear()
+            await self._emit_vision_status()
+            return
+        if isinstance(control, SetVisionDetailMessage):
+            if isinstance(self._session_llm, OpenAICompatibleLlm):
+                self._session_llm.vision_detail = control.detail
+            await self._emit_vision_status(vision_detail=control.detail)
+            return
+        if isinstance(control, TextTurnMessage):
+            if self._agent_session is None or self._session_llm is None:
+                raise BrowserProtocolError(
+                    "feature_unavailable", "text turns require an active LLM pipeline"
+                )
+            now_ns = monotonic_ns()
+            await self._emit(
+                TranscriptMessage(
+                    utterance_id=next(self._text_turn_seq),
+                    text=control.text,
+                    is_final=True,
+                    at_ms=0,
+                )
+            )
+            await self._agent_session.start_turn(
+                control.text,
+                initial_milestones={
+                    "speech_start": now_ns,
+                    "speech_end": now_ns,
+                    "asr_final": now_ns,
+                },
+            )
+            return
+        if self._agent_session is None:
+            raise BrowserProtocolError(
+                "feature_unavailable", "playback controls require an active LLM/TTS pipeline"
+            )
+        if isinstance(control, PlaybackStartedMessage):
+            await self._agent_session.acknowledge_playback_started(control.turn_id, control.frame_id)
+        elif isinstance(control, PlaybackAckMessage):
+            await self._agent_session.acknowledge_played(control.turn_id, control.frame_id)
+        else:
+            raise BrowserProtocolError("unsupported_control", "unsupported control message")
 
-                    control = parse_control_message(payload)
-                    if isinstance(control, StopMessage):
-                        await send_responses(session.finish())
-                        await socket.close(code=1000, message=b"stream complete")
-                    elif isinstance(control, SetPersonaMessage):
-                        updated = apply_persona(control.persona, clear_history=True)
-                        async with send_lock:
-                            if not socket.closed:
-                                await socket.send_json(
-                                    {"type": "persona_updated", "persona": updated.as_public_dict()}
-                                )
-                    elif isinstance(control, SetModeMessage):
-                        active_mode = control.mode
-                        if translator is not None:
-                            translator.configure(
-                                source_lang=control.source_lang,
-                                target_lang=control.target_lang,
-                            )
-                        async with send_lock:
-                            if not socket.closed:
-                                await socket.send_json(
-                                    {
-                                        "type": "mode_updated",
-                                        "mode": active_mode,
-                                        "source_lang": translator.source_lang if translator else ctx.source_lang,
-                                        "target_lang": translator.target_lang if translator else ctx.target_lang,
-                                    }
-                                )
-                    elif isinstance(control, InterruptMessage):
-                        await cancel_pre_translate()
-                        if agent_session is not None:
-                            await agent_session.interrupt(reason="manual_interrupt")
-                    elif isinstance(control, VideoFrameMessage):
-                        frame_buffer.push(
-                            VisionFrame(
-                                mime_type=control.mime_type,
-                                data_base64=control.data,
-                                captured_at_ms=control.captured_at_ms,
-                                source=control.source,
-                                width=control.width,
-                                height=control.height,
-                                signature=control.signature,
-                            )
-                        )
-                        async with send_lock:
-                            if not socket.closed:
-                                await socket.send_json(
-                                    {
-                                        "type": "vision_status",
-                                        **frame_buffer.status(attached_to_llm=vision_attached),
-                                    }
-                                )
-                    elif isinstance(control, ClearVisionMessage):
-                        frame_buffer.clear()
-                        async with send_lock:
-                            if not socket.closed:
-                                await socket.send_json(
-                                    {
-                                        "type": "vision_status",
-                                        **frame_buffer.status(attached_to_llm=vision_attached),
-                                    }
-                                )
-                    elif isinstance(control, SetVisionDetailMessage):
-                        if isinstance(session_llm, OpenAICompatibleLlm):
-                            session_llm.vision_detail = control.detail
-                        async with send_lock:
-                            if not socket.closed:
-                                await socket.send_json(
-                                    {
-                                        "type": "vision_status",
-                                        **frame_buffer.status(attached_to_llm=vision_attached),
-                                        "vision_detail": control.detail,
-                                    }
-                                )
-                    elif isinstance(control, TextTurnMessage):
-                        if agent_session is None or session_llm is None:
-                            raise BrowserProtocolError(
-                                "feature_unavailable", "text turns require an active LLM pipeline"
-                            )
-                        now_ns = monotonic_ns()
-                        await emit(
-                            TranscriptMessage(
-                                utterance_id=next(text_turn_seq),
-                                text=control.text,
-                                is_final=True,
-                                at_ms=0,
-                            )
-                        )
-                        await agent_session.start_turn(
-                            control.text,
-                            initial_milestones={
-                                "speech_start": now_ns,
-                                "speech_end": now_ns,
-                                "asr_final": now_ns,
-                            },
-                        )
-                    elif agent_session is None:
-                        raise BrowserProtocolError(
-                            "feature_unavailable", "playback controls require an active LLM/TTS pipeline"
-                        )
-                    elif isinstance(control, PlaybackStartedMessage):
-                        await agent_session.acknowledge_playback_started(
-                            control.turn_id, control.frame_id
-                        )
-                    elif isinstance(control, PlaybackAckMessage):
-                        await agent_session.acknowledge_played(control.turn_id, control.frame_id)
-                    else:
-                        raise BrowserProtocolError("unsupported_control", "unsupported control message")
-                except BrowserProtocolError as error:
-                    await reject_protocol(error)
-                except json.JSONDecodeError:
-                    await reject_protocol(BrowserProtocolError("invalid_json", "text message must be valid JSON"))
-                except PlaybackInvariantError as error:
-                    await reject_protocol(BrowserProtocolError("invalid_playback", str(error)))
-                except ValueError as error:
-                    await reject_protocol(BrowserProtocolError("invalid_message", str(error)))
-                except SessionProviderError as error:
-                    await reject_provider(error)
-            elif message.type is WSMsgType.BINARY:
-                try:
-                    await send_responses(session.push(message.data))
-                except SessionProviderError as error:
-                    await reject_provider(error)
-                except ValueError as error:
-                    await reject_protocol(
-                        BrowserProtocolError("invalid_audio_chunk", str(error)),
-                        close_code=1009,
-                    )
-            elif message.type is WSMsgType.ERROR:
-                break
-    finally:
-        frame_buffer.clear()
-        await cancel_pre_translate()
-        if agent_session is not None:
-            await agent_session.close()
-        if session.started:
-            with suppress(ValueError):
-                session.finish()
+    async def _handle_text_message(self, raw_data: str) -> None:
+        try:
+            payload = json.loads(raw_data)
+            if not isinstance(payload, dict):
+                raise BrowserProtocolError("invalid_message", "text message must be a JSON object")
+            if not self._vad_session.started:
+                hello = parse_hello_message(payload)
+                if hello.persona is not None:
+                    self._apply_persona(hello.persona)
+                await self._emit(self._vad_session.start(hello))
+                return
+            await self._handle_control(parse_control_message(payload))
+        except BrowserProtocolError as error:
+            await self._reject_protocol(error)
+        except json.JSONDecodeError:
+            await self._reject_protocol(
+                BrowserProtocolError("invalid_json", "text message must be valid JSON")
+            )
+        except PlaybackInvariantError as error:
+            await self._reject_protocol(BrowserProtocolError("invalid_playback", str(error)))
+        except ValueError as error:
+            await self._reject_protocol(BrowserProtocolError("invalid_message", str(error)))
+        except SessionProviderError as error:
+            await self._reject_provider(error)
+
+    async def _handle_binary_message(self, data: bytes) -> None:
+        try:
+            await self._send_responses(self._vad_session.push(data))
+        except SessionProviderError as error:
+            await self._reject_provider(error)
+        except ValueError as error:
+            await self._reject_protocol(
+                BrowserProtocolError("invalid_audio_chunk", str(error)),
+                close_code=1009,
+            )
+
+    async def run(self) -> None:
+        """Run the WebSocket message loop and guarantee resource cleanup."""
+        from aiohttp import WSMsgType
+
+        try:
+            async for message in self._socket:
+                if message.type is WSMsgType.TEXT:
+                    await self._handle_text_message(message.data)
+                elif message.type is WSMsgType.BINARY:
+                    await self._handle_binary_message(message.data)
+                elif message.type is WSMsgType.ERROR:
+                    break
+        finally:
+            self._frame_buffer.clear()
+            await self._cancel_pre_translate()
+            if self._agent_session is not None:
+                await self._agent_session.close()
+            if self._vad_session.started:
+                with suppress(ValueError):
+                    self._vad_session.finish()
+
+
+async def handle_browser_websocket(request: Any, ctx: BrowserWsContext) -> Any:
+    """Validate origin, upgrade to WebSocket, and run a BrowserWsSession."""
+    from aiohttp import web
+
+    if not is_valid_ws_origin(request.headers.get("Origin"), request.host):
+        raise web.HTTPForbidden(text="WebSocket origin must match the diagnostics server")
+    socket = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_WS_MESSAGE_BYTES)
+    await socket.prepare(request)
+    await BrowserWsSession(socket, ctx).run()
     return socket
-
