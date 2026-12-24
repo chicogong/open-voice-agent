@@ -146,7 +146,7 @@ function drawCompanionHalo(ctx, w, h, t, level, vs) {
     }
     ctx.closePath();
     ctx.strokeStyle = pal[rIdx] || pal[0];
-    ctx.lineWidth = rIdx === 0 ? 2.2 : 1.3;
+    ctx.lineWidth = rIdx === 0 ? 1.2 : 0.7;
     ctx.stroke();
   }
 
@@ -174,11 +174,11 @@ function drawAssistantOrb(ctx, w, h, t, level, vs) {
   const R = Math.min(w, h) * 0.31 * scaleRecoil;
 
   const schemes = {
-    idle: ["#3b82f6", "#8b5cf6", "#38bdf8", "rgba(99, 102, 241, 0.22)"],
-    listening: ["#10b981", "#06b6d4", "#34d399", "rgba(16, 185, 129, 0.24)"],
-    thinking: ["#7c3aed", "#f59e0b", "#6366f1", "rgba(124, 58, 237, 0.24)"],
-    speaking: ["#f97316", "#ec4899", "#6366f1", "rgba(249, 115, 22, 0.26)"],
-    interrupted: ["#ef4444", "#f97316", "#fb7185", "rgba(239, 68, 68, 0.28)"],
+    idle: ["#1e40af", "#38bdf8", "#e0f2fe", "rgba(56, 189, 248, 0.18)"],
+    listening: ["#0284c7", "#38bdf8", "#bae6fd", "rgba(14, 165, 233, 0.22)"],
+    thinking: ["#334155", "#60a5fa", "#e2e8f0", "rgba(148, 163, 184, 0.20)"],
+    speaking: ["#1d4ed8", "#60a5fa", "#dbeafe", "rgba(59, 130, 246, 0.24)"],
+    interrupted: ["#475569", "#94a3b8", "#e2e8f0", "rgba(100, 116, 139, 0.20)"],
   };
   const [c1, c2, c3, glow] = schemes[vs] || schemes.idle;
 
@@ -196,7 +196,7 @@ function drawAssistantOrb(ctx, w, h, t, level, vs) {
     const pulse = (t * 0.85) % 1;
     ctx.beginPath();
     ctx.arc(cx, cy, R * (1.08 + pulse * (0.45 + energy * 0.2)), 0, Math.PI * 2);
-    ctx.strokeStyle = vs === "listening" ? `rgba(16, 185, 129, ${(1 - pulse) * 0.45})` : `rgba(249, 115, 22, ${(1 - pulse) * 0.48})`;
+    ctx.strokeStyle = vs === "listening" ? `rgba(14, 165, 233, ${(1 - pulse) * 0.38})` : `rgba(59, 130, 246, ${(1 - pulse) * 0.36})`;
     ctx.lineWidth = 2;
     ctx.stroke();
   }
@@ -333,3 +333,17 @@ setupPortraitParallax();
 scheduleNextBlink();
 syncLabVisibility(state.theme);
 requestAnimationFrame(tick);
+
+// Keyboard toggle for floating text bar in spatial stages
+(() => {
+  const btn = document.getElementById("textToggleButton");
+  const bar = document.querySelector(".text-turn-bar");
+  const input = document.getElementById("textTurnInput");
+  if (!btn || !bar) return;
+  btn.addEventListener("click", () => {
+    const open = document.body.dataset.textInputOpen === "true";
+    document.body.dataset.textInputOpen = open ? "false" : "true";
+    btn.setAttribute("aria-pressed", open ? "false" : "true");
+    if (!open && input) setTimeout(() => input.focus(), 60);
+  });
+})();
