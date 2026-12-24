@@ -1,6 +1,6 @@
 [project]
 name = "open-voice-agent"
-version = "0.3.0"
+version = "0.4.0"
 description = "An open, provider-neutral runtime for natural realtime voice agents"
 readme = "README.md"
 license = { text = "MIT" }

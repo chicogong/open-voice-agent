@@ -181,7 +181,7 @@ def test_aiohttp_server_serves_assets_and_streams_websocket() -> None:
                 async with client.get(f"http://127.0.0.1:{port}/health") as response:
                     assert await response.json() == {
                         "status": "ok",
-                        "version": "0.3.0",
+                        "version": "0.4.0",
                         "browser_protocol_version": 1,
                     }
                 async with client.get(f"http://127.0.0.1:{port}/") as response:
