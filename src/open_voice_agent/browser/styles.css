@@ -3122,3 +3122,116 @@ body[data-ui-theme="assistant"] .session-note {
 
 body[data-ui-theme="companion"] .input-mode,
 body[data-ui-theme="assistant"] .input-mode { display: none !important; }
+
+/* ==========================================================================
+   v0.4.0 Live Browser QA Polish (Focus Ring, Active Dock Symmetry, LAB UX)
+   ========================================================================== */
+
+/* Hide dock-only stop icon in Engineering Studio so Studio stays clean text */
+body:not([data-ui-theme="companion"]):not([data-ui-theme="assistant"]) #stopButton .stop-icon {
+  display: none;
+}
+
+/* Refined stage-matched focus ring for text input (replaces studio orange) */
+body[data-ui-theme="companion"] .text-turn-bar input:focus,
+body[data-ui-theme="companion"] #textTurnInput:focus {
+  outline: none !important;
+  border-color: rgba(240, 214, 174, 0.45) !important;
+  box-shadow: 0 0 0 3px rgba(240, 214, 174, 0.12) !important;
+}
+body[data-ui-theme="assistant"] .text-turn-bar input:focus,
+body[data-ui-theme="assistant"] #textTurnInput:focus {
+  outline: none !important;
+  border-color: rgba(14, 165, 233, 0.48) !important;
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.12) !important;
+}
+
+/* Active-session dock symmetry: hide disabled Start Mic and promote Stop into centered 64px circle */
+body[data-ui-theme="companion"] .primary-controls #startButton:disabled,
+body[data-ui-theme="assistant"] .primary-controls #startButton:disabled {
+  display: none !important;
+}
+body[data-ui-theme="companion"] .primary-controls #stopButton:not(:disabled),
+body[data-ui-theme="assistant"] .primary-controls #stopButton:not(:disabled) {
+  order: 2;
+  width: 64px;
+  height: 64px;
+  min-width: 64px;
+  min-height: 64px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #ef4444;
+  color: #ffffff;
+  border: none;
+  box-shadow: 0 12px 32px rgba(239, 68, 68, 0.34);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms ease;
+}
+body[data-ui-theme="companion"] .primary-controls #stopButton:not(:disabled):hover,
+body[data-ui-theme="assistant"] .primary-controls #stopButton:not(:disabled):hover {
+  transform: scale(1.06);
+  background: #dc2626;
+}
+body[data-ui-theme="companion"] .primary-controls #stopButton .stop-icon,
+body[data-ui-theme="assistant"] .primary-controls #stopButton .stop-icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* Keep Interrupt button subtle and only visible when actually enabled (agent speaking) */
+body[data-ui-theme="companion"] .primary-controls #interruptButton:disabled,
+body[data-ui-theme="assistant"] .primary-controls #interruptButton:disabled {
+  display: none !important;
+}
+
+/* Sticky topbar in consumer modes so navigation stays accessible when LAB is open */
+body[data-ui-theme="companion"] .topbar,
+body[data-ui-theme="assistant"] .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+body[data-ui-theme="companion"] .topbar {
+  background: rgba(6, 8, 13, 0.72);
+}
+body[data-ui-theme="assistant"] .topbar {
+  background: rgba(250, 251, 253, 0.78);
+}
+
+/* Framed LAB Drawer + balanced metric grids (zero empty gray voids) + explicit close hint */
+body[data-ui-theme="companion"] .developer-lab[open],
+body[data-ui-theme="assistant"] .developer-lab[open] {
+  max-width: 1080px;
+  width: calc(100% - 32px);
+  margin: 12px auto 32px;
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.14);
+}
+.developer-lab[open] > summary .lab-summary-state::after {
+  content: "  ·  点击收起 ×";
+  font-weight: 500;
+  opacity: 0.72;
+}
+.developer-lab .metrics:not(.playback-metrics) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.developer-lab .metrics.playback-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.developer-lab .metrics.playback-metrics > div:nth-last-child(2) {
+  grid-column: span 2;
+}
+@media (max-width: 720px) {
+  .developer-lab .metrics:not(.playback-metrics),
+  .developer-lab .metrics.playback-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .developer-lab .metrics.playback-metrics > div:nth-last-child(2) {
+    grid-column: auto;
+  }
+}

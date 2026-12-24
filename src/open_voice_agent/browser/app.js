@@ -294,8 +294,15 @@ const visionThumbCtx = visionThumbCanvas.getContext("2d", { willReadFrequently: 
 function updateVisionUi({ active, statsText, pillText }) {
   if (elements.visionBar) elements.visionBar.hidden = !active;
   if (elements.screenShare) {
+    const label = active ? "停止共享" : "共享屏幕";
     elements.screenShare.setAttribute("aria-pressed", active ? "true" : "false");
-    elements.screenShare.textContent = active ? "停止共享" : "共享屏幕";
+    elements.screenShare.setAttribute("aria-label", label);
+    const labelEl = elements.screenShare.querySelector(".btn-text");
+    if (labelEl) {
+      labelEl.textContent = label;
+    } else {
+      elements.screenShare.textContent = label;
+    }
   }
   if (elements.visionStats && statsText) elements.visionStats.textContent = statsText;
   if (elements.visionStatus && pillText) {
