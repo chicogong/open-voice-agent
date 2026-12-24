@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from itertools import islice
 from typing import Protocol
@@ -163,6 +163,35 @@ class AdaptiveVadPolicy:
         self._end_speech_hits: deque[bool] = deque(maxlen=self._max_end_frames)
         self._start_hits.clear()
         self._pre_roll.clear()
+
+    def update_config(
+        self,
+        *,
+        end_silence_ms: int | None = None,
+        dynamic_silence: DynamicSilenceConfig | None = None,
+        update_dynamic_silence: bool = False,
+    ) -> AdaptiveVadConfig:
+        """Hot-update silence endpointing parameters without resetting live noise floor or state."""
+        new_cfg = replace(
+            self.config,
+            end_silence_ms=(
+                self.config.end_silence_ms if end_silence_ms is None else end_silence_ms
+            ),
+            dynamic_silence=(
+                dynamic_silence if update_dynamic_silence else self.config.dynamic_silence
+            ),
+        )
+        self.config = new_cfg
+        self._base_end_frames = new_cfg.end_silence_ms // PCM_FRAME_MS
+        max_end_frames = self._base_end_frames
+        if new_cfg.dynamic_silence is not None:
+            max_end_frames = max(
+                max_end_frames,
+                new_cfg.dynamic_silence.max_silence_ms // PCM_FRAME_MS,
+            )
+        self._max_end_frames = max(1, max_end_frames)
+        self._end_speech_hits = deque(self._end_speech_hits, maxlen=self._max_end_frames)
+        return new_cfg
 
     def _effective_end_frames(self, speech_duration_ms: int) -> int:
         if self.config.dynamic_silence is None:

@@ -9,6 +9,17 @@ from open_voice_agent.runtime.agent_session import (
     UtteranceStartResult,
 )
 from open_voice_agent.runtime.audio import AudioFrame
+from open_voice_agent.runtime.backchannel import (
+    BackchannelConfig,
+    BackchannelController,
+    BackchannelCue,
+)
+from open_voice_agent.runtime.pending_text import (
+    PendingTextBuffer,
+    PendingTextConfig,
+    SemanticEagerness,
+    merge_transcript_segments,
+)
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
 from open_voice_agent.runtime.config import (
     AgentProviders,
@@ -107,6 +118,13 @@ __all__ = [
     "AgentSessionReplay",
     "AssistantTextEvent",
     "AudioFrame",
+    "BackchannelConfig",
+    "BackchannelController",
+    "BackchannelCue",
+    "PendingTextBuffer",
+    "PendingTextConfig",
+    "SemanticEagerness",
+    "merge_transcript_segments",
     "AsyncCloseableProvider",
     "CancellationReport",
     "CancellationScope",

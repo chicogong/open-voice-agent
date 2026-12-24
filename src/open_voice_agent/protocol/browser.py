@@ -107,6 +107,15 @@ class TextTurnMessage:
     text: str
 
 
+@dataclass(frozen=True, slots=True)
+class UpdateVadConfigMessage:
+    end_silence_ms: int | None = None
+    min_barge_in_frames: int | None = None
+    interruptible: bool | None = None
+    dynamic_silence: dict[str, object] | None = None
+    update_dynamic_silence: bool = False
+
+
 ControlMessage: TypeAlias = (
     StopMessage
     | PlaybackStartedMessage
@@ -118,6 +127,7 @@ ControlMessage: TypeAlias = (
     | ClearVisionMessage
     | SetVisionDetailMessage
     | TextTurnMessage
+    | UpdateVadConfigMessage
 )
 
 
@@ -227,6 +237,37 @@ def parse_control_message(payload: Mapping[str, object]) -> ControlMessage:
         if len(text) > 2000:
             raise BrowserProtocolError("invalid_field", "text must be at most 2000 characters")
         return TextTurnMessage(text=text)
+    if message_type == "update_vad_config":
+        end_silence_ms: int | None = None
+        if "end_silence_ms" in payload and payload["end_silence_ms"] is not None:
+            end_silence_ms = _required_int(payload, "end_silence_ms")
+            if end_silence_ms < 32:
+                raise BrowserProtocolError("invalid_field", "end_silence_ms must be >= 32")
+        min_barge_in_frames: int | None = None
+        if "min_barge_in_frames" in payload and payload["min_barge_in_frames"] is not None:
+            min_barge_in_frames = _required_int(payload, "min_barge_in_frames")
+            if min_barge_in_frames < 1:
+                raise BrowserProtocolError("invalid_field", "min_barge_in_frames must be >= 1")
+        interruptible: bool | None = None
+        if "interruptible" in payload and payload["interruptible"] is not None:
+            raw_int = payload["interruptible"]
+            if not isinstance(raw_int, bool):
+                raise BrowserProtocolError("invalid_field", "interruptible must be a boolean")
+            interruptible = raw_int
+        update_dynamic_silence = "dynamic_silence" in payload
+        dynamic_silence: dict[str, object] | None = None
+        if update_dynamic_silence and payload["dynamic_silence"] is not None:
+            raw_ds = payload["dynamic_silence"]
+            if not isinstance(raw_ds, dict):
+                raise BrowserProtocolError("invalid_field", "dynamic_silence must be an object or null")
+            dynamic_silence = dict(raw_ds)
+        return UpdateVadConfigMessage(
+            end_silence_ms=end_silence_ms,
+            min_barge_in_frames=min_barge_in_frames,
+            interruptible=interruptible,
+            dynamic_silence=dynamic_silence,
+            update_dynamic_silence=update_dynamic_silence,
+        )
     raise BrowserProtocolError("unsupported_control", "unsupported control message after initialization")
 
 

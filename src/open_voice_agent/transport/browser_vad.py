@@ -23,7 +23,7 @@ from open_voice_agent.runtime.turn_bridge import TurnDecisionEngine
 from open_voice_agent.vad import VadProcessor
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
-from open_voice_agent.vad.policy import VadEndpointPolicy, VadEvent, VadEventType
+from open_voice_agent.vad.policy import AdaptiveVadPolicy, DynamicSilenceConfig, VadEndpointPolicy, VadEvent, VadEventType
 from open_voice_agent.vad.profiles import get_vad_profile
 
 MAX_AUDIO_CHUNK_BYTES = 256 * 1024
@@ -228,3 +228,23 @@ class BrowserVadSession:
             noise_floor_dbfs=round(event.noise_floor_dbfs, 2),
             speech_duration_ms=event.speech_duration_ms,
         )
+
+    def update_vad_config(
+        self,
+        *,
+        end_silence_ms: int | None = None,
+        dynamic_silence: DynamicSilenceConfig | None = None,
+        update_dynamic_silence: bool = False,
+    ) -> bool:
+        """Hot-update live AdaptiveVadPolicy parameters if the session has started."""
+        if self._processor is None:
+            return False
+        policy = self._processor.policy
+        if not isinstance(policy, AdaptiveVadPolicy):
+            return False
+        policy.update_config(
+            end_silence_ms=end_silence_ms,
+            dynamic_silence=dynamic_silence,
+            update_dynamic_silence=update_dynamic_silence,
+        )
+        return True
