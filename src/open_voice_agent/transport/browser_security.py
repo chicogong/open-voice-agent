@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from importlib.resources import files
 from urllib.parse import urlsplit
 
@@ -18,10 +19,12 @@ ALLOWED_BROWSER_ASSETS: dict[str, str] = {
 }
 
 
+@lru_cache(maxsize=32)
 def browser_asset(name: str) -> str:
     return files("open_voice_agent.browser").joinpath(name).read_text(encoding="utf-8")
 
 
+@lru_cache(maxsize=32)
 def browser_asset_bytes(name: str) -> bytes:
     return files("open_voice_agent.browser").joinpath(name).read_bytes()
 
