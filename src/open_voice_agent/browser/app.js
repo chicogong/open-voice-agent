@@ -1,95 +1,45 @@
+const $ = (id) => document.getElementById(id);
 const elements = {
-  start: document.querySelector("#startButton"),
-  sample: document.querySelector("#sampleButton"),
-  audioInput: document.querySelector("#audioInput"),
-  screenShare: document.querySelector("#screenShareButton"),
-  visionBar: document.querySelector("#visionBar"),
-  visionVideo: document.querySelector("#visionVideo"),
-  visionHighlightRing: document.querySelector("#visionHighlightRing"),
-  visionDetailSelect: document.querySelector("#visionDetailSelect"),
-  visionStats: document.querySelector("#visionStats"),
-  visionStop: document.querySelector("#visionStopButton"),
-  textTurnForm: document.querySelector("#textTurnForm"),
-  textTurnInput: document.querySelector("#textTurnInput"),
+  start: $("startButton"), sample: $("sampleButton"), audioInput: $("audioInput"),
+  screenShare: $("screenShareButton"), visionBar: $("visionBar"), visionVideo: $("visionVideo"),
+  visionHighlightRing: $("visionHighlightRing"), visionDetailSelect: $("visionDetailSelect"),
+  visionStats: $("visionStats"), visionStop: $("visionStopButton"),
+  textTurnForm: $("textTurnForm"), textTurnInput: $("textTurnInput"),
   quickPromptChips: document.querySelectorAll(".quick-prompt-chip"),
-  stop: document.querySelector("#stopButton"),
-  interrupt: document.querySelector("#interruptButton"),
-  clear: document.querySelector("#clearButton"),
-  modeConversation: document.querySelector("#modeConversation"),
-  modeInterpreter: document.querySelector("#modeInterpreter"),
-  langPairWrap: document.querySelector("#langPairWrap"),
-  langPairSelect: document.querySelector("#langPairSelect"),
-  translationRow: document.querySelector("#translationCaptionRow"),
-  translationBadge: document.querySelector("#translationBadge"),
-  liveTranslation: document.querySelector("#liveTranslation"),
-  vadProfileBadge: document.querySelector("#vadProfileBadge"),
-  noiseFloor: document.querySelector("#noiseFloor"),
-  connection: document.querySelector(".connection"),
-  connectionStatus: document.querySelector("#connectionStatus"),
-  stateKicker: document.querySelector("#stateKicker"),
-  conversationTitle: document.querySelector("#conversationTitle"),
-  instruction: document.querySelector("#instruction"),
-  agentName: document.querySelector("#agentName"),
-  agentTagline: document.querySelector("#agentTagline"),
-  agentCaptionLabel: document.querySelector("#agentCaptionLabel"),
-  assistantTitle: document.querySelector("#assistantTitle"),
-  personaBar: document.querySelector("#personaBar"),
-  activePersonaMetric: document.querySelector("#activePersonaMetric"),
-  conversationHistory: document.querySelector("#conversationHistory"),
-  inputMode: document.querySelector("#inputMode"),
-  probability: document.querySelector("#probability"),
-  sampleRate: document.querySelector("#sampleRate"),
-  duration: document.querySelector("#duration"),
-  vadState: document.querySelector("#vadState"),
-  energy: document.querySelector("#energy"),
-  asrStatus: document.querySelector("#asrStatus"),
-  liveTranscript: document.querySelector("#liveTranscript"),
-  transcriptList: document.querySelector("#transcriptList"),
-  llmStatus: document.querySelector("#llmStatus"),
-  ttsStatus: document.querySelector("#ttsStatus"),
-  knowledgeStatus: document.querySelector("#knowledgeStatus"),
-  memoryStatus: document.querySelector("#memoryStatus"),
-  mcpStatus: document.querySelector("#mcpStatus"),
-  visionStatus: document.querySelector("#visionStatus"),
-  toolActivity: document.querySelector("#toolActivity"),
-  toolActivityTitle: document.querySelector("#toolActivityTitle"),
-  toolActivityState: document.querySelector("#toolActivityState"),
-  toolActivityDetail: document.querySelector("#toolActivityDetail"),
-  toolFiller: document.querySelector("#toolFiller"),
-  liveAssistant: document.querySelector("#liveAssistant"),
-  assistantList: document.querySelector("#assistantList"),
-  sentAudio: document.querySelector("#sentAudio"),
-  playedAudio: document.querySelector("#playedAudio"),
-  playedText: document.querySelector("#playedText"),
-  asrLatency: document.querySelector("#asrLatency"),
-  llmLatency: document.querySelector("#llmLatency"),
-  sentenceLatency: document.querySelector("#sentenceLatency"),
-  ttsLatency: document.querySelector("#ttsLatency"),
-  playbackLatency: document.querySelector("#playbackLatency"),
-  latencyTotal: document.querySelector("#latencyTotal"),
-  outputLatency: document.querySelector("#outputLatency"),
-  sessionPercentiles: document.querySelector("#sessionPercentiles"),
-  turnCountMetric: document.querySelector("#turnCountMetric"),
+  stop: $("stopButton"), interrupt: $("interruptButton"), clear: $("clearButton"),
+  modeConversation: $("modeConversation"), modeInterpreter: $("modeInterpreter"),
+  langPairWrap: $("langPairWrap"), langPairSelect: $("langPairSelect"),
+  translationRow: $("translationCaptionRow"), translationBadge: $("translationBadge"),
+  liveTranslation: $("liveTranslation"), vadProfileBadge: $("vadProfileBadge"),
+  noiseFloor: $("noiseFloor"), connection: document.querySelector(".connection"),
+  connectionStatus: $("connectionStatus"), stateKicker: $("stateKicker"),
+  conversationTitle: $("conversationTitle"), instruction: $("instruction"),
+  agentName: $("agentName"), agentTagline: $("agentTagline"),
+  agentCaptionLabel: $("agentCaptionLabel"), assistantTitle: $("assistantTitle"),
+  personaBar: $("personaBar"), activePersonaMetric: $("activePersonaMetric"),
+  conversationHistory: $("conversationHistory"), inputMode: $("inputMode"),
+  probability: $("probability"), sampleRate: $("sampleRate"), duration: $("duration"),
+  vadState: $("vadState"), energy: $("energy"), asrStatus: $("asrStatus"),
+  liveTranscript: $("liveTranscript"), transcriptList: $("transcriptList"),
+  llmStatus: $("llmStatus"), ttsStatus: $("ttsStatus"),
+  knowledgeStatus: $("knowledgeStatus"), memoryStatus: $("memoryStatus"),
+  mcpStatus: $("mcpStatus"), visionStatus: $("visionStatus"),
+  toolActivity: $("toolActivity"), toolActivityTitle: $("toolActivityTitle"),
+  toolActivityState: $("toolActivityState"), toolActivityDetail: $("toolActivityDetail"),
+  toolFiller: $("toolFiller"), liveAssistant: $("liveAssistant"), assistantList: $("assistantList"),
+  sentAudio: $("sentAudio"), playedAudio: $("playedAudio"), playedText: $("playedText"),
+  asrLatency: $("asrLatency"), llmLatency: $("llmLatency"), sentenceLatency: $("sentenceLatency"),
+  ttsLatency: $("ttsLatency"), playbackLatency: $("playbackLatency"),
+  latencyTotal: $("latencyTotal"), outputLatency: $("outputLatency"),
+  sessionPercentiles: $("sessionPercentiles"), turnCountMetric: $("turnCountMetric"),
   uiSwitches: document.querySelectorAll(".ui-switch"),
-  segAsr: document.querySelector("#segAsr"),
-  segLlm: document.querySelector("#segLlm"),
-  segSentence: document.querySelector("#segSentence"),
-  segTts: document.querySelector("#segTts"),
-  segPlay: document.querySelector("#segPlay"),
-  bargeInCount: document.querySelector("#bargeInCount"),
-  smartTurnBadge: document.querySelector("#smartTurnBadge"),
-  smartTurnText: document.querySelector("#smartTurnText"),
-  heroLatency: document.querySelector("#heroLatency"),
-  heroPlayout: document.querySelector("#heroPlayout"),
-  playoutFill: document.querySelector("#playoutFill"),
-  heroTurnDecision: document.querySelector("#heroTurnDecision"),
-  heroTurnReason: document.querySelector("#heroTurnReason"),
-  heroBargeIn: document.querySelector("#heroBargeIn"),
-  orbTag: document.querySelector("#orbTag"),
-  errors: document.querySelector("#errorMessage"),
-  events: document.querySelector("#eventList"),
-  canvas: document.querySelector("#waveform"),
-  demoNotice: document.querySelector("#demoNotice"),
+  segAsr: $("segAsr"), segLlm: $("segLlm"), segSentence: $("segSentence"),
+  segTts: $("segTts"), segPlay: $("segPlay"), bargeInCount: $("bargeInCount"),
+  smartTurnBadge: $("smartTurnBadge"), smartTurnText: $("smartTurnText"),
+  heroLatency: $("heroLatency"), heroPlayout: $("heroPlayout"), playoutFill: $("playoutFill"),
+  heroTurnDecision: $("heroTurnDecision"), heroTurnReason: $("heroTurnReason"),
+  heroBargeIn: $("heroBargeIn"), orbTag: $("orbTag"), errors: $("errorMessage"),
+  events: $("eventList"), canvas: $("waveform"), demoNotice: $("demoNotice"),
 };
 
 const BROWSER_PROTOCOL_VERSION = 1;
@@ -207,6 +157,8 @@ function applyUiTheme(theme, { persist = true, manual = false } = {}) {
     btn.classList.toggle("active", btn.dataset.uiTheme === resolved);
   });
   window.__ovaStage?.setTheme(resolved, { manual });
+  accentPalette = null;
+  ensureWaveformLoop();
   if (persist) {
     try { localStorage.setItem(UI_THEME_KEY, resolved); } catch (_) { /* ignore */ }
   }
@@ -696,11 +648,7 @@ function selectPersona(personaId) {
   }
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: "set_persona", persona: found.id }));
-    elements.events.querySelector(".empty-event")?.remove();
-    const item = document.createElement("li");
-    item.className = "event-start";
-    item.innerHTML = `<time>PERSONA</time><strong>已切换人设 · ${found.name}</strong><span>${found.role} · speaker=${found.tts_speaker}</span>`;
-    elements.events.prepend(item);
+    appendSafeEvent("event-start", "PERSONA", `已切换人设 · ${found.name}`, `${found.role} · speaker=${found.tts_speaker}`);
   }
 }
 
@@ -726,7 +674,11 @@ async function loadPersonas() {
         button.className = "persona-chip";
         button.role = "tab";
         button.dataset.personaId = persona.id;
-        button.innerHTML = `<strong>${persona.name}</strong><span>${persona.role}</span>`;
+        const strong = document.createElement("strong");
+        strong.textContent = persona.name;
+        const span = document.createElement("span");
+        span.textContent = persona.role;
+        button.append(strong, span);
         elements.personaBar.append(button);
       });
       bindPersonaButtons();
@@ -788,18 +740,41 @@ function schedulePlaybackCompletionCheck(delayMs = 420) {
   }, delayMs);
 }
 
+let waveformCtx = null;
+let waveformRaf = 0;
+let accentPalette = null;
+
 function activeAccentColor() {
-  const styles = getComputedStyle(document.documentElement);
-  const state = document.body.dataset.voiceState;
-  if (state === "speaking") return styles.getPropertyValue("--signal").trim() || "#e5481a";
-  if (state === "thinking") return styles.getPropertyValue("--trace-think").trim() || "#fbbf24";
-  if (state === "listening") return styles.getPropertyValue("--trace-listen").trim() || "#34d399";
-  return styles.getPropertyValue("--trace-idle").trim() || "#e4e4e7";
+  if (!accentPalette) {
+    const s = getComputedStyle(document.documentElement);
+    accentPalette = {
+      speaking: s.getPropertyValue("--signal").trim() || "#e5481a",
+      thinking: s.getPropertyValue("--trace-think").trim() || "#fbbf24",
+      listening: s.getPropertyValue("--trace-listen").trim() || "#34d399",
+      idle: s.getPropertyValue("--trace-idle").trim() || "#e4e4e7",
+    };
+  }
+  return accentPalette[document.body.dataset.voiceState] || accentPalette.idle;
+}
+
+function shouldRunWaveform() {
+  return !document.hidden && document.body.dataset.uiTheme === "studio" && Boolean(elements.canvas);
+}
+
+function ensureWaveformLoop() {
+  if (shouldRunWaveform() && !waveformRaf) {
+    waveformRaf = document.addEventListener("visibilitychange", ensureWaveformLoop);
+ensureWaveformLoop();
+  } else if (!shouldRunWaveform() && waveformRaf) {
+    cancelAnimationFrame(waveformRaf);
+    waveformRaf = 0;
+  }
 }
 
 function drawWaveform() {
+  waveformRaf = 0;
+  if (!shouldRunWaveform()) return;
   const canvas = elements.canvas;
-  if (!canvas) return;
   const ratio = window.devicePixelRatio || 1;
   const width = Math.floor(canvas.clientWidth * ratio);
   const height = Math.floor(canvas.clientHeight * ratio);
@@ -807,11 +782,12 @@ function drawWaveform() {
     canvas.width = width;
     canvas.height = height;
   }
-  const drawing = canvas.getContext("2d");
-  if (!drawing || width === 0 || height === 0) {
-    requestAnimationFrame(drawWaveform);
+  if (!waveformCtx) waveformCtx = canvas.getContext("2d");
+  if (!waveformCtx || width === 0 || height === 0) {
+    waveformRaf = requestAnimationFrame(drawWaveform);
     return;
   }
+  const drawing = waveformCtx;
   drawing.clearRect(0, 0, width, height);
 
   let energyPeak = 0;
@@ -842,7 +818,7 @@ function drawWaveform() {
   drawing.stroke();
   drawing.shadowBlur = 0;
 
-  requestAnimationFrame(drawWaveform);
+  waveformRaf = requestAnimationFrame(drawWaveform);
 }
 
 function consumePcm(buffer) {
@@ -862,17 +838,21 @@ function consumePcm(buffer) {
 }
 
 function addEvent(message) {
-  elements.events.querySelector(".empty-event")?.remove();
-  const item = document.createElement("li");
-  item.className = message.event === "speech_end" ? "event-end" : "event-start";
-  const seconds = (message.at_ms / 1000).toFixed(2);
+  const cls = message.event === "speech_end" ? "event-end" : "event-start";
   const label = message.event === "speech_start" ? "检测到说话" : "检测到停顿";
-  item.innerHTML = `<time>${seconds}s</time><strong>${label}</strong><span>p=${message.probability.toFixed(3)} · ${message.energy_dbfs.toFixed(1)} dBFS</span>`;
-  elements.events.prepend(item);
+  appendSafeEvent(
+    cls,
+    `${(message.at_ms / 1000).toFixed(2)}s`,
+    label,
+    `p=${message.probability.toFixed(3)} · ${message.energy_dbfs.toFixed(1)} dBFS`,
+  );
   if (elements.noiseFloor && Number.isFinite(message.noise_floor_dbfs)) {
     elements.noiseFloor.textContent = `${message.noise_floor_dbfs.toFixed(1)} dBFS`;
   }
-  setVoiceState(message.event === "speech_start" ? "listening" : "thinking", message.event === "speech_start" ? "正在听你说" : "正在理解");
+  setVoiceState(
+    message.event === "speech_start" ? "listening" : "thinking",
+    message.event === "speech_start" ? "正在听你说" : "正在理解",
+  );
 }
 
 function cancelPlayback(turnId) {
@@ -954,21 +934,33 @@ function scheduleAudio(message) {
   source.start(startAt);
 }
 
-function handleServerMessage(message) {
-  if (message.type === "ready") {
+function appendHistoryLine(listEl, stamp, text) {
+  const paragraph = document.createElement("p");
+  const timestamp = document.createElement("small");
+  timestamp.textContent = stamp;
+  paragraph.append(timestamp, document.createTextNode(text));
+  listEl.prepend(paragraph);
+  if (elements.conversationHistory) elements.conversationHistory.open = true;
+}
+
+function formatLatencyMs(value) {
+  if (!Number.isFinite(value)) return "—";
+  if (value < 1) return `${value.toFixed(3)} ms`;
+  if (value < 10) return `${value.toFixed(1)} ms`;
+  return `${Math.round(value)} ms`;
+}
+
+const SERVER_HANDLERS = {
+  ready(message) {
     if (message.protocol_version !== BROWSER_PROTOCOL_VERSION) {
       setError(`协议版本不兼容：浏览器需要 v${BROWSER_PROTOCOL_VERSION}。`);
       socket?.close(1002, "protocol version mismatch");
       return;
     }
     setConnection("正在监听", true);
-    if (elements.conversationTitle) {
-      elements.conversationTitle.textContent = `正在和 ${activePersona.name} 对话`;
-    }
+    if (elements.conversationTitle) elements.conversationTitle.textContent = `正在和 ${activePersona.name} 对话`;
     elements.sampleRate.textContent = `${message.input.sample_rate.toLocaleString()} Hz`;
-    if (elements.orbTag) {
-      elements.orbTag.textContent = `采集 ${Math.round(message.input.sample_rate / 1000)} kHz → 16 kHz 推理`;
-    }
+    if (elements.orbTag) elements.orbTag.textContent = `采集 ${Math.round(message.input.sample_rate / 1000)} kHz → 16 kHz 推理`;
     refreshInputControls();
     elements.asrStatus.textContent = message.asr.enabled ? "ASR 在线" : "ASR 未启用";
     elements.asrStatus.classList.toggle("enabled", message.asr.enabled);
@@ -990,17 +982,23 @@ function handleServerMessage(message) {
       ? timeAwareGreeting(activePersona)
       : "使用 --llm 启动服务后，回答会逐字出现在这里。";
     if (capture && mute) capture.connect(mute).connect(context.destination);
-  } else if (message.type === "persona_updated" && message.persona) {
-    updatePersonaUi(message.persona, { resetGreeting: true });
-  } else if (message.type === "mode_updated") {
+  },
+
+  persona_updated(message) {
+    if (message.persona) updatePersonaUi(message.persona, { resetGreeting: true });
+  },
+
+  mode_updated(message) {
     applyModeUi(message.mode, message.source_lang, message.target_lang);
-  } else if (message.type === "translation") {
+  },
+
+  translation(message) {
     if (activeMode !== "interpreter") applyModeUi("interpreter", message.source_lang, message.target_lang);
     const isPre = Boolean(message.is_pre_translation);
     const latency = Number.isFinite(message.latency_ms) ? `${Math.round(message.latency_ms)} ms` : "";
     if (elements.liveTranslation) elements.liveTranslation.textContent = message.translated_text || "—";
     if (elements.translationBadge) {
-      elements.translationBadge.textContent = isPre ? `预译中 ${latency}`.trim() : `已定稿 ${latency}`.trim();
+      elements.translationBadge.textContent = (isPre ? `预译中 ${latency}` : `已定稿 ${latency}`).trim();
       elements.translationBadge.classList.toggle("is-pre", isPre);
       elements.translationBadge.classList.toggle("is-final", !isPre);
     }
@@ -1010,23 +1008,29 @@ function handleServerMessage(message) {
       isPre ? `预翻译 · ${message.target_lang}` : `定稿译文 · ${message.target_lang}`,
       `${message.translated_text} (${latency || "cache"})`,
     );
-  } else if (message.type === "level") {
+  },
+
+  level(message) {
     elements.probability.textContent = message.probability.toFixed(3);
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
     elements.vadState.textContent = message.state;
     elements.energy.textContent = `${message.energy_dbfs.toFixed(1)} dBFS`;
     window.__ovaStage?.setAudioLevel((message.energy_dbfs + 55) / 45);
-  } else if (message.type === "vad_event") {
+  },
+
+  vad_event(message) {
     addEvent(message);
     if (message.event === "speech_start" && screenStream) captureAndSendVisionFrame(true);
-  } else if (message.type === "screen_highlight") {
+  },
+
+  screen_highlight(message) {
     showScreenHighlight(message.x, message.y, message.label || "");
-  } else if (message.type === "vision_status") {
+  },
+
+  vision_status(message) {
     visionAttachedToLlm = Boolean(message.attached_to_llm);
     if (elements.visionStatus) {
-      elements.visionStatus.textContent = message.sharing
-        ? `屏幕共享 · ${message.buffered_frames} 帧缓存`
-        : "视觉待机";
+      elements.visionStatus.textContent = message.sharing ? `屏幕共享 · ${message.buffered_frames} 帧缓存` : "视觉待机";
       elements.visionStatus.classList.toggle("enabled", Boolean(message.sharing));
     }
     if (elements.visionBar && message.sharing) {
@@ -1037,23 +1041,23 @@ function handleServerMessage(message) {
         elements.visionStats.textContent = `缓存 ${message.buffered_frames} 帧 · ~${kb}KB · 已收 ${message.accepted_frames} / 去重 ${message.deduped_frames} · ${modeTag}`;
       }
     }
-  } else if (message.type === "transcript") {
-    if (message.is_final) {
-      turnLlmFinal = false;
-      turnHasAudio = false;
-      clearPlaybackFinishTimer();
-      const paragraph = document.createElement("p");
-      const timestamp = document.createElement("small");
-      timestamp.textContent = `${(message.at_ms / 1000).toFixed(2)}s`;
-      paragraph.append(timestamp, document.createTextNode(message.text || "（未识别到文字）"));
-      elements.transcriptList.prepend(paragraph);
-      elements.liveTranscript.textContent = message.text || "（未识别到文字）";
-      if (elements.conversationHistory) elements.conversationHistory.open = true;
-      setVoiceState("thinking", "正在理解");
-    } else {
+  },
+
+  transcript(message) {
+    if (!message.is_final) {
       elements.liveTranscript.textContent = message.text;
+      return;
     }
-  } else if (message.type === "assistant") {
+    turnLlmFinal = false;
+    turnHasAudio = false;
+    clearPlaybackFinishTimer();
+    const text = message.text || "（未识别到文字）";
+    appendHistoryLine(elements.transcriptList, `${(message.at_ms / 1000).toFixed(2)}s`, text);
+    elements.liveTranscript.textContent = text;
+    setVoiceState("thinking", "正在理解");
+  },
+
+  assistant(message) {
     turnLlmFinal = Boolean(message.is_final);
     if (activeToolCalls.size > 0 && message.delta && !message.is_final) {
       const latest = Array.from(activeToolCalls.values()).pop();
@@ -1073,103 +1077,82 @@ function handleServerMessage(message) {
     } else {
       setVoiceState(message.text ? "speaking" : "thinking", message.text ? `${activePersona.name} 正在回答` : "正在思考");
     }
-    if (message.is_final) {
-      const paragraph = document.createElement("p");
-      const timestamp = document.createElement("small");
-      timestamp.textContent = `TURN ${message.turn_id}`;
-      paragraph.append(timestamp, document.createTextNode(message.text || "（模型未返回文字）"));
-      elements.assistantList.prepend(paragraph);
-      elements.liveAssistant.textContent = message.text || "（模型未返回文字）";
-      if (elements.conversationHistory) elements.conversationHistory.open = true;
-      if (playbackSources.size === 0) {
-        if (elements.ttsStatus.classList.contains("enabled")) {
-          if (turnHasAudio || !message.text) {
-            schedulePlaybackCompletionCheck(420);
-          } else {
-            elements.ttsStatus.textContent = "正在合成首帧";
-            setVoiceState("thinking", `${activePersona.name} 正在合成语音`);
-            schedulePlaybackCompletionCheck(15000);
-          }
+    if (!message.is_final) return;
+    const finalText = message.text || "（模型未返回文字）";
+    appendHistoryLine(elements.assistantList, `TURN ${message.turn_id}`, finalText);
+    elements.liveAssistant.textContent = finalText;
+    if (playbackSources.size === 0) {
+      if (elements.ttsStatus.classList.contains("enabled")) {
+        if (turnHasAudio || !message.text) {
+          schedulePlaybackCompletionCheck(420);
         } else {
-          setVoiceState("listening", "继续听你说");
+          elements.ttsStatus.textContent = "正在合成首帧";
+          setVoiceState("thinking", `${activePersona.name} 正在合成语音`);
+          schedulePlaybackCompletionCheck(15000);
         }
+      } else {
+        setVoiceState("listening", "继续听你说");
       }
     }
-  } else if (message.type === "assistant_cancelled") {
+  },
+
+  assistant_cancelled(message) {
     turnLlmFinal = true;
     turnHasAudio = false;
     cancelPlayback(message.turn_id);
     if (activeToolCalls.size > 0) {
       const names = Array.from(activeToolCalls.values()).map((entry) => entry.name).join(", ");
       activeToolCalls.clear();
-      setToolCard({
-        state: "cancelled",
-        title: `工具调用已取消`,
-        detail: `因用户打断中止：${names}`,
-      });
+      setToolCard({ state: "cancelled", title: "工具调用已取消", detail: `因用户打断中止：${names}` });
     }
     bargeInTotal += 1;
     if (elements.bargeInCount) {
       elements.bargeInCount.textContent = `打断 ${bargeInTotal} 次`;
       elements.bargeInCount.classList.add("active");
     }
-    if (elements.heroBargeIn) {
-      elements.heroBargeIn.textContent = `${bargeInTotal} 次`;
-    }
-    elements.events.querySelector(".empty-event")?.remove();
-    const item = document.createElement("li");
-    item.className = "event-bargein";
-    item.innerHTML = `<time>TURN ${message.turn_id}</time><strong>用户打断 (Barge-in)</strong><span>已取消当前生成与播放</span>`;
-    elements.events.prepend(item);
+    if (elements.heroBargeIn) elements.heroBargeIn.textContent = `${bargeInTotal} 次`;
+    appendSafeEvent("event-bargein", `TURN ${message.turn_id}`, "用户打断 (Barge-in)", "已取消当前生成与播放");
     elements.llmStatus.textContent = "已被新语音打断";
     if (elements.ttsStatus.classList.contains("enabled")) elements.ttsStatus.textContent = "播放已打断";
     elements.liveAssistant.textContent = "收到，你说，我听着呢。";
     setVoiceState("listening", "你说，我听着呢");
-  } else if (message.type === "turn_decision") {
-    elements.events.querySelector(".empty-event")?.remove();
-    const item = document.createElement("li");
+  },
+
+  turn_decision(message) {
     const isInterrupt = message.action === "interrupt";
     const isBackchannel = message.action === "backchannel" || message.action === "ignore_echo";
-    item.className = isInterrupt ? "event-bargein" : isBackchannel ? "event-backchannel" : "event-start";
+    const cls = isInterrupt ? "event-bargein" : isBackchannel ? "event-backchannel" : "event-start";
     const turnLabel = message.turn_id != null ? `TURN ${message.turn_id}` : `${(message.decided_at_ms / 1000).toFixed(2)}s`;
     const actionLabel = TURN_ACTION_LABELS[message.action] || message.action;
-    item.innerHTML = `<time>${turnLabel}</time><strong>Smart Turn · ${actionLabel}</strong><span>${message.reason} · ${message.engine}</span>`;
-    elements.events.prepend(item);
-
+    const detail = `${message.reason} · ${message.engine}`;
+    appendSafeEvent(cls, turnLabel, `Smart Turn · ${actionLabel}`, detail);
     if (elements.heroTurnDecision) elements.heroTurnDecision.textContent = actionLabel;
-    if (elements.heroTurnReason) elements.heroTurnReason.textContent = `${message.reason} · ${message.engine}`;
+    if (elements.heroTurnReason) elements.heroTurnReason.textContent = detail;
     if (elements.smartTurnText) elements.smartTurnText.textContent = `Smart Turn · ${actionLabel}`;
     if (elements.smartTurnBadge) {
       elements.smartTurnBadge.classList.toggle("decision-bargein", isInterrupt);
       elements.smartTurnBadge.classList.toggle("decision-backchannel", isBackchannel);
     }
-  } else if (message.type === "tool_call") {
+  },
+
+  tool_call(message) {
     const argsSummary = clipText(JSON.stringify(message.arguments || {}), 160);
     activeToolCalls.set(message.call_id, { name: message.name, argsSummary });
-    setToolCard({
-      state: "running",
-      title: `正在调用 ${message.name}`,
-      detail: argsSummary,
-    });
+    setToolCard({ state: "running", title: `正在调用 ${message.name}`, detail: argsSummary });
     appendSafeEvent("event-tool", `TURN ${message.turn_id}`, `工具调用 · ${message.name}`, argsSummary);
-  } else if (message.type === "tool_result") {
+  },
+
+  tool_result(message) {
     activeToolCalls.delete(message.call_id);
-    const outSummary = clipText(message.output || "", 160);
+    const outSummary = clipText(message.output || "", 160) || "（空返回）";
     const isErr = Boolean(message.is_error);
-    setToolCard({
-      state: isErr ? "error" : "done",
-      title: `${message.name} ${isErr ? "执行失败" : "返回结果"}`,
-      detail: outSummary || "（空返回）",
-    });
-    appendSafeEvent(
-      isErr ? "event-bargein" : "event-tool-done",
-      `TURN ${message.turn_id}`,
-      `工具${isErr ? "失败" : "返回"} · ${message.name}`,
-      outSummary || "（空返回）",
-    );
-  } else if (message.type === "audio_frame") {
-    scheduleAudio(message);
-  } else if (message.type === "playback_state") {
+    setToolCard({ state: isErr ? "error" : "done", title: `${message.name} ${isErr ? "执行失败" : "返回结果"}`, detail: outSummary });
+    appendSafeEvent(isErr ? "event-bargein" : "event-tool-done", `TURN ${message.turn_id}`, `工具${isErr ? "失败" : "返回"} · ${message.name}`, outSummary);
+  },
+
+  audio_frame: scheduleAudio,
+
+  playback_state(message) {
     const sentSec = (message.sent_ms / 1000).toFixed(2);
     const playedSec = (message.played_ms / 1000).toFixed(2);
     elements.sentAudio.textContent = `${sentSec} s`;
@@ -1180,68 +1163,49 @@ function handleServerMessage(message) {
       const pct = message.sent_ms > 0 ? Math.min(100, Math.round((message.played_ms / message.sent_ms) * 100)) : 0;
       elements.playoutFill.style.width = `${pct}%`;
     }
-  } else if (message.type === "latency") {
-    const duration = message.durations_ms;
-    const format = (value) => {
-      if (!Number.isFinite(value)) return "—";
-      if (value < 1) return `${value.toFixed(3)} ms`;
-      if (value < 10) return `${value.toFixed(1)} ms`;
-      return `${Math.round(value)} ms`;
-    };
-    const asrMs = Number.isFinite(duration.asr_finalize_ms) ? Math.max(0, duration.asr_finalize_ms) : 0;
-    const llmMs = Number.isFinite(duration.llm_ttft_ms) ? Math.max(0, duration.llm_ttft_ms) : 0;
-    const hasSentence = Number.isFinite(duration.llm_first_sentence_ms) && Number.isFinite(duration.llm_ttft_ms);
-    const sentenceDelta = hasSentence
-      ? Math.max(0, duration.llm_first_sentence_ms - duration.llm_ttft_ms)
-      : 0;
-    const ttsMs = Number.isFinite(duration.tts_first_audio_ms) ? Math.max(0, duration.tts_first_audio_ms) : 0;
-    const playDelta =
-      Number.isFinite(duration.playback_start_ms) && Number.isFinite(duration.server_first_audio_ms)
-        ? Math.max(0, duration.playback_start_ms - duration.server_first_audio_ms)
-        : 0;
+  },
 
-    elements.asrLatency.textContent = format(duration.asr_finalize_ms);
-    elements.llmLatency.textContent = format(duration.llm_ttft_ms);
-    if (elements.sentenceLatency) {
-      elements.sentenceLatency.textContent = hasSentence ? format(sentenceDelta) : "—";
-    }
-    elements.ttsLatency.textContent = format(duration.tts_first_audio_ms);
-    elements.playbackLatency.textContent = format(
-      Number.isFinite(duration.playback_start_ms) ? playDelta : duration.playback_start_ms
-    );
+  latency(message) {
+    const d = message.durations_ms;
+    const asrMs = Number.isFinite(d.asr_finalize_ms) ? Math.max(0, d.asr_finalize_ms) : 0;
+    const llmMs = Number.isFinite(d.llm_ttft_ms) ? Math.max(0, d.llm_ttft_ms) : 0;
+    const hasSentence = Number.isFinite(d.llm_first_sentence_ms) && Number.isFinite(d.llm_ttft_ms);
+    const sentenceDelta = hasSentence ? Math.max(0, d.llm_first_sentence_ms - d.llm_ttft_ms) : 0;
+    const ttsMs = Number.isFinite(d.tts_first_audio_ms) ? Math.max(0, d.tts_first_audio_ms) : 0;
+    const playDelta = Number.isFinite(d.playback_start_ms) && Number.isFinite(d.server_first_audio_ms)
+      ? Math.max(0, d.playback_start_ms - d.server_first_audio_ms)
+      : 0;
+
+    elements.asrLatency.textContent = formatLatencyMs(d.asr_finalize_ms);
+    elements.llmLatency.textContent = formatLatencyMs(d.llm_ttft_ms);
+    if (elements.sentenceLatency) elements.sentenceLatency.textContent = hasSentence ? formatLatencyMs(sentenceDelta) : "—";
+    elements.ttsLatency.textContent = formatLatencyMs(d.tts_first_audio_ms);
+    elements.playbackLatency.textContent = formatLatencyMs(Number.isFinite(d.playback_start_ms) ? playDelta : d.playback_start_ms);
 
     const vals = [asrMs, llmMs, sentenceDelta, ttsMs, playDelta];
     const stageSum = vals.reduce((acc, v) => acc + v, 0);
-    const outputLatencyMs =
-      context && Number.isFinite(context.outputLatency) && context.outputLatency > 0
-        ? context.outputLatency * 1000
-        : 0;
-    const rawE2eTotal = Number.isFinite(duration.playback_start_ms)
-      ? duration.playback_start_ms
-      : Number.isFinite(duration.server_first_audio_ms)
-        ? duration.server_first_audio_ms
+    const outputLatencyMs = context && Number.isFinite(context.outputLatency) && context.outputLatency > 0
+      ? context.outputLatency * 1000
+      : 0;
+    const rawE2eTotal = Number.isFinite(d.playback_start_ms)
+      ? d.playback_start_ms
+      : Number.isFinite(d.server_first_audio_ms)
+        ? d.server_first_audio_ms
         : stageSum;
     const e2eTotal = rawE2eTotal > 0 ? rawE2eTotal + outputLatencyMs : 0;
-    if (elements.outputLatency) {
-      elements.outputLatency.textContent = outputLatencyMs > 0 ? format(outputLatencyMs) : "0 ms";
-    }
+    if (elements.outputLatency) elements.outputLatency.textContent = outputLatencyMs > 0 ? formatLatencyMs(outputLatencyMs) : "0 ms";
     if (e2eTotal > 0 && !message.interrupted) {
       latencyHistory.push(e2eTotal);
       const p50 = computePercentile(latencyHistory, 0.5);
       const p95 = computePercentile(latencyHistory, 0.95);
       if (elements.sessionPercentiles && p50 !== null && p95 !== null) {
-        elements.sessionPercentiles.textContent = `${format(p50)} / ${format(p95)}`;
+        elements.sessionPercentiles.textContent = `${formatLatencyMs(p50)} / ${formatLatencyMs(p95)}`;
       }
-      if (elements.turnCountMetric) {
-        elements.turnCountMetric.textContent = String(latencyHistory.length);
-      }
+      if (elements.turnCountMetric) elements.turnCountMetric.textContent = String(latencyHistory.length);
     }
-    if (elements.latencyTotal) {
-      elements.latencyTotal.textContent = e2eTotal > 0 ? `总计 ${format(e2eTotal)}` : "—";
-    }
-    if (elements.heroLatency && e2eTotal > 0) {
-      elements.heroLatency.textContent = format(e2eTotal);
-    }
+    if (elements.latencyTotal) elements.latencyTotal.textContent = e2eTotal > 0 ? `总计 ${formatLatencyMs(e2eTotal)}` : "—";
+    if (elements.heroLatency && e2eTotal > 0) elements.heroLatency.textContent = formatLatencyMs(e2eTotal);
+
     const segs = [elements.segAsr, elements.segLlm, elements.segSentence, elements.segTts, elements.segPlay];
     let offset = 0;
     segs.forEach((seg, idx) => {
@@ -1251,13 +1215,21 @@ function handleServerMessage(message) {
       seg.setAttribute("width", w.toFixed(2));
       offset += w;
     });
-  } else if (message.type === "stopped") {
+  },
+
+  stopped(message) {
     elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
     cleanup("已停止");
-  } else if (message.type === "error") {
+  },
+
+  error(message) {
     setError(message.message);
     if (message.stage === "llm") elements.llmStatus.textContent = "LLM 错误";
-  }
+  },
+};
+
+function handleServerMessage(message) {
+  SERVER_HANDLERS[message?.type]?.(message);
 }
 
 function connectSession(sampleRate) {

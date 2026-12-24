@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 from collections.abc import AsyncIterator, Sequence
+from contextlib import suppress
 from copy import copy
 from itertools import count
 from pathlib import Path
@@ -79,6 +80,9 @@ from open_voice_agent.runtime.turn_bridge import (
 )
 from open_voice_agent.transport.browser_security import (
     ALLOWED_BROWSER_ASSETS,
+    BINARY_BROWSER_ASSETS,
+    asset_headers,
+    browser_asset_etag,
     is_valid_ws_origin,
 )
 from open_voice_agent.transport.browser_security import (
@@ -213,16 +217,19 @@ def create_browser_app(
         name = request.match_info["name"]
         if name not in ALLOWED_BROWSER_ASSETS:
             raise web.HTTPNotFound()
-        if name == "sample-question.wav" or name.endswith(".webp"):
+        headers = asset_headers(name)
+        if request.headers.get("If-None-Match") == browser_asset_etag(name):
+            return web.Response(status=304, headers=headers)
+        if name in BINARY_BROWSER_ASSETS:
             return web.Response(
                 body=_browser_asset_bytes(name),
                 content_type=ALLOWED_BROWSER_ASSETS[name],
-                headers=_security_headers(),
+                headers=headers,
             )
         return web.Response(
             text=_browser_asset(name),
             content_type=ALLOWED_BROWSER_ASSETS[name],
-            headers=_security_headers(),
+            headers=headers,
         )
 
     async def health(_: Any) -> Any:
@@ -385,10 +392,8 @@ def create_browser_app(
             nonlocal pre_translate_task
             if pre_translate_task is not None and not pre_translate_task.done():
                 pre_translate_task.cancel()
-                try:
+                with suppress(BaseException):
                     await pre_translate_task
-                except BaseException:
-                    pass
             pre_translate_task = None
 
         async def emit_transcript(
@@ -744,10 +749,8 @@ def create_browser_app(
             if agent_session is not None:
                 await agent_session.close()
             if session.started:
-                try:
+                with suppress(ValueError):
                     session.finish()
-                except ValueError:
-                    pass
         return socket
 
     app = web.Application(client_max_size=MAX_WS_MESSAGE_BYTES)
@@ -761,18 +764,19 @@ def create_browser_app(
         app.cleanup_ctx.append(provider_lifecycle_context)
     if mcp_urls or knowledge is not None or memory is not None:
 
+        async def _discover_mcp_tools(mcp_url: str) -> None:
+            with suppress(Exception):
+                bridge = McpHttpToolBridge(McpServerConfig(url=mcp_url))
+                discovered = await bridge.discover_tools()
+                existing_names = {t.name for t in active_tools}
+                for tool in discovered:
+                    if tool.name not in existing_names:
+                        active_tools.append(tool)
+                        existing_names.add(tool.name)
+
         async def agent_extensions_context(_: Any) -> AsyncIterator[None]:
             for mcp_url in mcp_urls:
-                try:
-                    bridge = McpHttpToolBridge(McpServerConfig(url=mcp_url))
-                    discovered = await bridge.discover_tools()
-                    existing_names = {t.name for t in active_tools}
-                    for tool in discovered:
-                        if tool.name not in existing_names:
-                            active_tools.append(tool)
-                            existing_names.add(tool.name)
-                except Exception:
-                    pass
+                await _discover_mcp_tools(mcp_url)
             yield
             if own_providers:
                 if knowledge is not None and hasattr(knowledge, "aclose"):
