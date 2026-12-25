@@ -1,0 +1,371 @@
+import AVFoundation
+import AppKit
+import ScreenCaptureKit
+
+// Real capture of a single self-owned window. No microphone or unrelated screen content.
+extension Guide {
+  func runSmoke() async {
+    let fixture = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 660, height: 360),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    fixture.backgroundColor = .white
+    fixture.level = .floating
+    fixture.center()
+    let control = NSRect(x: 420, y: 96, width: 180, height: 62)
+    for (label, rect) in [
+      ("Export", control), ("Settings", NSRect(x: 60, y: 230, width: 180, height: 62)),
+    ] {
+      let field = NSTextField(labelWithString: label)
+      field.font = .systemFont(ofSize: 30, weight: .semibold)
+      field.alignment = .center
+      field.backgroundColor = .systemBlue
+      field.drawsBackground = true
+      field.textColor = .white
+      field.frame = rect
+      fixture.contentView?.addSubview(field)
+    }
+    fixture.ignoresMouseEvents = true
+    fixture.orderFrontRegardless()
+    panel.ignoresMouseEvents = true
+    input.isEditable = false
+    do {
+      try testReuse()
+      let commands = try ActionPlan.parse("A 点击预览，再点下一步，B 输入「小O，测试」，C 向上滚动", count: 3)
+      guard commands.count == 4, commands[2] == PlannedStep(slot: 1, action: .insert("小O，测试"))
+      else { throw GuideError.changed }
+      for rejected in [
+        "点击发送", "C 点下一步", "点击删除", "输入「未结束", "输入", "点击付款",
+        Array(repeating: "点预览", count: 13).joined(separator: "，"),
+      ] {
+        guard (try? ActionPlan.parse(rejected, count: 2)) == nil else { throw GuideError.changed }
+      }
+      print("PASS action grammar, literal text, window and policy limits")
+      try await Task.sleep(for: .milliseconds(350))
+      guard #available(macOS 14.4, *) else { throw GuideError.changed }
+      let list = try await SCShareableContent.currentProcess
+      guard let window = list.windows.first(where: { Int($0.windowID) == fixture.windowNumber })
+      else {
+        throw GuideError.changed
+      }
+      target = window
+      select.title = "Xiao O · Test"
+      let scope = Target(window)
+      let start = Date()
+      let answer = try await locate(window, question: "Export")
+      try check(answer, control)
+      print(
+        "PASS ScreenCaptureKit → Vision → click-through ring",
+        Int(Date().timeIntervalSince(start) * 1000), "ms")
+      message.stringValue = answer.answer
+      try await Task.sleep(for: .milliseconds(200))
+      if let path = env["OVA_ARROW_IMAGE"], let canvas = marker?.contentView as? GuideCanvas,
+        let item = canvas.items.first
+      {
+        let box = CGRect(
+          x: item.xNorm * canvas.bounds.width / 1000 - 160,
+          y: item.yNorm * canvas.bounds.height / 1000 - 112, width: 320, height: 224)
+        if let bitmap = canvas.bitmapImageRepForCachingDisplay(in: box) {
+          canvas.cacheDisplay(in: box, to: bitmap)
+          try bitmap.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: path))
+        }
+      }
+      toggleCompact()
+      refreshCompact()
+      guard mini.caption.stringValue == "已定位 · Export", marker?.isVisible == true else {
+        throw GuideError.changed
+      }
+      toggleCompact()
+      if let path = env["OVA_MINI_IMAGE"] {
+        panel.orderFrontRegardless()
+        toggleCompact()
+        refreshCompact()
+        defer {
+          toggleCompact()
+          panel.orderOut(nil)
+        }
+        if let view = panel.contentView,
+          let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        {
+          view.cacheDisplay(in: view.bounds, to: bitmap)
+          try bitmap.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: path))
+        }
+      }
+      if let path = env["OVA_GUIDE_SMOKE_PANEL"] {
+        // Render only our panel for layout inspection.
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        if let view = panel.contentView,
+          let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        {
+          view.cacheDisplay(in: view.bounds, to: bitmap)
+          try bitmap.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: path))
+        }
+      }
+      stop()
+      guard marker == nil, previous.isEmpty else { throw GuideError.changed }
+      input.stringValue = "Export"
+      submit()
+      let pending = job
+      stop()
+      await pending?.value
+      guard marker == nil, previous.isEmpty else { throw GuideError.changed }
+      print("PASS stop clears ring and cancelled turn cannot repaint")
+      var before = [UInt8](repeating: 100, count: 6144)
+      let after = before
+      before[32 * 96 + 48] = 0
+      guard !stable(before, after, Reply(answer: "", x: 500, y: 500)) else {
+        throw GuideError.changed
+      }
+      let absent = try await locate(window, question: "Missing")
+      guard absent.x == nil, marker == nil else { throw GuideError.changed }
+      print("PASS missing label and changed target pixels")
+      if CommandLine.arguments.contains("--long") {
+        try await Task.sleep(for: .seconds(31))
+        input.stringValue = "Export"
+        submit()
+        await job?.value
+        guard previous.contains("Export"), marker?.isVisible == true else {
+          throw GuideError.changed
+        }
+        print("PASS 31-second idle refresh through submit")
+        stop()
+      }
+      try await testSpeech()
+      try await testBilingual(window: window)
+      if let path = env["OVA_DUPLEX_FIXTURE"] {
+        // First two utterances are the same commands as the text checks below.
+        try await duplex.start(replayRate: 48000)
+        for _ in 0..<150 {
+          if duplex.ready { break }
+          try await Task.sleep(for: .milliseconds(100))
+        }
+        guard duplex.ready else { throw DuplexError.runtime }
+        toggleCompact()
+        refreshCompact()
+        guard mini.state.stringValue.contains("麦克风开") else { throw GuideError.speech }
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        var checked = 0
+        for i in stride(from: 0, to: data.count, by: 3072) {
+          duplex.inject(data.subdata(in: i..<min(i + 3072, data.count)))
+          try await Task.sleep(for: .milliseconds(32))
+          if checked == 0 && previous.contains("导出") {
+            try checkMarker(control, in: fixture)
+            checked += 1
+          } else if checked == 1 && previous.contains("设置") {
+            try checkMarker(NSRect(x: 60, y: 230, width: 180, height: 62), in: fixture)
+            checked += 1
+          }
+        }
+        try await Task.sleep(for: .milliseconds(800))
+        guard checked == 2, !duplex.active, marker == nil else { throw GuideError.speech }
+        refreshCompact()
+        guard mini.state.stringValue.contains("麦克风关") else { throw GuideError.speech }
+        toggleCompact()
+        print("PASS continuous PCM → Silero → X-ASR → 2 native markers → spoken stop")
+      }
+      if model.isEnabled {
+        model.state = .on
+        let start = Date()
+        input.stringValue = "请帮我找到导出按钮"
+        submit()
+        await job?.value
+        try checkMarker(control, in: fixture)
+        guard previous.hasPrefix("请帮我找到导出按钮") else { throw GuideError.changed }
+        print(
+          "PASS AgentSession → VLM → click-through ring",
+          Int(Date().timeIntervalSince(start) * 1000), "ms")
+        if CommandLine.arguments.contains("--long") {
+          input.stringValue = "那设置呢？"
+          submit()
+          await job?.value
+          try checkMarker(NSRect(x: 60, y: 230, width: 180, height: 62), in: fixture)
+          print("PASS Chinese follow-up → Settings")
+        }
+        stop()
+        input.stringValue = "Export"
+        submit()
+        let pending = job
+        for _ in 0..<100 {
+          if worker != nil { break }
+          try await Task.sleep(for: .milliseconds(20))
+        }
+        guard worker != nil else { throw GuideError.model }
+        try await Task.sleep(for: .milliseconds(100))
+        stop()
+        await pending?.value
+        guard marker == nil, previous.isEmpty else { throw GuideError.changed }
+        print("PASS active VLM cancellation")
+      }
+      model.state = .off
+      _ = try await locate(window, question: "Export")
+      fixture.setFrameOrigin(NSPoint(x: fixture.frame.minX + 24, y: fixture.frame.minY))
+      try await Task.sleep(for: .milliseconds(450))
+      guard !scope.isVisible(), marker == nil else { throw GuideError.changed }
+      print("PASS window movement invalidates target")
+      fixture.orderOut(nil)
+      practice()
+      await job?.value
+      guard let practiceWindow, target != nil else { throw GuideError.changed }
+      for (q, i) in [("导出在哪里", 2), ("那设置呢", 0), ("预览", 1)] {
+        ask(q)
+        await job?.value
+        try checkMarker(NSRect(x: 40 + i * 200, y: 105, width: 178, height: 52), in: practiceWindow)
+      }
+      guard offer?.title == "Preview", confirm.isEnabled else { throw GuideError.changed }
+      if let path = env["OVA_CLICK_PANEL"] {
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        if let view = panel.contentView,
+          let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        {
+          view.cacheDisplay(in: view.bounds, to: bitmap)
+          try bitmap.representation(using: .png, properties: [:])?.write(
+            to: URL(fileURLWithPath: path))
+        }
+      }
+      confirm.performClick(nil)
+      guard message.stringValue.hasPrefix("已点击 Preview"), offer == nil, !confirm.isEnabled else {
+        throw GuideError.changed
+      }
+      ask("帮我点设置")
+      await job?.value
+      guard message.stringValue.hasPrefix("已点击 Settings") else { throw GuideError.changed }
+      ask("预览")
+      await job?.value
+      stop()
+      guard offer == nil, !confirm.isEnabled else { throw GuideError.changed }
+      print("PASS practice manual confirm, direct click, stop invalidation")
+      practiceWindow.close()
+      guard marker == nil, target == nil, !duplex.active else { throw GuideError.changed }
+      print("PASS practice window 3/3 and close")
+      exit(0)
+    } catch {
+      print("FAIL desktop smoke:", error.localizedDescription)
+      exit(1)
+    }
+  }
+
+  func testBilingual(window: SCWindow) async throws {
+    let labels = try await Task.detached { try recognize(try await snapshot(window)) }.value
+    let qs = [
+      ("请帮我找到导出按钮", "Export"), ("那设置在哪", "Settings"), ("Export", "Export"),
+      ("Settings", "Settings"),
+    ]
+    for (q, expected) in qs {
+      guard matchLabel(labels, question: q).label == expected else { throw GuideError.changed }
+    }
+    let left = VisibleLabel(text: "Export", box: CGRect(x: 0.1, y: 0.2, width: 0.2, height: 0.1))
+    let right = VisibleLabel(text: "Export", box: CGRect(x: 0.7, y: 0.2, width: 0.2, height: 0.1))
+    let both = [left, right]
+    guard matchLabel(both, question: "导出").x == nil,
+      matchLabel(both, question: "右边的导出").x == right.x,
+      matchLabel(both, question: "左边的导出").x == left.x,
+      refine(Reply(answer: "", x: 799, y: 753, label: "Export"), labels: [right]).x == right.x,
+      refine(Reply(answer: "", x: 400, y: 753, label: "Export"), labels: [right]).x == 400
+    else { throw GuideError.changed }
+    print("PASS bilingual labels, ambiguity, spatial hints, bounded refinement")
+    stop()
+  }
+
+  func testReuse() throws {
+    let stops = [
+      "请停止操作", "小O，马上停止！", "别再点了", "取消任务", "stop scrolling",
+      "Could you stop the current task please?", "Never mind", "关麦",
+    ]
+    for text in stops where !StopIntent.matches(text) {
+      throw ActionFailure("Missed stop: " + text)
+    }
+    for text in [
+      "输入「停止」", "停止按钮在哪", "点击暂停", "stopwatch", "please stop by the store", "别停止", "帮我写上 stop",
+    ] where StopIntent.matches(text) { throw ActionFailure("False stop: " + text) }
+    let primary = CGRect(x: 0, y: 0, width: 1600, height: 900)
+    let left = CGRect(x: -1280, y: 0, width: 1280, height: 800)
+    guard
+      PanelGeometry.visibleFrame(
+        at: CGPoint(x: -60, y: 800), screens: [(primary, primary), (left, left)]) == left,
+      PanelGeometry.visibleFrame(at: .zero, screens: []) == nil
+    else { throw GuideError.changed }
+    var geometry = PanelAnchor()
+    let small = CGSize(width: 352, height: 48)
+    let big = CGSize(width: 520, height: 208)
+    let dragged = CGRect(origin: CGPoint(x: -1280, y: 100), size: small)
+    let expanded = geometry.place(in: left, current: dragged, size: big)
+    guard left.contains(expanded),
+      geometry.place(in: left, current: expanded, size: small) == dragged,
+      primary.contains(geometry.place(in: primary, current: dragged, size: big))
+    else { throw GuideError.changed }
+    for point in [CGPoint(x: 4, y: 4), CGPoint(x: 1596, y: 896), CGPoint(x: 800, y: 450)] {
+      let target = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
+      let (start, end) = ArrowGeometry.arrowToElement(target, bounds: primary, reach: 72)
+      guard primary.contains(start), primary.contains(end), !target.contains(end),
+        ArrowGeometry.arrowControl(from: start, to: end) != nil
+      else { throw GuideError.changed }
+    }
+    let original = panel.frame
+    input.stringValue = "小O draft"
+    toggleCompact()
+    guard panel.frame.size == small, mini.timer != nil else { throw GuideError.changed }
+    toggleCompact()
+    guard panel.frame == original, input.stringValue == "小O draft", mini.timer == nil else {
+      throw GuideError.changed
+    }
+    input.stringValue = ""
+    automation.running = true
+    toggleCompact()
+    guard
+      let stopButton = mini.view.subviews.compactMap({ $0 as? NSButton }).first(where: {
+        $0.title == "停止"
+      })
+    else { throw GuideError.changed }
+    stopButton.performClick(nil)
+    guard !automation.running && !duplex.active && mini.expanded != nil else {
+      throw GuideError.changed
+    }
+    toggleCompact()
+    print("PASS bilingual stop whitelist, two-display geometry, arrow edge cases, mini round trip")
+  }
+
+  func testSpeech() async throws {
+    let synth = AVSpeechSynthesizer()
+    let line = AVSpeechUtterance(string: "请看标记处的导出按钮。")
+    line.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+    let frames = AsyncStream<Int> { continuation in
+      synth.write(line) { buffer in
+        if let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 {
+          continuation.yield(Int(pcm.frameLength))
+        } else {
+          continuation.finish()
+        }
+      }
+    }
+    var count = 0
+    for await n in frames { count += n }
+    guard count > 0 else { throw GuideError.speech }
+    print("PASS Chinese speech synthesis (PCM frames)", count)
+  }
+
+  func checkMarker(_ bounds: CGRect, in fixture: NSWindow) throws {
+    guard let marker, marker.isVisible, marker.ignoresMouseEvents,
+      let item = (marker.contentView as? OverlayCanvasView)?.items.first
+    else { throw GuideError.changed }
+    let screenPoint = CGPoint(
+      x: marker.frame.minX + item.xNorm * marker.frame.width / 1000,
+      y: marker.frame.maxY - item.yNorm * marker.frame.height / 1000)
+    guard bounds.contains(fixture.convertPoint(fromScreen: screenPoint)) else {
+      throw GuideError.changed
+    }
+  }
+
+  func check(_ answer: Reply, _ bounds: CGRect) throws {
+    guard let x = answer.x, let y = answer.y, let marker, marker.isVisible,
+      marker.ignoresMouseEvents,
+      bounds.contains(CGPoint(x: Double(x) * 0.66, y: 360 - Double(y) * 0.36))
+    else {
+      print("Expected center inside target, received", answer)
+      throw GuideError.changed
+    }
+  }
+}

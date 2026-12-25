@@ -12,7 +12,9 @@ from open_voice_agent.runtime.providers import CancellationMode, ProviderCapabil
 from open_voice_agent.vad.frame import PCM_SAMPLE_RATE, PcmFrame
 
 _CJK_PUNCT_SPACE_RE = re.compile(r"([，。！？；：、])\s+")
-_TAIL_PADDING_SECONDS = 0.32
+# Flush the final transducer chunk even when a short command ends abruptly.
+# Synthetic zeros are decoded immediately, never slept in wall-clock time.
+_TAIL_PADDING_SECONDS = 0.64
 
 
 def _normalize_transcript(text: str) -> str:

@@ -1,0 +1,105 @@
+[
+  {
+    "repo": "walidboulanouar/freefall",
+    "commit": "5eacc6ac6225f3ae2a6d122ddeb70dbf8dff1f9d",
+    "sha256": {
+      "LICENSE": "88609e5af51d7179633b2f967375596b4d99dc9f3c58d713d3be57b23ba9d9ad",
+      "app/Sources/FreefallCore/CommandBox.swift": "0a165cc547c09eca769f07d311c7026190354ccf1b856ba9a6747d4208fb6429"
+    },
+    "excerpts": [
+      {
+        "enum": "PanelGeometry",
+        "file": "app/Sources/FreefallCore/CommandBox.swift",
+        "lines": [
+          [
+            72,
+            103
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "repo": "Anil-matcha/open-skydive",
+    "commit": "ccca46659947037fbd21566807e83c683329b83c",
+    "sha256": {
+      "LICENSE": "d897a947c89503d7d5412364a4afc497f99d978c9ce352ca3b9e82183eab6e3b",
+      "app/Sources/OpenSkydiveCore/DrawGeometry.swift": "2d2b99fb9b1dbbcb20dfa7e3bfd2869e91bec8a4449de8bb703eb73941882ad8"
+    },
+    "excerpts": [
+      {
+        "enum": "ArrowGeometry",
+        "file": "app/Sources/OpenSkydiveCore/DrawGeometry.swift",
+        "lines": [
+          [
+            103,
+            125
+          ],
+          [
+            138,
+            162
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "repo": "pvasylets/DiveSky",
+    "commit": "b47f58d1803210494dab5cf9ad069bfbcd09bb76",
+    "sha256": {
+      "LICENSE": "26bbbc3cc07e910659486df15c34054de4e5cc0dfa49b9c6b2bf5a9f65011c83",
+      "Sources/DiveSkyCore/Commands.swift": "4234b51bec135b7722a60bc5cef5079fb01448ad665a8f3b6fc4916d1e848e6c",
+      "Sources/DiveSkyCore/VoiceTurn.swift": "00082f81342075c8b732d9020a7d1dcea0d0ca5081768ac31fcb9d4da60c1656",
+      "Sources/DiveSkyCore/WholePhrase.swift": "a7cb525a4ac3539e59615c828e6dfba0c78929be1427f236001565450bfa1fe1"
+    },
+    "excerpts": [
+      {
+        "enum": "CommandParser",
+        "file": "Sources/DiveSkyCore/Commands.swift",
+        "lines": [
+          [
+            57,
+            59
+          ]
+        ]
+      },
+      {
+        "enum": "VoiceStop",
+        "file": "Sources/DiveSkyCore/VoiceTurn.swift",
+        "lines": [
+          [
+            61,
+            77
+          ]
+        ]
+      },
+      {
+        "enum": "PhraseRules",
+        "file": "Sources/DiveSkyCore/WholePhrase.swift",
+        "lines": [
+          [
+            3,
+            25
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "repo": "saadkamal/opensky",
+    "commit": "841e939370745919cfcafa5df545ac159dd1b44d",
+    "sha256": {
+      "LICENSE": "0e9f947fde9cfce1a29b679842c7ae8d57f905a95d367957209f173ef9a37814",
+      "app/bar-bounds.js": "092be098297ab4f278402595782c2249ce005a1fdc6e9d2a59486a04f45fb292"
+    },
+    "excerpts": [],
+    "port": {
+      "file": "app/bar-bounds.js",
+      "target": "Guide/Floating.swift",
+      "lines": [
+        1,
+        62
+      ]
+    }
+  }
+]

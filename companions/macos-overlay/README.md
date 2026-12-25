@@ -1,5 +1,7 @@
 # macOS L1 Floating Guide Overlay (`ova-overlay`)
 
+For the integrated v0.4 panel, follow the [Desktop Guide](../../docs/desktop-guide.md). This page documents the separate JSON-lines overlay utility.
+
 A minimal, zero-dependency Swift/AppKit companion for `open-voice-agent` that
 delivers an **OpenAI Skydive-style L1 screen guide**: it draws a smooth,
 click-through glowing ring and tooltip directly above the target button on your
