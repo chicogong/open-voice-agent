@@ -28,6 +28,7 @@ from open_voice_agent.runtime import (
     SemanticEagerness,
     TurnAction,
     TurnDirective,
+    merge_transcript_segments,
 )
 from open_voice_agent.runtime.events import SessionEvent
 from open_voice_agent.runtime.providers import (
@@ -319,3 +320,163 @@ def test_audio_drc_boosts_far_field_compresses_loud_and_supports_dither_noise() 
     silence = b"\x00\x00" * PCM_SAMPLES_PER_FRAME
     noisy_out = drc_noise.process_pcm(silence)
     assert 5.0 < _pcm_rms(noisy_out) < 80.0
+
+
+def test_backchannel_config_validation_and_controller_lifecycle() -> None:
+    with pytest.raises(ValueError, match="cooldown_ms"):
+        BackchannelConfig(cooldown_ms=-1)
+    with pytest.raises(ValueError, match="must not be empty"):
+        BackchannelConfig(cues=())
+    with pytest.raises(ValueError, match="non-empty strings"):
+        BackchannelConfig(cues=("嗯", "  "))
+
+    cfg = BackchannelConfig(cooldown_ms=1000, cues=("嗯", "好的"))
+    bc = BackchannelController(cfg)
+    assert bc.config is cfg
+    assert bc.triggered_count == 0
+    assert bc.cancelled_count == 0
+
+    # Disabled controller never emits a cue.
+    disabled = BackchannelController(BackchannelConfig(enabled=False))
+    assert disabled.maybe_trigger(0, assistant_speaking=False) is None
+
+    first = bc.maybe_trigger(1000, assistant_speaking=False)
+    assert first is not None and first.text == "嗯"
+    assert bc.triggered_count == 1
+    # An active cue blocks a second trigger.
+    assert bc.maybe_trigger(5000, assistant_speaking=False) is None
+
+    # mark_completed ignores unknown ids and clears the matching active cue.
+    assert bc.mark_completed(first.cue_id + 99) is False
+    assert bc.mark_completed(first.cue_id) is True
+    assert bc.active_cue is None
+    assert bc.mark_completed(first.cue_id) is False
+
+    # Cooldown still applies after completion.
+    assert bc.maybe_trigger(1500, assistant_speaking=False) is None
+    second = bc.maybe_trigger(2000, assistant_speaking=False)
+    assert second is not None and second.text == "好的"
+
+    # cancel_on_user_speech=False leaves the active cue untouched.
+    keep = BackchannelController(BackchannelConfig(cancel_on_user_speech=False))
+    kept = keep.maybe_trigger(0, assistant_speaking=False)
+    assert kept is not None
+    assert keep.on_user_speech_continued(10) is None
+    assert keep.active_cue is kept
+    assert keep.cancelled_count == 0
+    # No active cue: nothing to cancel.
+    assert bc.on_user_speech_continued(2100) is None or bc.active_cue is None
+
+    bc.reset()
+    assert bc.active_cue is None
+    # reset clears cooldown, so the next cue fires immediately and rotates back to the first cue.
+    third = bc.maybe_trigger(2100, assistant_speaking=False)
+    assert third is not None and third.text == "嗯"
+
+
+def test_pending_text_config_validation_eagerness_and_edge_pushes() -> None:
+    assert str(SemanticEagerness.HIGH) == "high"
+    with pytest.raises(ValueError, match="positive"):
+        PendingTextConfig(normal_timeout_ms=0)
+    with pytest.raises(ValueError, match="max_wait_ms"):
+        PendingTextConfig(max_wait_ms=100)
+    with pytest.raises(ValueError, match="max_segments"):
+        PendingTextConfig(max_segments=0)
+
+    high = PendingTextConfig(eagerness=SemanticEagerness.HIGH)
+    low = PendingTextConfig(eagerness=SemanticEagerness.LOW)
+    auto = PendingTextConfig(eagerness=SemanticEagerness.AUTO)
+    assert high.timeout_for("我想问一下天气") == high.high_timeout_ms
+    assert low.timeout_for("我想问一下天气") == low.low_timeout_ms
+    assert auto.timeout_for("我想问一下然后") == auto.low_timeout_ms
+    assert auto.timeout_for("嗯好") == auto.normal_timeout_ms
+    assert auto.timeout_for("帮我查一下明天的天气") == auto.high_timeout_ms
+    assert PendingTextConfig().timeout_for("任意文本") == 700
+
+    buf = PendingTextBuffer(high)
+    assert buf.config is high
+    assert buf.flush() is None
+    assert buf.poll_timeout(0) is None
+
+    # Empty segment on an empty buffer commits nothing.
+    assert buf.push("   ", now_ms=0, action=TurnAction.COMMIT) is None
+
+    # Blank and duplicate segments are not appended twice.
+    assert buf.push("我想", now_ms=0, action=TurnAction.WAIT) is None
+    assert buf.push("", now_ms=10, action=TurnAction.WAIT) is None
+    assert buf.push("我想", now_ms=20, action=TurnAction.WAIT) is None
+    assert buf.segment_count == 1
+    assert buf.pending_text == "我想"
+
+    # HIGH eagerness flushes after 300 ms of silence.
+    assert buf.poll_timeout(200) is None
+    assert buf.poll_timeout(320) == "我想"
+
+    # Switching eagerness keeps the other timeout settings.
+    buf.update_eagerness(SemanticEagerness.LOW)
+    assert buf.config.eagerness is SemanticEagerness.LOW
+    assert buf.config.high_timeout_ms == high.high_timeout_ms
+    buf.push("hello", now_ms=1000, action=TurnAction.WAIT)
+    buf.push("world", now_ms=1100, action=TurnAction.WAIT)
+    assert buf.pending_text == "hello world"
+    assert buf.poll_timeout(2000) is None
+    assert buf.poll_timeout(2600) == "hello world"
+
+    # Reaching max_segments commits immediately.
+    small = PendingTextBuffer(PendingTextConfig(max_segments=2))
+    assert small.push("第一段", now_ms=0, action=TurnAction.WAIT) is None
+    assert small.push("第二段", now_ms=100, action=TurnAction.WAIT) == "第一段第二段"
+    assert small.segment_count == 0
+
+    # CJK punctuation counts as CJK, so no space is inserted around it.
+    assert merge_transcript_segments(["你好，", "世界"]) == "你好，世界"
+    assert merge_transcript_segments(["", "  ", "abc"]) == "abc"
+
+
+def test_audio_drc_config_validation_frame_and_stdlib_paths() -> None:
+    for kwargs in (
+        {"threshold_dbfs": -100.0},
+        {"ratio": 0.5},
+        {"knee_db": -1.0},
+        {"makeup_gain_db": 40.0},
+        {"attack_ms": 0.0},
+        {"noise_dbfs": -10.0},
+    ):
+        with pytest.raises(ValueError):
+            AudioDrcConfig(**kwargs)
+
+    cfg = AudioDrcConfig(knee_db=6.0)
+    drc = AudioDRC(cfg)
+    assert drc.config is cfg
+    assert drc.uses_numpy is True
+
+    # Empty input passes through; odd byte length is rejected.
+    assert drc.process_pcm(b"") == b""
+    with pytest.raises(ValueError, match="even"):
+        drc.process_pcm(b"\x00")
+
+    quiet = _tone_pcm(amplitude=400)
+    frame = PcmFrame(sequence=7, data=quiet)
+    out_frame = drc.process_frame(frame)
+    assert out_frame.sequence == 7
+    assert out_frame.sample_rate == 16_000
+    assert len(out_frame.data) == len(quiet)
+    drc.reset()
+
+    # Soft-knee region: drive the envelope into the knee around the threshold.
+    knee = AudioDRC(AudioDrcConfig(threshold_dbfs=-24.0, knee_db=12.0, makeup_gain_db=0.0))
+    mid = _tone_pcm(amplitude=2000)
+    for _ in range(6):
+        knee_out = knee.process_pcm(mid)
+    assert len(knee_out) == len(mid)
+
+    # Stdlib fallback: empty buffer, noise, and clipping in both directions.
+    stdlib = AudioDRC(AudioDrcConfig(add_noise_listening=True, noise_seed=1, makeup_gain_db=36.0))
+    stdlib._np = None
+    assert stdlib.uses_numpy is False
+    assert stdlib._process_stdlib(b"") == b""
+    loud = struct.pack("<4h", 32767, -32768, 30000, -30000)
+    clipped = stdlib._process_stdlib(loud)
+    vals = struct.unpack("<4h", clipped)
+    assert max(vals) <= 32767 and min(vals) >= -32768
+    assert vals[0] == 32767 or vals[1] == -32768
