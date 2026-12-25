@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 support="$HOME/Library/Application Support/XiaoO"
-runtime="${XIAOO_RUNTIME:-duplex-b11}"
+runtime="${XIAOO_RUNTIME:-duplex-b12}"
 app="$HOME/Applications/XiaoO.app"
 model_dir="${OVA_GUIDE_AUDIO:-../../.models}"
 [[ "$runtime" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
@@ -43,9 +43,17 @@ cp .build/XiaoO.icns "$staging/Contents/Resources/"
 if [[ -f "$support/$runtime/lib/SpeexDSP-COPYING" ]]; then
   cp "$support/$runtime/lib/SpeexDSP-COPYING" "$staging/Contents/Resources/"
 fi
+if [[ -n "${XIAOO_CUES_DIR:-}" ]]; then
+  for cue in review done cancelled front help; do
+    install -m 644 "$XIAOO_CUES_DIR/voice-$cue.pcm" "$staging/Contents/Resources/"
+  done
+fi
 plist="$staging/Contents/Info.plist"
 plutil -insert CFBundleIconFile -string XiaoO.icns "$plist"
 plutil -insert XiaoORuntime -string "$runtime" "$plist"
+if [[ -n "${OVA_DESKTOP_MODEL:-}" ]]; then
+  plutil -insert XiaoOAssistantModel -string "$OVA_DESKTOP_MODEL" "$plist"
+fi
 if [[ -n "${OVA_GUIDE_URL:-}" && -n "${OVA_GUIDE_MODEL:-}" ]]; then
   [[ "$OVA_GUIDE_URL" == http://127.0.0.1:* && "$OVA_GUIDE_URL" != *"@"* && "$OVA_GUIDE_URL" != *"?"* ]] || exit 2
   plutil -insert XiaoOEndpoint -string "$OVA_GUIDE_URL" "$plist"
@@ -55,7 +63,7 @@ if [[ -n "${XIAOO_ASR_HOST:-}" && -n "${XIAOO_TTS_HOST:-}" ]]; then
   plutil -insert XiaoOAsrHost -string "$XIAOO_ASR_HOST" "$plist"
   plutil -insert XiaoOTtsHost -string "$XIAOO_TTS_HOST" "$plist"
 fi
-codesign --force --sign - "$staging"
+codesign --force --timestamp=none --sign "${XIAOO_SIGN_IDENTITY:--}" "$staging"
 codesign --verify --strict --deep "$staging"
 ditto "$staging" "$app"
 codesign --verify --strict --deep "$app"

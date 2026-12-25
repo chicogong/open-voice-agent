@@ -58,6 +58,8 @@ extension Guide {
     }
     guard let w = practiceWindow else { return }
     w.orderFrontRegardless()
+    followsFront = false
+    lastScreen = nil
     practiceActive = true
     let epoch = generation
     job = Task {

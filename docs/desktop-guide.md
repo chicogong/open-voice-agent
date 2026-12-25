@@ -1,5 +1,9 @@
 # Xiao O Desktop Guide · v0.5 development preview
 
+**Build 12** · [本机看屏、语音路径、真实应用验收与限制](assistant-build12.md)。当前安装版默认本机识别，L20 朗读。
+
+**Build 11** · [真人外放基线和定位超时](assistant-build11.md)。
+
 **Build 10** · [默认后台语音、语速、唤醒与测试边界](assistant-build10.md)。下文的旧版语音默认值仅作历史记录。
 
 **Build 9** · [单框交互、语音指令与本机诊断](assistant-build9.md)。历史版本截图和操作说明见下文。

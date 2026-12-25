@@ -24,7 +24,8 @@ enum LocalPlanner {
     req.timeoutInterval = 30
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.httpBody = try JSONSerialization.data(withJSONObject: [
-      "model": "qwen3:4b-instruct", "stream": false, "format": "json", "prompt": prompt,
+      "model": ProcessInfo.processInfo.environment["OVA_DESKTOP_MODEL"] ?? "qwen3:4b-instruct",
+      "think": false, "stream": false, "format": "json", "prompt": prompt,
       "options": ["temperature": 0, "num_predict": 400],
     ])
     let session = URLSession(configuration: .ephemeral)
@@ -38,13 +39,19 @@ enum LocalPlanner {
       try JSONDecoder().decode([String: [Candidate]].self, from: Data(result.response.utf8))[
         "steps"] ?? []
     guard !rows.isEmpty else { throw ActionFailure("没有可执行的安全步骤，请说出窗口、操作和目标。") }
+    return try validate(rows, request: request, count: count)
+  }
+
+  static func validate(_ rows: [Candidate], request: String, count: Int) throws -> [PlannedStep] {
+    try SpokenIntent.checkPlan(request)
+    let keyText = normalized(request)
     let steps = try rows.map { row -> PlannedStep in
       guard let i = ActionPlan.names.firstIndex(of: row.slot) else { throw GuideError.changed }
       let op: Operation
       switch row.action {
       case "click":
         let key = normalized(row.argument)
-        guard
+        guard !key.isEmpty, ["点", "按", "选择"].contains(where: keyText.contains),
           normalized(request).contains(key)
             || labelPairs.contains(where: {
               $0.contains(key) && $0.contains(where: { normalized(request).contains($0) })
@@ -52,10 +59,16 @@ enum LocalPlanner {
         else { throw ActionFailure("按钮名未出现在请求中。") }
         op = .click(row.argument)
       case "insert":
-        guard request.contains(row.argument) else { throw ActionFailure("输入内容必须来自你的原话。") }
+        guard !row.argument.isEmpty,
+          ["输入", "填写", "写入", "写上", "填入"].contains(where: keyText.contains),
+          request.contains("「" + row.argument + "」") || request.contains("“" + row.argument + "”")
+        else { throw ActionFailure("输入内容必须来自你的原话。") }
         op = .insert(row.argument)
-      case "up": op = .scroll(-1)
-      case "down": op = .scroll(1)
+      case "up", "down":
+        let down = row.action == "down"
+        let cues = down ? ["往下", "向下", "下滚", "下翻", "下滑"] : ["往上", "向上", "上滚", "上翻", "上滑"]
+        guard cues.contains(where: keyText.contains) else { throw ActionFailure("无法核对滚动方向。") }
+        op = .scroll(down ? 1 : -1)
       default: throw ActionFailure("不支持该操作。")
       }
       return PlannedStep(slot: i, action: op)

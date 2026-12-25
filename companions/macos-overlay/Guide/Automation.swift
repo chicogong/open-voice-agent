@@ -124,7 +124,13 @@ extension Guide {
     let a = automation
     guard AXIsProcessTrusted(), !a.windows.isEmpty else {
       trace.log(.planFailed)
-      message.stringValue = "请授权辅助功能并选择窗口。"
+      if !AXIsProcessTrusted() {
+        confirm.title = "授权点击"
+        confirm.isEnabled = true
+        message.stringValue = "小O 缺少辅助功能权限。点击授权后，重新说出要执行的步骤。"
+      } else {
+        message.stringValue = "请先选择要操作的窗口。"
+      }
       return
     }
     let epoch = generation
@@ -134,7 +140,8 @@ extension Guide {
         try SpokenIntent.checkPlan(text)
         let steps: [PlannedStep]
         do { steps = try ActionPlan.parse(text, count: a.windows.count) } catch {
-          guard a.local.state == .on else { throw error }
+          guard a.local.state == .on, SpokenIntent.requestsPlan(text) else { throw error }
+          trace.log(.modelPlan)
           steps = try await LocalPlanner.plan(text, count: a.windows.count)
         }
         try Task.checkCancellation()
@@ -213,6 +220,7 @@ extension Guide {
     }
     a.approval = sheet
     a.reviewTime = ProcessInfo.processInfo.systemUptime
+    sayCue("需要你确认一下。")
     refreshCompact()
     mini.view.addSubview(sheet)
     panel.orderFrontRegardless()
@@ -223,6 +231,7 @@ extension Guide {
     guard a.enabled, !a.steps.isEmpty, !a.running, AXIsProcessTrusted(),
       a.steps.allSatisfy({ a.bound.indices.contains($0.slot) })
     else { return }
+    duplex.silence()
     let plan = a.steps
     let bindings = a.bound
     a.reset()
@@ -275,6 +284,7 @@ extension Guide {
           trace.log(.stepVerified, step: i + 1)
           if smoke { print("verified", i + 1, result) }
         }
+        sayCue("已经完成了。")
         message.stringValue = "完成 \(a.completed.count) 步 · " + (a.completed.last ?? "")
       } catch {
         if epoch == generation {

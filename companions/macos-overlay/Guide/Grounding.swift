@@ -110,15 +110,17 @@ let labelPairs = [
   ["保存", "save"], ["另存为", "saveas"], ["取消", "cancel"], ["关闭", "close"], ["下载", "download"],
   ["搜索", "search"], ["复制", "copy"], ["粘贴", "paste"], ["编辑", "edit"], ["帮助", "help"], ["新建", "new"],
   ["打印", "print"], ["删除", "delete"], ["下一步", "next"], ["上一步", "back"], ["预览", "preview"],
-  ["开始", "start"], ["暂停", "pause"], ["继续", "resume"], ["完成", "done"],
+  ["放大", "zoomin"], ["缩小", "zoomout"], ["刷新", "refresh", "reload"], ["下一页", "nextpage"],
+  ["上一页", "previouspage"], ["展开", "expand"], ["折叠", "collapse"], ["开始", "start"], ["暂停", "pause"],
+  ["继续", "resume"], ["完成", "done"],
   ["确认", "confirm", "确定", "ok"],
 ]
 
-func recognize(_ image: CGImage) throws -> [VisibleLabel] {
+func recognize(_ image: CGImage, fast: Bool = false) throws -> [VisibleLabel] {
   let request = VNRecognizeTextRequest()
-  request.recognitionLanguages = ["zh-Hans", "en-US"]
-  request.recognitionLevel = .accurate
-  request.customWords = labelPairs.flatMap { $0 }
+  request.recognitionLanguages = fast ? ["en-US"] : ["zh-Hans", "en-US"]
+  request.recognitionLevel = fast ? .fast : .accurate
+  if !fast { request.customWords = labelPairs.flatMap { $0 } }
   try VNImageRequestHandler(cgImage: image).perform([request])
   return (request.results ?? []).compactMap { item in
     guard let word = item.topCandidates(1).first, word.confidence >= 0.35 else { return nil }
@@ -226,27 +228,79 @@ func normalized(_ value: String) -> String {
 // Vision can block inside perform even after cancellation. Bound both caller wait
 // and the number of outstanding native requests, and never reuse a late result.
 private let recognitionSlot = DispatchSemaphore(value: 1)
-private func claimRecognitionSlot() -> Bool {
-  recognitionSlot.wait(timeout: .now()) == .success
+private let fastSlot = DispatchSemaphore(value: 1)
+private func claimRecognitionSlot(_ slot: DispatchSemaphore) -> Bool {
+  slot.wait(timeout: .now()) == .success
+}
+func windowLabels(
+  _ image: CGImage, question: String = "", hintsOnly: Bool = false, timeout: Double = 2.5
+) async throws
+  -> [VisibleLabel]
+{
+  // Gather a lightweight Latin pass before Vision can stall on cold model
+  // compilation. These boxes are hints only, never button identities.
+  let started = ProcessInfo.processInfo.systemUptime
+  let latin =
+    (try? await boundedLabels(image, timeout: min(0.55, timeout * 0.4), slot: fastSlot) {
+      try recognize($0, fast: true)
+    }) ?? []
+  try Task.checkCancellation()
+  let key = normalized(question)
+  if hintsOnly
+    && latin.contains(where: { item in
+      labelPairs.contains(where: { $0.contains(normalized(item.text)) })
+    })
+  {
+    return latin
+  }
+  if !key.isEmpty, !latin.isEmpty {
+    let group = SpokenIntent.labelGroup(question)
+    if key.allSatisfy({ $0.isASCII })
+      || latin.contains(where: { group?.contains(normalized($0.text)) == true })
+    {
+      return latin
+    }
+  }
+  do {
+    return try await boundedLabels(
+      image, timeout: max(0.01, timeout - (ProcessInfo.processInfo.systemUptime - started)),
+      slot: recognitionSlot)
+  } catch {
+    try Task.checkCancellation()
+    guard !latin.isEmpty else { throw error }
+    return latin
+  }
 }
 func boundedLabels(
-  _ image: CGImage, timeout: Double = 2.5,
+  _ image: CGImage, timeout: Double = 2.5, slot: DispatchSemaphore = DispatchSemaphore(value: 1),
   run: @escaping @Sendable (CGImage) throws -> [VisibleLabel] = { try recognize($0) }
 )
   async throws -> [VisibleLabel]
 {
   let (results, pipe) = AsyncThrowingStream<[VisibleLabel], Error>.makeStream()
-  guard claimRecognitionSlot() else {
-    throw ActionFailure("识字仍在忙，请稍后再试，或直接说要点的按钮。")
+  let process = ProcessInfo.processInfo
+  let activity = process.beginActivity(
+    options: [.userInitiatedAllowingIdleSystemSleep], reason: "Recognize the requested window")
+  defer { process.endActivity(activity) }
+  try Task.checkCancellation()
+  let deadline = ProcessInfo.processInfo.systemUptime + timeout
+  let waitUntil = min(deadline, ProcessInfo.processInfo.systemUptime + 0.6)
+  while !claimRecognitionSlot(slot) {
+    guard ProcessInfo.processInfo.systemUptime < waitUntil else {
+      throw ActionFailure("识字仍在忙，请稍后再试，或直接说要点的按钮。")
+    }
+    try await Task.sleep(for: .milliseconds(20))
   }
   DispatchQueue.global(qos: .userInitiated).async {
-    defer { recognitionSlot.signal() }
+    defer { slot.signal() }
     do {
       pipe.yield(try run(image))
       pipe.finish()
     } catch { pipe.finish(throwing: error) }
   }
-  DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+  DispatchQueue.global().asyncAfter(
+    deadline: .now() + max(0, deadline - ProcessInfo.processInfo.systemUptime)
+  ) {
     pipe.finish(throwing: ActionFailure("窗口识字超时，没有点击。请直接说要点的按钮。"))
   }
   for try await labels in results {

@@ -30,6 +30,32 @@ extension Guide {
     input.isEditable = false
     do {
       try testReuse()
+      for request in ["你能看到我的屏幕吗", "为什么这个页面打不开", "帮我看看当前窗口", "这个报错怎么解决"] {
+        guard AssistantIntent.route(request, selected: false, automation: false) == .screen else {
+          throw GuideError.changed
+        }
+      }
+      guard
+        AssistantIntent.route("打开谷歌浏览器", selected: false, automation: false)
+          == .launch("谷歌浏览器", "com.google.Chrome"),
+        AssistantIntent.route("帮我把页面往下滑一点", selected: false, automation: false) == .plan,
+        !SpokenIntent.requestsPlan("不要帮我点下一步"),
+        !SpokenIntent.requestsPlan("请解释怎么点击预览"),
+        (try ActionPlan.parse("帮我先点预览然后点下一步", count: 1)).count == 2,
+        (try ActionPlan.parse("输入「先点预览然后点下一步」", count: 1)).first?.action == .insert("先点预览然后点下一步"),
+        (try? LocalPlanner.validate(
+          [.init(slot: "A", action: "up", argument: "")], request: "帮我往下滑", count: 1)) == nil,
+        (try? LocalPlanner.validate(
+          [.init(slot: "A", action: "click", argument: "设置")], request: "请按预览", count: 1)) == nil,
+        (try? LocalPlanner.validate(
+          [.init(slot: "A", action: "insert", argument: "预览")], request: "请按预览", count: 1)) == nil
+      else { throw GuideError.changed }
+      guard WindowQuestion.followUp("那项目名称是什么？"),
+        !WindowQuestion.matches("为什么天空是蓝色的"),
+        !SpokenIntent.requestsPlan("请不要点击预览"),
+        AssistantIntent.route("输入「看看这个页面有什么」", selected: false, automation: false) == .plan
+      else { throw GuideError.changed }
+      print("PASS window intent, conversational goal and plan grounding")
       var pauses = SpeechPauses()
       let quiet = Data(count: 1920)
       let speech = Data(repeating: 50, count: 1920)
@@ -43,7 +69,7 @@ extension Guide {
         SpokenIntent.interruption("停一")
       else { throw GuideError.speech }
       print("PASS bounded Vivian lead, intact speech, incomplete command never clicks")
-      guard AssistantIntent.route("你看看我屏幕上有什么", selected: false, automation: false) == .guide,
+      guard AssistantIntent.route("你看看我屏幕上有什么", selected: false, automation: false) == .screen,
         AssistantIntent.route("帮我点一下预览按钮", selected: false, automation: false) == .plan,
         try ActionPlan.parse("麻烦你帮我点击一下设置按钮吧", count: 1) == [
           PlannedStep(slot: 0, action: .click("设置"))
@@ -298,7 +324,7 @@ extension Guide {
   }
 
   func testBilingual(window: SCWindow) async throws {
-    let labels = try await Task.detached { try recognize(try await snapshot(window)) }.value
+    let labels = try await windowLabels(try await snapshot(window), hintsOnly: true)
     let qs = [
       ("请帮我找到导出按钮", "Export"), ("那设置在哪", "Settings"), ("Export", "Export"),
       ("Settings", "Settings"),

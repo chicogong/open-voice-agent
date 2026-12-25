@@ -14,9 +14,9 @@ touch "$R/$tag.txt"
 cat > "$R/test.html" <<HTML
 <!doctype html><meta charset="utf-8"><title>$tag Web</title>
 <style>body{font:26px system-ui;margin:60px}button,input{font:24px system-ui;padding:12px;margin:12px}</style>
-<h2>$tag</h2><button onclick="document.querySelector('output').textContent='First'; this.textContent='Ready'; document.title='$tag First'">Preview</button>
+<h2>$tag</h2><p>Orchid project · Status: Ready for review · Items: 37</p><button onclick="document.querySelector('output').textContent='First'; this.textContent='Ready'; document.title='$tag First'">Preview</button>
 <button onclick="document.title=document.querySelector('output').textContent==='First'?'$tag Passed':'$tag Wrong'; this.textContent='Complete'">Next</button>
-<input aria-label="Draft" placeholder="Draft"><output></output>
+<input aria-label="Draft" placeholder="Draft"><output></output><div style="background:#18bd4c;width:400px;height:130px"></div>
 HTML
 swift - "$R/$tag.pdf" <<'SWIFT'
 import AppKit
@@ -25,11 +25,15 @@ for i in 1...10 {out.beginPDFPage(nil);out.setFillColor(NSColor(calibratedHue:CG
 out.closePDF()
 SWIFT
 if [[ "${XIAO_TEST_VOICE:-0}" == 1 ]]; then
-  export OVA_GUIDE_PYTHON="${OVA_GUIDE_PYTHON:-$HOME/Library/Application Support/XiaoO/duplex-b11/bin/python}"
+  export OVA_GUIDE_PYTHON="${OVA_GUIDE_PYTHON:-$HOME/Library/Application Support/XiaoO/duplex-b12/bin/python}"
   export OVA_GUIDE_AUDIO="${OVA_GUIDE_AUDIO:-$HOME/Library/Application Support/XiaoO/models}"
   say -v Tingting -o "$R/stop.aiff" '请停止说话'
   ffmpeg -loglevel error -i "$R/stop.aiff" -ar 48000 -ac 1 -af 'apad=pad_dur=1' -f s16le "$R/stop.pcm"
   export XIAO_STOP_PCM="$R/stop.pcm"
+fi
+if [[ -n "${XIAO_COMMANDS:-}" ]]; then
+  export OVA_GUIDE_PYTHON="${OVA_GUIDE_PYTHON:-$HOME/Library/Application Support/XiaoO/duplex-b12/bin/python}"
+  export OVA_GUIDE_AUDIO="${OVA_GUIDE_AUDIO:-$HOME/Library/Application Support/XiaoO/models}"
 fi
 open -a TextEdit "$R/$tag.txt"
 open -a Preview "$R/$tag.pdf"

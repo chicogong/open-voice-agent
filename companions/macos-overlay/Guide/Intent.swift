@@ -42,6 +42,27 @@ enum SpokenIntent {
     }
   }
 
+  // An explicit imperative may request a draft plan. Questions and embedded
+  // instructions stay read-only. A model cannot supply its own click targets.
+  static func requestsPlan(_ text: String) -> Bool {
+    guard CommandSafety.safe(text), (try? checkPlan(text)) != nil else { return false }
+    let key = normalized(text)
+    guard ["帮我", "麻烦", "请", "给我", "先", "把", "点击", "点一下"].contains(where: key.hasPrefix),
+      !["怎么", "如何", "能否", "是否", "为什么", "不要", "别", "取消", "不想", "不准", "吗", "解释", "教我", "假设"].contains(
+        where: key.contains)
+    else { return false }
+    let click =
+      ["点", "按", "选择"].contains(where: key.contains)
+      && ActionPlan.allowed.contains(where: key.contains)
+    let scroll =
+      ["往下", "向下", "往上", "向上"].contains(where: key.contains)
+      && ["滚", "滑", "翻"].contains(where: key.contains)
+    let type =
+      ["写入", "填入", "输入", "写上"].contains(where: key.contains)
+      && (text.contains("「") || text.contains("“"))
+    return click || scroll || type
+  }
+
   // Only a complete, literal location request may bypass the model.
   static func labelGroup(_ text: String) -> [String]? {
     var q = normalized(text)

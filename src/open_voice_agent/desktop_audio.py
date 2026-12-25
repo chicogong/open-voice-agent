@@ -47,7 +47,8 @@ class DuplexInput:
         if partial:
             yield {"type": "partial", "text": partial.text}
         if (event and event.type == VadEventType.SPEECH_END) or (frame.sequence - self.onset) * PCM_FRAME_MS >= 20000:
-            final = self.asr.finish()
+            # Never submit a truncated command at the capture limit.
+            final = self.asr.finish() if event and event.type == VadEventType.SPEECH_END else None
             self.asr.reset()
             self.onset = None
             if not event:
@@ -57,7 +58,7 @@ class DuplexInput:
 
 def main(directory: Path, rate: int, paired: bool = False) -> None:
     normalizer = PairedInput(rate) if paired else StreamingPcmNormalizer(PcmInputFormat(rate), quality="LQ")
-    config = replace(get_vad_profile("fast").config, start_window_ms=96, end_silence_ms=320)
+    config = replace(get_vad_profile("fast").config, start_window_ms=96, end_silence_ms=256)
     vad = VadProcessor(SileroVadOnnx(directory / "silero_vad.onnx"), AdaptiveVadPolicy(config))
     if "--remote-asr" in sys.argv[3:]:
         from open_voice_agent.desktop_remote import listen

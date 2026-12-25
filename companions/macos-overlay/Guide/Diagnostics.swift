@@ -2,7 +2,10 @@ import Foundation
 
 // Callers cannot pass free-form strings. Never put content, window names or IDs on disk.
 enum TraceEvent: String, Codable {
-  case firstToken, online, offline, wake, launch, micRequest, micReady, audioError, speechStart,
+  case axAllowed, axUnavailable, screenAllowed, screenUnavailable, micAllowed, micUnavailable,
+    localASR, remoteASR
+  case modelPlan, windowAnswer, windowFallback, firstToken, online, offline, wake, launch,
+    micRequest, micReady, audioError, speechStart,
     firstPartial, endpoint, final, submitted
   case practiceRefresh, answer, knowledge, planReady, planStart, stepVerified, planFailed
   case captured, localTarget, modelTarget, targetChanged, firstPCM, voiceFailed, stopped

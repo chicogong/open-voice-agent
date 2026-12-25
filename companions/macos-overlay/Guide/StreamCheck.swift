@@ -50,14 +50,37 @@ extension Guide {
         }
         panel.orderOut(nil)
       }
+      if Bundle.main.url(forResource: "voice-done", withExtension: "pcm") != nil
+        && CosyAudio.voice == "zh_ref_studio_vivian"
+      {
+        for (text, id) in CosyAudio.cues {
+          let start = Date()
+          guard let sample = CosyAudio.prepared(text) else { throw DuplexError.runtime }
+          var pauses = SpeechPauses()
+          let tempo = try SpeechTempo(rate: SpeechTempo.speed)
+          var first: Int?
+          try await CosyAudio.stream(AsyncStream { $0.finish() }, prepared: sample) { frame in
+            let pcm = pauses.process(frame)
+            if let output = try? tempo.process(pcm), !output.isEmpty, first == nil {
+              first = Int(-start.timeIntervalSinceNow * 1000)
+            }
+          }
+          guard let first else { throw DuplexError.runtime }
+          print("PASS prepared cue", id, first, "ms")
+        }
+      }
       let (input, pipe) = AsyncStream<String>.makeStream()
       let start = Date()
       var raw = 0
       var fast = 0
       let tempo = try SpeechTempo(rate: 1.25)
+      // Opt-in diagnostic export of these fixed synthetic tests only.
+      var directSample = Data()
+      var chatSample = Data()
       let receiver = Task {
         try await CosyAudio.stream(input) { bytes in
           if raw == 0 { print("firstPCMms", Int(-start.timeIntervalSinceNow * 1000)) }
+          directSample.append(bytes)
           raw += bytes.count
           fast += (try? tempo.process(bytes).count) ?? 0
         }
@@ -91,6 +114,7 @@ extension Guide {
           let ready = clean ? pauses.process(part) : part
           if let data = try? playback.process(ready), !data.isEmpty {
             if cleanBytes == 0 { print("chatPlayableMs", Int(-t.timeIntervalSinceNow * 1000)) }
+            chatSample.append(data)
             cleanBytes += data.count
           }
         }
@@ -106,6 +130,22 @@ extension Guide {
         bytes > 0)
       try await result.value
       guard count > 1, !reply.isEmpty, bytes > 4800, cleanBytes > 0 else { throw GuideError.model }
+      if let dir = env["XIAOO_SYNTHETIC_PREVIEW"] {
+        let folder = URL(fileURLWithPath: dir, isDirectory: true)
+        var trim = SpeechPauses()
+        let speed = try SpeechTempo(rate: SpeechTempo.speed)
+        var cleaned = Data()
+        for pos in stride(from: 0, to: directSample.count, by: 1920) {
+          let part = directSample.subdata(in: pos..<min(pos + 1920, directSample.count))
+          cleaned.append(try speed.process(clean ? trim.process(part) : part))
+        }
+        cleaned.append(try speed.process(trim.process(Data(), end: true), end: true))
+        chatSample.append(try playback.process(pauses.process(Data(), end: true), end: true))
+        try cleaned.write(
+          to: folder.appendingPathComponent("demo-speech.pcm"), options: .withoutOverwriting)
+        try chatSample.write(
+          to: folder.appendingPathComponent("demo-answer.pcm"), options: .withoutOverwriting)
+      }
       if CommandLine.arguments.contains("--play-sample") {
         var failed = false
         var started = false

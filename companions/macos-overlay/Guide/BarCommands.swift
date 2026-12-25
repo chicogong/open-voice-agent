@@ -2,10 +2,24 @@ import AppKit
 import ScreenCaptureKit
 
 extension Guide {
+  @objc func toggleWindowSpeech() {
+    if readWindowAloud {
+      readWindowAloud = false
+      duplex.silence()
+      return
+    }
+    let alert = NSAlert()
+    alert.messageText = "朗读窗口解读？"
+    alert.informativeText = "本次运行期间，将把看屏回答文字发送到 L20 合成语音。回答可能包含屏幕上的私人信息。截图仍在本机处理。"
+    alert.addButton(withTitle: "取消")
+    alert.addButton(withTitle: "允许朗读")
+    readWindowAloud = alert.runModal() == .alertSecondButtonReturn
+  }
   @objc func toggleRecognition() {
     stop()
     UserDefaults.standard.set(!companion.localRecognition, forKey: "localRecognition")
     duplex.remote = companion.high.state == .on && !companion.localRecognition
+    if companion.high.state == .on { connectVoice() }
     refreshSource()
     message.stringValue = duplex.remote ? "已切到 L40 识别" : "已切到本机识别"
   }
@@ -33,6 +47,7 @@ extension Guide {
       add("解除窗口绑定", #selector(releaseTarget))
     }
     add("打开练习", #selector(practice))
+    menu.addItem(permissionsItem())
     menu.addItem(.separator())
     add("朗读回答", #selector(toggleSound), sound)
     add("后台语音 · L20 朗读", #selector(toggleEnhanced), companion.high)
@@ -69,7 +84,12 @@ extension Guide {
     let speed = NSMenuItem(title: "CosyVoice 语速", action: nil, keyEquivalent: "")
     speed.submenu = rates
     menu.addItem(speed)
-    add("视觉模型…", #selector(toggleVisual), model)
+    add("远程视觉定位…", #selector(toggleVisual), model)
+    let readScreen = menu.addItem(
+      withTitle: "朗读看屏回答…", action: #selector(toggleWindowSpeech), keyEquivalent: "")
+    readScreen.state = readWindowAloud ? .on : .off
+    readScreen.isEnabled = companion.high.state == .on
+    readScreen.target = self
     add(companion.source.title, #selector(selectSource))
     add("多窗口操作", #selector(toggleAutomation), automation.toggle)
     if automation.enabled { add("本机 AI 规划", #selector(togglePlanner), automation.local) }
@@ -127,6 +147,8 @@ extension Guide {
     practiceWindow?.orderOut(nil)
     practiceActive = false
     target = nil
+    followsFront = false
+    lastScreen = nil
     previous = ""
     automation.windows = []
     automation.update()
@@ -134,7 +156,7 @@ extension Guide {
     message.stringValue = "已解除窗口绑定。"
   }
   @objc func currentWindow() { bindFront(extra: false) }
-  func bindFront(extra: Bool, request: String? = nil) {
+  func bindFront(extra: Bool, request: String? = nil, follow: Bool = false) {
     cancelTurn()
     guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid()
     else {
@@ -175,6 +197,8 @@ extension Guide {
         } else {
           practiceWindow?.orderOut(nil)
           practiceActive = false
+          if target?.windowID != window.windowID { lastScreen = nil }
+          followsFront = follow
           target = window
           select.title = windowName(window)
           automation.windows = automation.enabled ? [window] : []
@@ -183,7 +207,7 @@ extension Guide {
         automation.update()
         trace.log(.bound)
         if let request {
-          ask(request)
+          ask(request, bound: true)
           return
         }
         message.stringValue =
@@ -191,6 +215,7 @@ extension Guide {
       } catch {
         if epoch == generation {
           trace.log(.failed)
+          sayCue("请把窗口移到前面。")
           message.stringValue = "未绑定。请确认屏幕录制权限，并把目标窗口移到前面。"
         }
       }
@@ -209,7 +234,7 @@ extension Guide {
         return true
       }
     }
-    if ["确认点击", "点刚才那个"].contains(key) {
+    if ["确认点击", "点刚才那个", "点它", "帮我点它", "就点这个", "帮我点这个"].contains(key) {
       guard offer != nil, !duplex.speaking, !duplex.inPlaybackTail, panel.isVisible else {
         message.stringValue = "请先定位一个可点击的按钮。"
         return true
@@ -275,7 +300,7 @@ extension Guide {
       message.stringValue = "已取消计划。"
     case "你能做什么", "怎么用":
       cancelTurn()
-      respond("可以说「打开计算器」「在当前窗口点击下一步」「开始练习」，也可以直接问我问题。")
+      respond("我能帮你查看当前窗口，也能点击按钮和输入文字。")
     default: return false
     }
     return true

@@ -5,16 +5,19 @@ import AppKit
 @MainActor final class VoiceLinks {
   private var links: [Process] = []
   private var checked = false
-  var connected: Bool { checked && links.count == 2 && links.allSatisfy { $0.isRunning } }
+  private var expected = 2
+  var connected: Bool { checked && links.count == expected && links.allSatisfy { $0.isRunning } }
   func close() {
     checked = false
     for process in links where process.isRunning { process.terminate() }
     links.removeAll()
   }
-  func connect() async throws {
+  func connect(localRecognition: Bool = false) async throws {
     close()
+    expected = localRecognition ? 1 : 2
     do {
       for (key, local, remote) in [("XiaoOAsrHost", 28302, 18302), ("XiaoOTtsHost", 28202, 18202)] {
+        if localRecognition && key == "XiaoOAsrHost" { continue }
         guard let host = Bundle.main.object(forInfoDictionaryKey: key) as? String,
           host.range(of: "^[a-zA-Z0-9][a-zA-Z0-9._-]*$", options: .regularExpression) != nil
         else { throw DuplexError.runtime }
@@ -30,13 +33,13 @@ import AppKit
       }
       for _ in 0..<25 {
         try await Task.sleep(for: .milliseconds(250))
-        guard links.count == 2 && links.allSatisfy({ $0.isRunning }) else {
+        guard links.count == expected && links.allSatisfy({ $0.isRunning }) else {
           throw DuplexError.runtime
         }
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         var available = true
-        for port in [28302, 28202] {
+        for port in (localRecognition ? [28202] : [28302, 28202]) {
           var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/health")!)
           req.timeoutInterval = 1
           guard let (data, response) = try? await session.data(for: req),
@@ -51,7 +54,7 @@ import AppKit
             break
           }
         }
-        if available && links.count == 2 && links.allSatisfy({ $0.isRunning }) {
+        if available && links.count == expected && links.allSatisfy({ $0.isRunning }) {
           checked = true
           return
         }
@@ -64,7 +67,41 @@ import AppKit
   }
 }
 
+// Overlap the WebSocket handshake with model inference. Creating a link does
+// not send text. Each turn owns one connection and cancellation closes it.
+final class CosyConnection: @unchecked Sendable {
+  private let session: URLSession
+  let socket: URLSessionWebSocketTask
+  init() {
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForRequest = 8
+    config.timeoutIntervalForResource = 32
+    session = URLSession(configuration: config)
+    socket = session.webSocketTask(with: URL(string: "ws://127.0.0.1:28202/v1/audio/stream")!)
+    socket.resume()
+  }
+  func close() {
+    socket.cancel(with: .goingAway, reason: nil)
+    session.invalidateAndCancel()
+  }
+  deinit { close() }
+}
+
 enum CosyAudio {
+  // Only these reviewed phrases may come from the signed app bundle.
+  // No generated conversation, screen text or user audio is ever cached.
+  static let cues = [
+    "已经完成了。": "done", "需要你确认一下。": "review", "我没有操作。": "cancelled",
+    "请把窗口移到前面。": "front", "我能帮你查看当前窗口，也能点击按钮和输入文字。": "help",
+  ]
+  static func prepared(_ text: String) -> Data? {
+    guard voice == "zh_ref_studio_vivian", let key = cues[text],
+      let url = Bundle.main.url(forResource: "voice-" + key, withExtension: "pcm"),
+      let data = try? Data(contentsOf: url), data.count >= 4800, data.count <= 48000 * 10,
+      data.count % 2 == 0
+    else { return nil }
+    return data
+  }
   static let voices = ["zh_ref_studio_vivian", "zh_ref_aishell"]
   static var voice: String {
     let value = UserDefaults.standard.string(forKey: "cosyVoice") ?? ""
@@ -78,20 +115,23 @@ enum CosyAudio {
         pipe.finish()
       }, receive: receive)
   }
-  static func stream(_ input: AsyncStream<String>, receive: @escaping @MainActor (Data) -> Void)
+  static func stream(
+    _ input: AsyncStream<String>, prepared: Data? = nil, connection: CosyConnection? = nil,
+    receive: @escaping @MainActor (Data) -> Void
+  )
     async throws
   {
-    let config = URLSessionConfiguration.ephemeral
-    config.timeoutIntervalForRequest = 6
-    config.timeoutIntervalForResource = 25
-    let session = URLSession(configuration: config)
-    let socket = session.webSocketTask(with: URL(string: "ws://127.0.0.1:28202/v1/audio/stream")!)
-    let id = UUID().uuidString
-    socket.resume()
-    defer {
-      socket.cancel(with: .goingAway, reason: nil)
-      session.invalidateAndCancel()
+    if let prepared {
+      for start in stride(from: 0, to: prepared.count, by: 1920) {
+        try Task.checkCancellation()
+        await receive(prepared.subdata(in: start..<min(start + 1920, prepared.count)))
+      }
+      return
     }
+    let link = connection ?? CosyConnection()
+    let socket = link.socket
+    let id = UUID().uuidString
+    defer { link.close() }
     try await withTaskCancellationHandler {
       let voiceID = voice
       let sender = Task {
@@ -103,6 +143,7 @@ enum CosyAudio {
             // Avoid starting a new synthesis task for every short Chinese lead-in.
             var text = ""
             for char in delta.prefix(remaining) {
+              if "*#`".contains(char) { continue }
               clause += 1
               if char == "，" && clause <= 8 {
                 text.append(" ")

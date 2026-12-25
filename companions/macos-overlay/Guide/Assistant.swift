@@ -3,9 +3,15 @@ import UniformTypeIdentifiers
 
 enum AssistantIntent: Equatable {
   case launch(String, String)
-  case clock, guide, plan, chat, clarify, unclearClick, rejected
+  case capabilities, clock, screen, guide, plan, chat, clarify, unclearClick, rejected
   static let apps = [
-    ("计算器", "com.apple.calculator"), ("文本编辑", "com.apple.TextEdit"),
+    ("浏览器", "com.apple.Safari"), ("谷歌浏览器", "com.google.Chrome"), ("Chrome", "com.google.Chrome"),
+    ("谷歌", "com.google.Chrome"), ("设置", "com.apple.systempreferences"),
+    ("备忘录", "com.apple.Notes"), ("提醒事项", "com.apple.reminders"), ("地图", "com.apple.Maps"),
+    ("照片", "com.apple.Photos"), ("音乐", "com.apple.Music"), ("邮件", "com.apple.mail"),
+    ("文件管理器", "com.apple.finder"), ("时钟", "com.apple.clock"), ("词典", "com.apple.Dictionary"),
+    ("活动监视器", "com.apple.ActivityMonitor"), ("计算器", "com.apple.calculator"),
+    ("文本编辑", "com.apple.TextEdit"),
     ("预览", "com.apple.Preview"), ("日历", "com.apple.iCal"), ("Safari", "com.apple.Safari"),
     ("访达", "com.apple.finder"), ("系统设置", "com.apple.systempreferences"),
   ]
@@ -18,15 +24,31 @@ enum AssistantIntent: Equatable {
   }
   static func route(_ text: String, selected: Bool, automation: Bool) -> Self {
     let key = normalized(text)
+    if [
+      "你能做什么", "你可以做什么", "你会什么", "你能干嘛", "你能干什么", "你有什么功能", "你会做什么", "你可以帮我做什么", "你能帮我做什么", "你有什么用",
+    ].contains(key) {
+      return .capabilities
+    }
     if ["几点了", "现在几点", "现在几点了", "现在是什么时间", "今天几号", "今天星期几"].contains(key) { return .clock }
     if ["别点", "不要点", "别打开", "不要打开", "取消操作", "别输入", "不要输入", "不要操作"].contains(where: key.hasPrefix) {
       return .rejected
     }
-    if ["别看", "不要看", "不用看", "禁止看"].contains(where: key.contains) { return .rejected }
+    if ["别看", "不要看", "不用看", "禁止看", "不要读取", "不要分析", "别打开", "不要打开"].contains(where: key.contains) {
+      return .rejected
+    }
+    if SpokenIntent.requestsPlan(text) { return .plan }
+    if !["输入", "写入", "帮我输入", "请帮我输入", "帮我写入"].contains(where: key.hasPrefix)
+      && WindowQuestion.matches(text) && (try? ActionPlan.parse(text, count: 3)) == nil
+    {
+      return .screen
+    }
     if CommandSafety.safe(text) {
       for (app, id) in apps {
-        if ["打开", "请打开", "帮我打开", "请帮我打开", "启动", "切到", "切换到"].contains(where: {
-          key == $0 + normalized(app)
+        if [
+          "打开", "请打开", "帮我打开", "给我打开", "帮我开一下", "请帮我打开", "打开一下", "启动", "切到", "切换到", "帮我切换到", "帮我切到",
+          "帮我启动",
+        ].contains(where: {
+          [$0 + normalized(app), $0 + normalized(app) + "吧"].contains(key)
         }) {
           return .launch(app, id)
         }
@@ -41,12 +63,13 @@ enum AssistantIntent: Equatable {
       return .chat
     }
     let isTask = (try? ActionPlan.parse(text, count: 3)) != nil
-    if !isTask && ["帮我点", "请帮我点", "点一下", "请点击", "点击"].contains(where: key.hasPrefix)
+    if isTask { return .plan }
+    if ["帮我点", "请帮我点", "点一下", "请点击", "点击"].contains(where: key.hasPrefix)
       && !automation
     {
       return .unclearClick
     }
-    if isTask || ["帮我点击", "点击", "帮我输入", "输入", "滚动", "帮我滚动"].contains(where: key.hasPrefix) {
+    if ["帮我点击", "点击", "帮我输入", "输入", "滚动", "帮我滚动"].contains(where: key.hasPrefix) {
       return .plan
     }
     if overview(text) || SpokenIntent.labelGroup(text) != nil
@@ -64,7 +87,7 @@ enum AssistantIntent: Equatable {
     {
       return .plan
     }
-    if selected && !automation && key.count <= 5
+    if selected && !automation && key.count <= 5 && !key.contains("吗") && !key.contains("谁")
       && !["你好", "谢谢", "再讲讲", "有点累", "讲个笑话"].contains(key)
     {
       return .guide
@@ -78,7 +101,9 @@ enum AssistantIntent: Equatable {
   let source = NSButton(title: "添加资料", target: nil, action: nil)
   let status = NSTextField(labelWithString: "本机语音 · 未添加资料")
   var statusChanged: (() -> Void)?
-  var localRecognition: Bool { UserDefaults.standard.bool(forKey: "localRecognition") }
+  var localRecognition: Bool {
+    UserDefaults.standard.object(forKey: "localRecognition") as? Bool ?? true
+  }
   var history = [[String]]()
   var document: URL?
   let links = VoiceLinks()
@@ -154,7 +179,7 @@ enum AssistantIntent: Equatable {
     }.value
     try Task.checkCancellation()
     guard !text.isEmpty else { throw DuplexError.runtime }
-    history = Array((history + [[String(question.prefix(400)), text]]).suffix(3))
+    history = Array((history + [[String(question.prefix(400)), text]]).suffix(5))
     return text
   }
 }
@@ -225,15 +250,23 @@ extension Guide {
         refreshSource()
       }
       do {
-        try await c.links.connect()
+        try await c.links.connect(localRecognition: c.localRecognition)
         duplex.remote = !c.localRecognition
         trace.log(.online)
         if message.stringValue.hasPrefix("语音连接失败") { message.stringValue = "" }
       } catch {
         trace.log(.offline)
-        message.stringValue = "语音连接失败。点击麦克风重连，或在更多菜单选择本机语音。"
+        message.stringValue = "语音连接失败。可在更多菜单重新开启后台语音。"
       }
     }
+  }
+  func sayCue(_ text: String) {
+    guard sound.state == .on, companion.high.state == .on,
+      companion.document == nil, !smoke, CosyAudio.cues[text] != nil,
+      companion.links.connected || CosyAudio.prepared(text) != nil
+    else { return }
+    lastSpoken = text
+    duplex.sayCloud(text) { [weak self] in self?.trace.log(.voiceFailed) }
   }
   func respond(_ answer: String, read: Bool = true) {
     trace.log(.answer)
@@ -242,7 +275,7 @@ extension Guide {
     guard read && sound.state == .on else { return }
     lastSpoken = answer
     if companion.high.state == .on {
-      guard companion.links.connected else {
+      guard companion.links.connected || CosyAudio.prepared(answer) != nil else {
         live.stringValue = "增强语音未连接，仅显示文字"
         return
       }
@@ -256,15 +289,61 @@ extension Guide {
       voice.say(answer)
     }
   }
-  func assist(_ question: String) -> Bool {
+  func assist(_ question: String, bound: Bool = false) -> Bool {
     let c = companion
     let epoch = generation
-    let intent: AssistantIntent =
+    var intent: AssistantIntent =
       c.document != nil
       ? .chat
       : AssistantIntent.route(
         question, selected: target != nil, automation: automation.enabled)
+    let recent = lastScreen.flatMap { last -> String? in
+      guard let target, Target(target) == last.target,
+        ProcessInfo.processInfo.systemUptime - last.at < 60
+      else { return nil }
+      return last.text
+    }
+    if c.document == nil, recent != nil, WindowQuestion.followUp(question),
+      intent == .chat || intent == .guide
+    {
+      intent = .screen
+    }
+    if intent != .screen { lastScreen = nil }
+    if !bound && !practiceActive
+      && (target == nil || (followsFront && automation.windows.count <= 1))
+      && (intent == .screen
+        || (intent == .guide && model.state == .off && SpokenIntent.labelGroup(question) != nil)
+        || (intent == .plan
+          && ((try? ActionPlan.parse(question, count: 1)) != nil
+            || SpokenIntent.requestsPlan(question))))
+    {
+      bindFront(extra: false, request: question, follow: true)
+      return true
+    }
     switch intent {
+    case .screen:
+      guard let window = target else {
+        message.stringValue = "请先选中要查看的窗口。"
+        return true
+      }
+      trace.log(.locate)
+      message.stringValue = "正在本机查看窗口…"
+      job = Task {
+        do {
+          let reply = try await readWindow(question, window: window, context: recent ?? "")
+          guard generation == epoch, !Task.isCancelled else { return }
+          lastScreen = (
+            Target(window), question + " → " + reply.answer, ProcessInfo.processInfo.systemUptime
+          )
+          respond(reply.answer, read: readWindowAloud && companion.high.state == .on)
+        } catch {
+          guard generation == epoch else { return }
+          trace.log(.failed)
+          message.stringValue = error.localizedDescription
+        }
+      }
+    case .capabilities:
+      respond("我能帮你查看当前窗口，也能点击按钮和输入文字。")
     case .clock:
       trace.log(.clock)
       let date = DateFormatter()
@@ -295,6 +374,7 @@ extension Guide {
         do {
           let useRemote =
             c.document == nil && sound.state == .on && c.high.state == .on && c.links.connected
+          let connection = useRemote ? CosyConnection() : nil
           let (deltas, pipe) = AsyncStream<String>.makeStream()
           defer { pipe.finish() }
           var answer = ""
@@ -303,7 +383,7 @@ extension Guide {
             if answer.isEmpty {
               self.trace.log(.firstToken)
               if useRemote && self.sound.state == .on {
-                self.duplex.sayCloud(deltas) { [weak self] in
+                self.duplex.sayCloud(deltas, connection: connection) { [weak self] in
                   self?.trace.log(.voiceFailed)
                   self?.live.stringValue = "合成失败 · 已保留文字回答"
                 }
@@ -329,25 +409,15 @@ extension Guide {
       }
     case .unclearClick: respond("没听清可操作的按钮名，没有点击。请说完整名称，或先问按钮在哪里。")
     case .clarify: respond("要打开哪个应用？可以说「打开计算器」或「打开文本编辑」。")
-    case .rejected: respond("好的，不操作。")
+    case .rejected: respond("我没有操作。")
     case .guide:
-      if target == nil && !practiceActive && model.state == .off
-        && (AssistantIntent.overview(question) || SpokenIntent.labelGroup(question) != nil)
-      {
-        bindFront(extra: false, request: question)
-        return true
-      }
       trace.log(.locate)
       return false
     case .plan:
       trace.log(.operate)
       if practiceActive { return false }
       guard let target else {
-        if (try? ActionPlan.parse(question, count: 1)) != nil {
-          bindFront(extra: false, request: question)
-        } else {
-          respond("请先选择窗口，再说要点的按钮名称。")
-        }
+        respond("请先选择窗口，再说要点的按钮名称。")
         return true
       }
       if !automation.enabled {
@@ -444,9 +514,16 @@ extension Guide {
       )
       let t = Date()
       var total = 0
+      var testSpeech = Data()
       try await CosyAudio.stream("找到了，设置在左上角。") { chunk in
         if total == 0 { print("TTS firstPCMms=\(Int(-t.timeIntervalSinceNow*1000))") }
+        testSpeech.append(chunk)
         total += chunk.count
+      }
+      if let dir = env["XIAOO_SYNTHETIC_PREVIEW"] {
+        try testSpeech.write(
+          to: URL(fileURLWithPath: dir, isDirectory: true).appendingPathComponent("demo-raw.pcm"),
+          options: .withoutOverwriting)
       }
       guard total > 4800 else { throw DuplexError.runtime }
       passed = true

@@ -400,9 +400,12 @@ final class Duplex {
       AsyncStream { pipe in
         pipe.yield(text)
         pipe.finish()
-      }, failed: failed)
+      }, prepared: CosyAudio.prepared(text), failed: failed)
   }
-  func sayCloud(_ input: AsyncStream<String>, failed: @escaping () -> Void) {
+  func sayCloud(
+    _ input: AsyncStream<String>, prepared: Data? = nil, connection: CosyConnection? = nil,
+    failed: @escaping () -> Void
+  ) {
     silence()
     let key = outputID
     let node: AVAudioPlayerNode
@@ -450,7 +453,7 @@ final class Duplex {
         var conversionFailed = false
         var pauses = SpeechPauses()
         let clean = CosyAudio.voice == "zh_ref_studio_vivian"
-        try await CosyAudio.stream(input) { data in
+        try await CosyAudio.stream(input, prepared: prepared, connection: connection) { data in
           do {
             let frames = clean ? pauses.process(data) : data
             if !frames.isEmpty { enqueue(try tempo.process(frames)) }

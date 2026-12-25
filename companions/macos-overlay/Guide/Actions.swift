@@ -31,7 +31,7 @@ struct ActionPlan {
   static let allowed = [
     "preview", "预览", "next", "下一步", "下一页", "previous", "上一步", "上一页", "back", "返回", "settings", "设置",
     "preferences", "偏好设置", "help", "帮助", "search", "搜索", "展开", "折叠", "expand", "collapse", "放大",
-    "缩小", "zoomin", "zoomout", "前进", "后退", "刷新", "refresh",
+    "缩小", "zoomin", "zoomout", "前进", "后退", "刷新", "refresh", "reload", "nextpage", "previouspage",
   ]
   static func validate(_ steps: [PlannedStep], count: Int) throws -> [PlannedStep] {
     guard (1...12).contains(steps.count) else { throw ActionFailure("请安排 1 至 12 步。") }
@@ -71,10 +71,19 @@ struct ActionPlan {
     }
     guard !quoted else { throw ActionFailure("请补全引号。") }
     parts.append(part)
+    // ASR often omits punctuation. Separate only explicit consecutive navigation verbs,
+    // never dictate separators into or out of a quoted text insertion.
+    if !["输入", "写", "填", "「", "“"].contains(where: text.contains) {
+      parts = parts.flatMap { part in
+        part.replacingOccurrences(of: "然后再", with: "然后").components(separatedBy: "然后")
+      }
+    }
     for segment in parts {
       var s = segment.trimmingCharacters(in: .whitespacesAndNewlines)
       if s.isEmpty { continue }
-      for prefix in ["麻烦", "请", "你", "帮我", "先", "然后", "接着", "再", "最后", "切换到", "切到", "在", "去", "窗口"]
+      for prefix in [
+        "麻烦", "请", "你", "帮我", "给我", "先", "然后", "接着", "再", "最后", "切换到", "切到", "在", "去", "窗口",
+      ]
       where s.hasPrefix(prefix) { s.removeFirst(prefix.count) }
       for (i, name) in names.enumerated() {
         if let first = s.first,
@@ -111,9 +120,15 @@ struct ActionPlan {
           PlannedStep(
             slot: slot,
             action: ["输入", "写入", "写上", "填写"].contains(prefix) ? .insert(value) : .click(label)))
-      } else if ["往下看", "向下滚动", "下滚", "向下滚", "下翻", "往下滚动", "往下滚", "向下翻页", "翻下页"].contains(s) {
+      } else if [
+        "向下滑", "往下滑", "往下滑一点", "往下滚一点", "向下滚动一点", "下滑", "往下翻", "往下翻一页", "往下看", "向下滚动", "下滚", "向下滚",
+        "下翻", "往下滚动", "往下滚", "向下翻页", "翻下页",
+      ].contains(s) {
         steps.append(PlannedStep(slot: slot, action: .scroll(1)))
-      } else if ["往上看", "向上滚动", "上滚", "向上滚", "上翻", "往上滚动", "往上滚", "向上翻页", "翻上页"].contains(s) {
+      } else if [
+        "向上滑", "往上滑", "往上滑一点", "往上滚一点", "向上滚动一点", "上滑", "往上翻", "往上翻一页", "往上看", "向上滚动", "上滚", "向上滚",
+        "上翻", "往上滚动", "往上滚", "向上翻页", "翻上页",
+      ].contains(s) {
         steps.append(PlannedStep(slot: slot, action: .scroll(-1)))
       } else {
         throw ActionFailure("未理解「\(s.prefix(22))」，请分步说明。")
@@ -204,6 +219,9 @@ final class BoundWindow {
     guard !app.isTerminated, AXRead.string(window, kAXDocumentAttribute) == document else {
       throw GuideError.changed
     }
+    // Avoid raising an already focused, unobscured window; identity is checked
+    // again immediately before every operation.
+    if (try? check()) != nil { return }
     app.activate(options: [])
     try AXRead.press(window, kAXRaiseAction)
     for _ in 0..<14 {

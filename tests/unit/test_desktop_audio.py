@@ -55,6 +55,7 @@ def test_noise_does_not_interrupt_and_unbounded_speech_releases_decoder():
     assert run([0, 1, 0, 0, 1, 0]) == ([], [])
     turns, events = run(list(itertools.repeat(1, 630)))
     assert len(turns) == 1
+    assert [e["text"] for e in events if e["type"] == "final"] == [""]
     assert [e["type"] for e in events] == ["onset", "partial", "final", "onset"]
 
 

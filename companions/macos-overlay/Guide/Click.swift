@@ -120,7 +120,7 @@ extension Guide {
     // External actions are limited to navigation in this preview.
     guard
       local != nil
-        || ["预览", "preview", "设置", "settings", "preferences", "偏好设置", "帮助", "help", "搜索", "search"]
+        || ActionPlan.allowed
           .contains(normalized(title))
     else {
       confirm.title = "仅指引"

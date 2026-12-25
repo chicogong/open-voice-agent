@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import Carbon
 import ScreenCaptureKit
@@ -12,6 +13,9 @@ struct XiaoO {
         "Library/Application Support/XiaoO")
       let python = support.appendingPathComponent(root + "/bin/python").path
       if FileManager.default.isExecutableFile(atPath: python) {
+        if let name = Bundle.main.object(forInfoDictionaryKey: "XiaoOAssistantModel") as? String {
+          setenv("OVA_DESKTOP_MODEL", name, 0)
+        }
         setenv("OVA_GUIDE_PYTHON", python, 0)
         setenv("OVA_GUIDE_AUDIO", support.appendingPathComponent("models").path, 0)
         if !CommandLine.arguments.contains("--smoke"),
@@ -74,6 +78,9 @@ final class Guide: NSObject, NSApplicationDelegate {
   var job: Task<Void, Never>?
   var worker: ModelTurn?
   var previous = ""
+  var lastScreen: (target: Target, text: String, at: TimeInterval)?
+  var followsFront = false
+  var readWindowAloud = false
   var generation = 0
   var shortcut: EventHotKeyRef?
   let smoke = CommandLine.arguments.contains("--smoke")
@@ -96,10 +103,19 @@ final class Guide: NSObject, NSApplicationDelegate {
       Task { await runSmoke() }
     } else {
       installShortcut()
+      trace.log(AXIsProcessTrusted() ? .axAllowed : .axUnavailable)
+      trace.log(CGPreflightScreenCaptureAccess() ? .screenAllowed : .screenUnavailable)
+      trace.log(
+        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+          ? .micAllowed : .micUnavailable)
       if companion.high.isEnabled && !UserDefaults.standard.bool(forKey: "useLocalVoiceOnly") {
         connectVoice()
       }
       show()
+      let missing = permissionStatus.filter { !$0.2 }.map { $0.0 }
+      if !missing.isEmpty {
+        message.stringValue = "在「… → 系统权限」开启" + missing.joined(separator: "、") + "。"
+      }
     }
   }
 
@@ -134,6 +150,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     model.isEnabled =
       env["OVA_GUIDE_URL"] != nil && env["OVA_GUIDE_MODEL"] != nil && env["OVA_GUIDE_PYTHON"] != nil
     sound.state = .on
+    if !smoke && env["OVA_DESKTOP_MODEL"] != nil { automation.local.state = .on }
     automation.update()
     companion.high.isEnabled = Bundle.main.object(forInfoDictionaryKey: "XiaoOAsrHost") != nil
     confirm.target = self
@@ -221,6 +238,8 @@ final class Guide: NSObject, NSApplicationDelegate {
     }
   }
   @objc func pick(_ item: NSMenuItem) {
+    lastScreen = nil
+    followsFront = false
     target = item.representedObject as? SCWindow
     select.title = item.title
     if automation.enabled, let target {
@@ -258,6 +277,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     switch event.type {
     case "ready":
       trace.log(.micReady)
+      trace.log(duplex.remote ? .remoteASR : .localASR)
       mic.title = "关麦"
       live.stringValue = "● 连续聆听 · \(duplex.echoStatus) · 说话即可打断"
       if waitingForWake {
@@ -321,6 +341,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       }
       if !echoCandidate { live.stringValue = "● " + (event.text ?? "") }
     case "final":
+      if !duplex.remote { trace.log(.endpoint) }
       trace.log(.final)
       let text = event.text ?? ""
       let key = normalized(text)
@@ -374,6 +395,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     companion.history = []
     message.toolTip = nil
     previous = ""
+    lastScreen = nil
     input.stringValue = ""
     message.stringValue = ""
   }
@@ -393,7 +415,10 @@ final class Guide: NSObject, NSApplicationDelegate {
         stop()
         return
       }
-      guard companion.high.state != .on || companion.links.connected else {
+      guard
+        wake || companion.localRecognition || companion.high.state != .on
+          || companion.links.connected
+      else {
         connectVoice()
         message.stringValue = "正在重连，连接后请再次开麦。"
         return
@@ -462,9 +487,15 @@ final class Guide: NSObject, NSApplicationDelegate {
     input.stringValue = ""
     ask(text)
   }
-  func ask(_ raw: String) {
+  func ask(_ raw: String, bound: Bool = false) {
     if waitingForWake { stop() }
-    let question = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    var question = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    for prefix in ["小欧", "小哦", "小O", "小o"]
+    where question.hasPrefix(prefix) && question.count > prefix.count {
+      question = String(question.dropFirst(prefix.count)).trimmingCharacters(
+        in: CharacterSet(charactersIn: "，, "))
+      break
+    }
     trace.begin()
     if handleBarCommand(question) { return }
     cancelTurn()
@@ -472,7 +503,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       stop()
       return
     }
-    if !question.isEmpty && assist(question) { return }
+    if !question.isEmpty && assist(question, bound: bound) { return }
     guard let window = target else {
       message.stringValue = "请先选择窗口。"
       return
@@ -558,7 +589,8 @@ final class Guide: NSObject, NSApplicationDelegate {
     try Task.checkCancellation()
     guard scope.isVisible() else { throw GuideError.changed }
     let reply: Reply
-    let labels = Task { try await boundedLabels(image) }
+    let hintsOnly = model.state == .on && SpokenIntent.labelGroup(question) == nil
+    let labels = Task { try await windowLabels(image, question: question, hintsOnly: hintsOnly) }
     defer { labels.cancel() }
     if model.state == .on {
       let group = SpokenIntent.labelGroup(question)
@@ -566,7 +598,12 @@ final class Guide: NSObject, NSApplicationDelegate {
         group == nil
         ? [] : ((try? await labels.value) ?? []).filter { group!.contains(normalized($0.text)) }
       try Task.checkCancellation()
-      if local.count == 1, local[0].confidence >= 0.8 {
+      // Vision fast returns 0.5 for Latin UI labels. Only a whole, literal
+      // request can use one as a read-only marker. Clicks still require AX.
+      if local.count == 1,
+        local[0].confidence >= 0.8
+          || (local[0].confidence >= 0.5 && local[0].text.allSatisfy({ $0.isASCII }))
+      {
         reply = matchLabel(local, question: question)
       } else if local.count > 1 {
         reply = Reply(answer: "有多个同名按钮，请指定左边、右边、上方或下方。")
