@@ -14,12 +14,6 @@ from open_voice_agent.runtime.backchannel import (
     BackchannelController,
     BackchannelCue,
 )
-from open_voice_agent.runtime.pending_text import (
-    PendingTextBuffer,
-    PendingTextConfig,
-    SemanticEagerness,
-    merge_transcript_segments,
-)
 from open_voice_agent.runtime.cancellation import CancellationReport, CancellationScope
 from open_voice_agent.runtime.config import (
     AgentProviders,
@@ -45,6 +39,12 @@ from open_voice_agent.runtime.events import (
     TurnPolicyAction,
     TurnPolicyRejectedEvent,
     TurnStateEvent,
+)
+from open_voice_agent.runtime.pending_text import (
+    PendingTextBuffer,
+    PendingTextConfig,
+    SemanticEagerness,
+    merge_transcript_segments,
 )
 from open_voice_agent.runtime.playback import PlaybackInvariantError, PlaybackLedger, PlaybackSnapshot
 from open_voice_agent.runtime.provider_lifecycle import (

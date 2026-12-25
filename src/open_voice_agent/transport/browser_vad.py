@@ -23,7 +23,13 @@ from open_voice_agent.runtime.turn_bridge import TurnDecisionEngine
 from open_voice_agent.vad import VadProcessor
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
-from open_voice_agent.vad.policy import AdaptiveVadPolicy, DynamicSilenceConfig, VadEndpointPolicy, VadEvent, VadEventType
+from open_voice_agent.vad.policy import (
+    AdaptiveVadPolicy,
+    DynamicSilenceConfig,
+    VadEndpointPolicy,
+    VadEvent,
+    VadEventType,
+)
 from open_voice_agent.vad.profiles import get_vad_profile
 
 MAX_AUDIO_CHUNK_BYTES = 256 * 1024
