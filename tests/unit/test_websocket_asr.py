@@ -89,9 +89,7 @@ def test_openai_realtime_asr_protocol_delta_and_commit() -> None:
             assert upd2.text == "你好世界"
             assert upd2.is_final is False
 
-            ws.push_json(
-                {"type": "conversation.item.input_audio_transcription.completed", "transcript": "你好世界！"}
-            )
+            ws.push_json({"type": "conversation.item.input_audio_transcription.completed", "transcript": "你好世界！"})
             final = await stream.finish()
             assert final is not None
             assert final.text == "你好世界！"
@@ -258,9 +256,7 @@ def test_streaming_asr_config_validation_and_session_update() -> None:
 
     minimal = build_openai_session_update(StreamingAsrConfig(url="wss" + "://example.com/v1/realtime"))
     assert "input_audio_transcription" not in minimal["session"]
-    with_lang = build_openai_session_update(
-        StreamingAsrConfig(url="wss" + "://example.com/v1/realtime", language="en")
-    )
+    with_lang = build_openai_session_update(StreamingAsrConfig(url="wss" + "://example.com/v1/realtime", language="en"))
     assert with_lang["session"]["input_audio_transcription"] == {"language": "en"}
 
 
@@ -403,3 +399,29 @@ def test_ws_asr_stream_errors_timeout_and_noise_frames() -> None:
 
     asyncio.run(_run())
 
+
+def test_desktop_requires_explicit_final_instead_of_executing_partial() -> None:
+    from open_voice_agent.asr.websocket import WebSocketStreamingAsrStream
+
+    async def run() -> None:
+        for ending in ("close", "timeout", "empty"):
+            ws = _FakeWebSocket()
+            stream = WebSocketStreamingAsrStream(
+                StreamingAsrConfig(
+                    url="ws://localhost/ws/asr", protocol="json-pcm", finish_timeout_s=0.02, require_final=True
+                ),
+                ws,
+            )
+            await ws.incoming.put(("text", json.dumps({"type": "partial", "text": "打开计算器"})))
+            if ending == "close":
+                await ws.close()
+            if ending == "empty":
+                await ws.incoming.put(("text", json.dumps({"type": "final", "text": ""})))
+                result = await stream.finish()
+                assert result is not None and not result.text
+            else:
+                with pytest.raises(RuntimeError, match="confirmed"):
+                    await stream.finish()
+            await stream.aclose()
+
+    asyncio.run(run())

@@ -39,10 +39,10 @@ final class GuidePanel: NSPanel {
 @MainActor
 final class Guide: NSObject, NSApplicationDelegate {
   let panel = GuidePanel(
-    contentRect: NSRect(x: 0, y: 0, width: 520, height: 208),
+    contentRect: NSRect(x: 0, y: 0, width: 520, height: 240),
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let input = NSTextField()
-  let message = NSTextField(labelWithString: "先点「练习」试一试，或选择要指引的窗口。")
+  let message = NSTextField(labelWithString: "可以说「打开计算器」，也可以直接问我问题。")
   let select = NSButton(title: "选择窗口", target: nil, action: nil)
   let mic = NSButton(title: "说话", target: nil, action: nil)
   let sound = NSButton(checkboxWithTitle: "朗读", target: nil, action: nil)
@@ -50,6 +50,7 @@ final class Guide: NSObject, NSApplicationDelegate {
   let tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   let confirm = NSButton(title: "确认点击", target: nil, action: nil)
   var offer: ClickOffer?
+  let companion = Companion()
   let automation = Automation()
   let mini = MiniBar()
   let voice = Voice()
@@ -82,7 +83,9 @@ final class Guide: NSObject, NSApplicationDelegate {
     tray.button?.target = self
     tray.button?.action = #selector(toggle)
     duplex.receive = { [weak self] event in self?.audioEvent(event) }
-    if CommandLine.arguments.contains("--audio-check") {
+    if CommandLine.arguments.contains("--assistant-check") {
+      Task { await assistantCheck() }
+    } else if CommandLine.arguments.contains("--audio-check") {
       Task { await audioCheck() }
     } else if smoke {
       sound.state = .off
@@ -92,8 +95,6 @@ final class Guide: NSObject, NSApplicationDelegate {
       show()
     }
   }
-
-  func applicationWillTerminate(_ notification: Notification) { stop() }
 
   func installShortcut() {
     var kind = EventTypeSpec(
@@ -131,6 +132,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     surface.layer?.masksToBounds = true
     panel.contentView = surface
     installAutomation(surface)
+    installAssistant(surface)
     mini.build(self)
     func add(_ view: NSView, _ x: Int, _ y: Int, _ w: Int, _ h: Int) {
       view.frame = NSRect(x: x, y: y + (y > 45 ? 26 : 0), width: w, height: h)
@@ -186,7 +188,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       mic.title = "开麦"
       mic.toolTip = "连续对话，朗读时可以直接打断。再次点击关闭麦克风。"
     }
-    input.placeholderString = "输入按钮名称或问题，回车发送"
+    input.placeholderString = "想让我做什么？"
     input.bezelStyle = .roundedBezel
     input.target = self
     input.action = #selector(submit)
@@ -282,6 +284,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     message.stringValue = "请让目标窗口保持在前面。⌃⌥空格 唤醒或收起。"
   }
   func cancelTurn() {
+    companion.cancel()
     automation.reset()
     clearClick()
     generation += 1
@@ -384,6 +387,8 @@ final class Guide: NSObject, NSApplicationDelegate {
     echoCandidate = false
     live.stringValue = (model.state == .on ? "视觉模型" : "本机识字") + "   ·   麦克风已关闭   ·   ⌃⌥空格"
     cancelTurn()
+    companion.history = []
+    message.toolTip = nil
     previous = ""
     input.stringValue = ""
     message.stringValue = "已停止 · 没有录音或采集画面"
@@ -394,13 +399,13 @@ final class Guide: NSObject, NSApplicationDelegate {
         stop()
         return
       }
-      guard target != nil else {
-        message.stringValue = "请先选择要指引的窗口。"
+      guard !duplex.remote || companion.links.connected else {
+        message.stringValue = "增强语音已断开，请重新连接。"
         return
       }
       stop()
       message.stringValue = "直接提问，或者说「停止」关闭麦克风。"
-      live.stringValue = "正在准备本地语音…"
+      live.stringValue = duplex.remote ? "连接 L40 识别…" : "正在准备本地语音…"
       mic.title = "取消"
       let epoch = inputEpoch
       inputTask = Task { [weak self] in
@@ -455,7 +460,7 @@ final class Guide: NSObject, NSApplicationDelegate {
 
   @objc func submit() {
     let text = input.stringValue
-    if target != nil { input.stringValue = "" }
+    input.stringValue = ""
     ask(text)
   }
   func ask(_ raw: String) {
@@ -465,6 +470,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       stop()
       return
     }
+    if !question.isEmpty && assist(question) { return }
     guard let window = target else {
       message.stringValue = "请先选择窗口。"
       return
@@ -474,10 +480,6 @@ final class Guide: NSObject, NSApplicationDelegate {
       return
     }
 
-    if automation.enabled {
-      preparePlan(question)
-      return
-    }
     let epoch = generation
     message.stringValue = "正在查看 · " + question
     job = Task {
@@ -516,15 +518,7 @@ final class Guide: NSObject, NSApplicationDelegate {
           confirmClick()
           return
         }
-        message.stringValue = reply.answer
-        if sound.state == .on {
-          if duplex.ready {
-            lastSpoken = reply.answer
-            duplex.say(reply.answer)
-          } else {
-            voice.say(reply.answer)
-          }
-        }
+        respond(reply.answer)
       } catch { if generation == epoch { message.stringValue = error.localizedDescription } }
     }
   }

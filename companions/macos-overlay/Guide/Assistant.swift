@@ -1,0 +1,363 @@
+import AppKit
+import UniformTypeIdentifiers
+
+enum AssistantIntent: Equatable {
+  case launch(String, String)
+  case clock, guide, plan, chat, clarify, rejected
+  static let apps = [
+    ("计算器", "com.apple.calculator"), ("文本编辑", "com.apple.TextEdit"),
+    ("预览", "com.apple.Preview"), ("日历", "com.apple.iCal"), ("Safari", "com.apple.Safari"),
+    ("访达", "com.apple.finder"), ("系统设置", "com.apple.systempreferences"),
+  ]
+  static func route(_ text: String, selected: Bool, automation: Bool) -> Self {
+    let key = normalized(text)
+    if ["几点了", "现在几点", "现在几点了", "现在是什么时间", "今天几号", "今天星期几"].contains(key) { return .clock }
+    if ["别点", "不要点", "别打开", "不要打开", "取消操作", "别输入", "不要输入", "不要操作"].contains(where: key.hasPrefix) {
+      return .rejected
+    }
+    if CommandSafety.safe(text) {
+      for (app, id) in apps {
+        if ["打开", "请打开", "帮我打开", "请帮我打开", "启动", "切到", "切换到"].contains(where: {
+          key == $0 + normalized(app)
+        }) {
+          return .launch(app, id)
+        }
+      }
+    }
+    if ["打开", "帮我打开", "请打开", "启动"].contains(where: key.hasPrefix) { return .clarify }
+    if [
+      "聊聊", "陪我", "帮我规划", "帮我梳理", "有点累", "解释", "请解释", "讲讲", "什么是", "为什么", "你好", "我今天", "我感觉",
+      "根据资料", "查资料", "我刚才",
+    ]
+    .contains(where: key.hasPrefix) {
+      return .chat
+    }
+    let isTask = (try? ActionPlan.parse(text, count: 3)) != nil
+    if isTask || ["帮我点击", "点击", "帮我输入", "输入", "滚动", "帮我滚动"].contains(where: key.hasPrefix) {
+      return .plan
+    }
+    if SpokenIntent.labelGroup(text) != nil
+      || [
+        "这个窗口", "这个按钮", "当前页面", "这个界面", "这个页面", "屏幕上", "那个按钮", "这个图标", "控件在哪里", "导出按钮", "左边的",
+        "右边的",
+      ].contains(where: key.contains)
+    {
+      return .guide
+    }
+    if automation
+      && ["帮我按", "接着点", "帮我写", "去A", "去B", "去C", "往下", "往上", "再点"].contains(where: {
+        key.hasPrefix(normalized($0))
+      })
+    {
+      return .plan
+    }
+    if selected && !automation && key.count <= 5
+      && !["你好", "谢谢", "再讲讲", "有点累", "讲个笑话"].contains(key)
+    {
+      return .guide
+    }
+    return .chat
+  }
+}
+
+@MainActor final class Companion {
+  let high = NSButton(checkboxWithTitle: "增强语音", target: nil, action: nil)
+  let source = NSButton(title: "添加资料", target: nil, action: nil)
+  let status = NSTextField(labelWithString: "本机语音 · 未添加资料")
+  var history = [[String]]()
+  var document: URL?
+  let links = VoiceLinks()
+  var conversation: Process?
+  var linkTask: Task<Void, Never>?
+  func cancel() {
+    if let conversation, conversation.isRunning { conversation.terminate() }
+    conversation = nil
+  }
+  func answer(_ question: String) async throws -> String {
+    guard let python = ProcessInfo.processInfo.environment["OVA_GUIDE_PYTHON"] else {
+      throw DuplexError.runtime
+    }
+    let process = Process()
+    conversation = process
+    let input = Pipe()
+    let output = Pipe()
+    process.executableURL = URL(fileURLWithPath: python)
+    process.arguments = ["-I", "-m", "open_voice_agent.desktop_assistant"]
+    process.standardInput = input
+    process.standardOutput = output
+    let bytes = try JSONSerialization.data(withJSONObject: [
+      "question": String(question.prefix(1500)), "history": history,
+      "document": document?.path ?? "",
+    ])
+    try process.run()
+    defer { if conversation === process { conversation = nil } }
+    let text = try await Task.detached {
+      try input.fileHandleForWriting.write(contentsOf: bytes)
+      try input.fileHandleForWriting.close()
+      let data = try output.fileHandleForReading.readToEnd() ?? Data()
+      return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }.value
+    try Task.checkCancellation()
+    guard !text.isEmpty else { throw DuplexError.runtime }
+    history = Array((history + [[String(question.prefix(400)), text]]).suffix(3))
+    return text
+  }
+}
+
+extension Guide {
+  func installAssistant(_ surface: NSView) {
+    let c = companion
+    c.high.frame = NSRect(x: 17, y: 205, width: 100, height: 25)
+    c.high.target = self
+    c.high.action = #selector(switchVoice)
+    c.source.frame = NSRect(x: 117, y: 202, width: 94, height: 31)
+    c.source.target = self
+    c.source.action = #selector(selectSource)
+    c.status.frame = NSRect(x: 220, y: 206, width: 280, height: 20)
+    c.status.font = .systemFont(ofSize: 12)
+    c.status.lineBreakMode = .byTruncatingMiddle
+    for view in [c.high, c.source, c.status] as [NSView] { surface.addSubview(view) }
+  }
+  func refreshSource() {
+    let c = companion
+    c.status.stringValue =
+      (c.links.connected ? "L40 识别 · L20 朗读" : "本机语音") + " · "
+      + (c.document?.lastPathComponent ?? "未添加资料")
+    c.source.title = c.document == nil ? "添加资料" : "移除资料"
+  }
+  @objc func selectSource() {
+    stop()
+    let c = companion
+    if c.document != nil {
+      c.document = nil
+      refreshSource()
+      return
+    }
+    let picker = NSOpenPanel()
+    picker.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText]
+    picker.message = "选择 UTF-8 文本或 Markdown（最多 500 KB）。本机检索，不朗读回答。增强语音仍会远程识别你的提问。"
+    if picker.runModal() == .OK, let url = picker.url {
+      guard ["txt", "md"].contains(url.pathExtension.lowercased()),
+        let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 512000
+      else {
+        message.stringValue = "请选择 500 KB 内的 .txt 或 .md 文件。"
+        return
+      }
+      c.document = url
+      refreshSource()
+      message.stringValue = "资料已选中。直接提问，点「移除资料」恢复普通聊天。"
+    }
+  }
+  func applicationWillTerminate(_ notification: Notification) {
+    companion.linkTask?.cancel()
+    companion.links.close()
+    stop()
+  }
+  @objc func switchVoice() {
+    stop()
+    let c = companion
+    c.linkTask?.cancel()
+    c.links.close()
+    duplex.remote = false
+    refreshSource()
+    guard c.high.state == .on else { return }
+    let alert = NSAlert()
+    alert.messageText = "使用你的增强语音服务？"
+    alert.informativeText =
+      "开麦后，检测到的语音片段送到 L40 识别。开启朗读时，普通回答文本送往 L20 CosyVoice3。资料问答保持本机静音。可随时取消勾选，关闭连接。"
+    alert.addButton(withTitle: "连接")
+    alert.addButton(withTitle: "取消")
+    guard alert.runModal() == .alertFirstButtonReturn else {
+      c.high.state = .off
+      return
+    }
+    c.high.isEnabled = false
+    mic.isEnabled = false
+    c.status.stringValue = "正在连接语音服务…"
+    c.linkTask = Task {
+      defer {
+        c.high.isEnabled = true
+        mic.isEnabled = true
+        refreshSource()
+      }
+      do {
+        try await c.links.connect()
+        duplex.remote = true
+        message.stringValue = "增强语音已连接。开麦后直接说你想做什么。"
+      } catch {
+        c.high.state = .off
+        message.stringValue = "语音服务连接失败。已保留本机模式。"
+      }
+    }
+  }
+  func respond(_ answer: String, read: Bool = true) {
+    message.stringValue = answer
+    message.toolTip = answer
+    guard read && sound.state == .on else { return }
+    lastSpoken = answer
+    if companion.high.state == .on {
+      guard companion.links.connected else {
+        live.stringValue = "增强语音未连接，仅显示文字"
+        return
+      }
+      duplex.sayCloud(answer) { [weak self] in self?.live.stringValue = "合成失败 · 已保留文字回答" }
+    } else if duplex.ready {
+      duplex.say(answer)
+    } else {
+      voice.say(answer)
+    }
+  }
+  func assist(_ question: String) -> Bool {
+    let c = companion
+    let epoch = generation
+    let intent: AssistantIntent =
+      c.document != nil
+      ? .chat
+      : AssistantIntent.route(
+        question, selected: target != nil, automation: automation.enabled)
+    switch intent {
+    case .clock:
+      let date = DateFormatter()
+      date.locale = Locale(identifier: "zh_CN")
+      date.dateFormat = "今天是M月d日 EEEE，HH点mm分。"
+      respond(date.string(from: Date()))
+    case .launch(let app, let id):
+      guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
+        respond("没找到" + app + "。")
+        return true
+      }
+      message.stringValue = "正在打开" + app + "…"
+      job = Task {
+        do {
+          try Task.checkCancellation()
+          let active = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+          guard epoch == generation else { return }
+          let ok = active.bundleIdentifier == id && !active.isTerminated
+          respond(ok ? "已打开" + app + "。" : "没有确认应用启动。")
+        } catch { if epoch == generation { respond("没有成功打开" + app + "。") } }
+      }
+    case .chat:
+      message.stringValue = c.document == nil ? "正在想…" : "正在查阅选中的资料…"
+      job = Task {
+        do {
+          let result = try await c.answer(question)
+          guard epoch == generation else { return }
+          respond(result, read: c.document == nil)
+        } catch { if epoch == generation { message.stringValue = "暂时无法回答，请检查本机 Ollama 和资料格式。" } }
+      }
+    case .clarify: respond("要打开哪个应用？可以说「打开计算器」或「打开文本编辑」。")
+    case .rejected: respond("好的，不操作。")
+    case .guide: return false
+    case .plan:
+      if practiceActive { return false }
+      guard let target else {
+        respond("请先选择要操作的窗口，我会在执行前给你看计划。")
+        return true
+      }
+      if !automation.enabled {
+        automation.toggle.state = .on
+        automation.windows = [target]
+        automation.update()
+        model.state = .off
+        model.isEnabled = false
+      }
+      preparePlan(question)
+    }
+    return true
+  }
+}
+
+// Bounded diagnostics. Only synthetic PCM, a disposable knowledge document and a fixed TTS line.
+// No device capture, audio output, application launch or desktop mutation.
+extension Guide {
+  func assistantCheck() async {
+    var passed = false
+    do {
+      sound.state = .off
+      for (text, expected) in [
+        ("打开计算器", AssistantIntent.launch("计算器", "com.apple.calculator")),
+        ("帮我打开文本编辑", .launch("文本编辑", "com.apple.TextEdit")),
+        ("请打开计算器再发送", .clarify), ("不要打开计算器", .rejected),
+        ("怎么打开计算器", .chat), ("陪我聊聊", .chat), ("我今天有点累", .chat),
+        ("现在几点了", .clock), ("导出在哪里", .guide), ("点击下一步", .plan),
+        ("A 点击预览，B 输入「你好」", .plan),
+      ] {
+        guard AssistantIntent.route(text, selected: false, automation: false) == expected else {
+          throw GuideError.changed
+        }
+      }
+      guard (try? ActionPlan.parse("输入「ab\u{202e}cd」", count: 1)) == nil else {
+        throw GuideError.changed
+      }
+      ask("现在几点了")
+      guard message.stringValue.contains("今天是") && target == nil else { throw GuideError.changed }
+      print("PASS 11 intents, unsafe format rejected, no-window time skill")
+      let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(
+        UUID().uuidString + ".md")
+      try "海鸥计划的验收口令是蓝莓七号。".write(to: tmp, atomically: true, encoding: .utf8)
+      defer { try? FileManager.default.removeItem(at: tmp) }
+      companion.document = tmp
+      ask("根据资料，海鸥计划的验收口令是什么？")
+      await job?.value
+      guard message.stringValue.contains("蓝莓七号") else { throw GuideError.model }
+      print("PASS local Ollama grounded answer from selected document")
+      companion.document = nil
+      stop()
+      ask("我今天想给小狗起名叫豆包。")
+      await job?.value
+      ask("我刚才说给小狗起了什么名字？")
+      await job?.value
+      guard message.stringValue.contains("豆包"), companion.history.count == 2 else {
+        throw GuideError.model
+      }
+      stop()
+      guard companion.history.isEmpty else { throw GuideError.changed }
+      print("PASS conversational follow-up and clear")
+      try await companion.links.connect()
+      guard let path = env["OVA_DUPLEX_FIXTURE"] else { throw DuplexError.runtime }
+      var ready = false
+      var heard = false
+      var partial = false
+      duplex.remote = true
+      duplex.receive = { event in
+        if event.type == "ready" { ready = true }
+        if event.type == "partial" { partial = true }
+        if event.type == "final", event.text?.contains("设置") == true { heard = true }
+      }
+      try await duplex.start(replayRate: 48000)
+      for _ in 0..<100 {
+        if ready { break }
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      guard ready else { throw DuplexError.runtime }
+      let data = try Data(contentsOf: URL(fileURLWithPath: path))
+      let start = Date()
+      for i in stride(from: 0, to: data.count, by: 3072) {
+        duplex.inject(data.subdata(in: i..<min(data.count, i + 3072)))
+        try await Task.sleep(for: .milliseconds(32))
+        if heard { break }
+      }
+      for _ in 0..<30 {
+        if heard { break }
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      guard heard else { throw GuideError.speech }
+      duplex.stop()
+      print(
+        "PASS remote ASR target partial=\(partial) finalMs=\(Int(-start.timeIntervalSinceNow*1000))"
+      )
+      let t = Date()
+      var total = 0
+      try await CosyAudio.stream("找到了，设置在左上角。") { chunk in
+        if total == 0 { print("TTS firstPCMms=\(Int(-t.timeIntervalSinceNow*1000))") }
+        total += chunk.count
+      }
+      guard total > 4800 else { throw DuplexError.runtime }
+      passed = true
+      print("PASS CosyVoice3 bytes=\(total)")
+    } catch { print("FAIL assistant check", error.localizedDescription) }
+    companion.links.close()
+    stop()
+    exit(passed ? 0 : 1)
+  }
+}

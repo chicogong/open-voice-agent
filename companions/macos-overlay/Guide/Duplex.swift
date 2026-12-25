@@ -74,11 +74,12 @@ final class AudioPipe: @unchecked Sendable {
   private let output = Pipe()
 
   func start(
-    python: String, models: String, rate: Int, softwareEcho: Bool,
+    python: String, models: String, rate: Int, softwareEcho: Bool, remote: Bool,
     receive: @escaping @Sendable (AudioEvent) -> Void
   ) throws {
     process.executableURL = URL(fileURLWithPath: python)
     process.arguments = ["-I", "-u", "-m", "open_voice_agent.desktop_audio", models, String(rate)]
+    if remote { process.arguments?.append("--remote-asr") }
     if softwareEcho {
       pairedRate = rate
       process.arguments?.append("--paired")
@@ -126,6 +127,9 @@ final class AudioPipe: @unchecked Sendable {
 
 @MainActor
 final class Duplex {
+  var remote = false
+  private var cloudTask: Task<Void, Never>?
+  private var standalone: AVAudioEngine?
   private var pipe: AudioPipe?
   private var engine: AVAudioEngine?
   private var player: AVAudioPlayerNode?
@@ -265,7 +269,8 @@ final class Duplex {
       }
     }
     try input.start(
-      python: python, models: models, rate: rate, softwareEcho: replayRate == nil && !echoControl
+      python: python, models: models, rate: rate, softwareEcho: replayRate == nil && !echoControl,
+      remote: remote
     ) { [weak self] event in
       DispatchQueue.main.async {
         guard let self, self.session == token else { return }
@@ -298,7 +303,7 @@ final class Duplex {
   }
 
   private func play(_ player: AVAudioPlayerNode) {
-    guard engine?.isRunning == true, player.lastRenderTime != nil else {
+    guard (engine ?? standalone)?.isRunning == true, player.lastRenderTime != nil else {
       receive?(AudioEvent(type: "route"))
       return
     }
@@ -384,7 +389,73 @@ final class Duplex {
     }
   }
 
+  func sayCloud(_ text: String, failed: @escaping () -> Void) {
+    silence()
+    let key = outputID
+    let node: AVAudioPlayerNode
+    if let player, ready {
+      node = player
+    } else {
+      let g = AVAudioEngine()
+      node = AVAudioPlayerNode()
+      g.attach(node)
+      g.connect(
+        node, to: g.mainMixerNode,
+        format: AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
+      do { try g.start() } catch {
+        failed()
+        return
+      }
+      standalone = g
+    }
+    speaking = true
+    rendered = false
+    cloudTask = Task { [weak self] in
+      do {
+        try await CosyAudio.stream(text) { [weak self] data in
+          guard let self, self.outputID == key, !Task.isCancelled else { return }
+          let count = data.count / 2
+          guard
+            let pcm = AVAudioPCMBuffer(
+              pcmFormat: node.outputFormat(forBus: 0), frameCapacity: AVAudioFrameCount(count)),
+            let channel = pcm.floatChannelData?[0]
+          else { return }
+          pcm.frameLength = AVAudioFrameCount(count)
+          data.withUnsafeBytes { raw in
+            for i in 0..<count {
+              channel[i] = Float(raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)) / 32768
+            }
+          }
+          self.pipe?.schedule(pcm)
+          node.scheduleBuffer(pcm)
+          if !self.held && !node.isPlaying { self.play(node) }
+          self.rendered = true
+        }
+        guard let self, self.outputID == key, !Task.isCancelled else { return }
+        let tail = AVAudioPCMBuffer(pcmFormat: node.outputFormat(forBus: 0), frameCapacity: 1)!
+        tail.frameLength = 1
+        tail.floatChannelData?[0][0] = 0
+        node.scheduleBuffer(tail, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+          Task { @MainActor in
+            guard let self, self.outputID == key else { return }
+            self.speaking = false
+            self.standalone?.stop()
+            self.standalone = nil
+          }
+        }
+      } catch {
+        guard let self, self.outputID == key, !Task.isCancelled else { return }
+        self.silence()
+        failed()
+      }
+    }
+  }
+
   func silence() {
+    cloudTask?.cancel()
+    cloudTask = nil
+    standalone?.stop()
+    standalone = nil
     outputID += 1
     pipe?.clearReference()
     player?.stop()

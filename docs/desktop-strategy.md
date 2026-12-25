@@ -1,5 +1,7 @@
 # Xiao O · Desktop strategy and release gates
 
+**Build 8 desktop update.** [Assistant-first product direction and acceptance](assistant-build8.md) · [Nine upstream implementations and reuse decisions](assistant-research.md). Earlier entries retain their original scope.
+
 Decision for the v0.4 development cycle, December 2026. The [roadmap](roadmap.md) owns milestone order. The August decision memo and December voice-stack RFC remain historical inputs. A target below is not a measured result.
 
 ## Who and why

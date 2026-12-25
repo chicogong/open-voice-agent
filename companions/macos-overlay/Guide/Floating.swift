@@ -82,7 +82,7 @@ extension Guide {
     else { return }
     let area = summon ? pointerArea : (panel.screen?.visibleFrame ?? pointerArea)
     let size =
-      mini.expanded == nil ? CGSize(width: 520, height: 208) : CGSize(width: 352, height: 48)
+      mini.expanded == nil ? CGSize(width: 520, height: 240) : CGSize(width: 352, height: 48)
     let proposed = mini.anchor.place(
       in: area, current: mini.anchor.last == nil ? nil : panel.frame, size: size)
     panel.setFrame(proposed, display: true)

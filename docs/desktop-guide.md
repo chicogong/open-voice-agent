@@ -1,5 +1,7 @@
 # Xiao O Desktop Guide · v0.5 development preview
 
+**Build 8 desktop update.** [Assistant-first product direction and acceptance](assistant-build8.md) · [Nine upstream implementations and reuse decisions](assistant-research.md). Earlier entries retain their original scope.
+
 [Strategy](desktop-strategy.md) · [Validation](desktop-validation.md) · [Reuse review](desktop-reuse.md)
 
 ![Native panel rendered in the controlled Export fixture](assets/desktop-guide-panel.png)

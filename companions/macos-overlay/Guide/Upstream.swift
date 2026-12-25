@@ -143,3 +143,14 @@ struct WholePhrase: Sendable {
     }
 }
 }
+
+// https://github.com/owainlewis/skyfall/blob/d934fa9062916eaa71dc67441366d507ab904592/Sources/Skyfall/Commands.swift
+enum CommandSafety {
+    static func safe(_ text: String, limit: Int = 500) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf8.count <= limit
+            && !text.unicodeScalars.contains {
+                CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)
+                    || $0.properties.generalCategory == .format
+            }
+    }
+}

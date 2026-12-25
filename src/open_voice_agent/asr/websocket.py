@@ -43,6 +43,7 @@ class StreamingAsrConfig:
     connect_timeout_s: float = 15.0
     finish_timeout_s: float = 8.0
     extra_headers: tuple[tuple[str, str], ...] = ()
+    require_final: bool = False
 
     def __post_init__(self) -> None:
         parsed = urlsplit(self.url)
@@ -245,7 +246,7 @@ class WebSocketStreamingAsrStream:
                 if update is None:
                     continue
                 if update.is_final:
-                    final_text = update.text or self._last_text
+                    final_text = update.text if self._config.require_final else update.text or self._last_text
                     self._last_text = final_text
                     await self._final_queue.put(TranscriptUpdate(text=final_text, is_final=True))
                 else:
@@ -304,10 +305,14 @@ class WebSocketStreamingAsrStream:
             )
         except (TimeoutError, asyncio.TimeoutError):
             self._raise_if_error()
+            if self._config.require_final:
+                raise RuntimeError("Missing confirmed ASR final") from None
             return TranscriptUpdate(text=self._last_text, is_final=True)
 
         self._raise_if_error()
         if final_update is None:
+            if self._config.require_final:
+                raise RuntimeError("Missing confirmed ASR final")
             return TranscriptUpdate(text=self._last_text, is_final=True)
         return final_update
 

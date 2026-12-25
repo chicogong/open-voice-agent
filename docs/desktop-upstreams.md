@@ -1,5 +1,7 @@
 # Desktop Guide · Build 5 source inventory
 
+**Build 8 desktop update.** [Assistant-first product direction and acceptance](assistant-build8.md) · [Nine upstream implementations and reuse decisions](assistant-research.md). Earlier entries retain their original scope.
+
 Reviewed 2026-12-23 on Apple Silicon. This inventory supersedes the design-only status of the [Build 4 comparison](desktop-reuse.md). All four upstream snapshots contain MIT licenses. The four original notices are preserved verbatim in [THIRD_PARTY_NOTICES.txt](../companions/macos-overlay/THIRD_PARTY_NOTICES.txt), also copied into the app's Contents/Resources before signing.
 
 ## What shipped in the local candidate

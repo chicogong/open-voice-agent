@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 support="$HOME/Library/Application Support/XiaoO"
-runtime="${XIAOO_RUNTIME:-duplex-b7}"
+runtime="${XIAOO_RUNTIME:-duplex-b8}"
 app="$HOME/Applications/XiaoO.app"
 model_dir="${OVA_GUIDE_AUDIO:-../../.models}"
 [[ "$runtime" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
@@ -50,6 +50,10 @@ if [[ -n "${OVA_GUIDE_URL:-}" && -n "${OVA_GUIDE_MODEL:-}" ]]; then
   [[ "$OVA_GUIDE_URL" == http://127.0.0.1:* && "$OVA_GUIDE_URL" != *"@"* && "$OVA_GUIDE_URL" != *"?"* ]] || exit 2
   plutil -insert XiaoOEndpoint -string "$OVA_GUIDE_URL" "$plist"
   plutil -insert XiaoOModel -string "$OVA_GUIDE_MODEL" "$plist"
+fi
+if [[ -n "${XIAOO_ASR_HOST:-}" && -n "${XIAOO_TTS_HOST:-}" ]]; then
+  plutil -insert XiaoOAsrHost -string "$XIAOO_ASR_HOST" "$plist"
+  plutil -insert XiaoOTtsHost -string "$XIAOO_TTS_HOST" "$plist"
 fi
 codesign --force --sign - "$staging"
 codesign --verify --strict --deep "$staging"

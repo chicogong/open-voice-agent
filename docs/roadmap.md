@@ -1,5 +1,7 @@
 # Roadmap
 
+**Build 8 desktop update.** [Assistant-first product direction and acceptance](assistant-build8.md) · [Nine upstream implementations and reuse decisions](assistant-research.md). Earlier entries retain their original scope.
+
 This is the canonical feature backlog for Open Voice Agent. It is ordered by
 correctness, measurability, and developer ergonomics — not raw provider count.
 Checked items exist on the current development branch; unchecked items are

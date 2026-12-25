@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
@@ -58,6 +59,14 @@ def main(directory: Path, rate: int, paired: bool = False) -> None:
     normalizer = PairedInput(rate) if paired else StreamingPcmNormalizer(PcmInputFormat(rate), quality="LQ")
     config = replace(get_vad_profile("fast").config, start_window_ms=96, end_silence_ms=320)
     vad = VadProcessor(SileroVadOnnx(directory / "silero_vad.onnx"), AdaptiveVadPolicy(config))
+    if "--remote-asr" in sys.argv[3:]:
+        from open_voice_agent.desktop_remote import listen
+
+        try:
+            asyncio.run(listen(normalizer, vad))
+        except Exception:
+            raise SystemExit(1) from None
+        return
     pipeline = DuplexInput(vad, SherpaOnnxRecognizer.from_model_dir(directory / "x-asr").create_stream())
     print('{"type":"ready"}', flush=True)
     while data := os.read(sys.stdin.fileno(), 8192):

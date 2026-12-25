@@ -101,5 +101,25 @@
         62
       ]
     }
+  },
+  {
+    "repo": "owainlewis/skyfall",
+    "commit": "d934fa9062916eaa71dc67441366d507ab904592",
+    "sha256": {
+      "LICENSE": "e6a0144d74a677125e425b88d863d581ebc62a34fca09621070d2e089c9f041b",
+      "Sources/Skyfall/Commands.swift": "27fab73246fdae344453d6a98db6b3d9497827adfa3a8134a9796f14e1130524"
+    },
+    "excerpts": [
+      {
+        "enum": "CommandSafety",
+        "file": "Sources/Skyfall/Commands.swift",
+        "lines": [
+          [
+            49,
+            55
+          ]
+        ]
+      }
+    ]
   }
 ]

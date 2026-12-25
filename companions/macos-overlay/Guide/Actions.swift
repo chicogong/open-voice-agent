@@ -43,7 +43,7 @@ struct ActionPlan {
           throw ActionFailure("暂不支持自动点击「\(label)」。请手动操作。")
         }
       case .insert(let text):
-        guard !text.isEmpty, text.count <= 500,
+        guard CommandSafety.safe(text, limit: 2000), text.count <= 500,
           !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
         else { throw ActionFailure("请输入不超过 500 字的单行文字。") }
       case .scroll(let n): guard n == 1 || n == -1 else { throw ActionFailure("请指定上下方向。") }
