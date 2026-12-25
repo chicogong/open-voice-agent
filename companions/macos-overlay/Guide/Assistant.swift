@@ -64,6 +64,7 @@ enum AssistantIntent: Equatable {
   let high = NSButton(checkboxWithTitle: "增强语音", target: nil, action: nil)
   let source = NSButton(title: "添加资料", target: nil, action: nil)
   let status = NSTextField(labelWithString: "本机语音 · 未添加资料")
+  var statusChanged: (() -> Void)?
   var history = [[String]]()
   var document: URL?
   let links = VoiceLinks()
@@ -105,20 +106,8 @@ enum AssistantIntent: Equatable {
 }
 
 extension Guide {
-  func installAssistant(_ surface: NSView) {
-    let c = companion
-    c.high.frame = NSRect(x: 17, y: 205, width: 100, height: 25)
-    c.high.target = self
-    c.high.action = #selector(switchVoice)
-    c.source.frame = NSRect(x: 117, y: 202, width: 94, height: 31)
-    c.source.target = self
-    c.source.action = #selector(selectSource)
-    c.status.frame = NSRect(x: 220, y: 206, width: 280, height: 20)
-    c.status.font = .systemFont(ofSize: 12)
-    c.status.lineBreakMode = .byTruncatingMiddle
-    for view in [c.high, c.source, c.status] as [NSView] { surface.addSubview(view) }
-  }
   func refreshSource() {
+    defer { companion.statusChanged?() }
     let c = companion
     c.status.stringValue =
       (c.links.connected ? "L40 识别 · L20 朗读" : "本机语音") + " · "
@@ -174,6 +163,7 @@ extension Guide {
     c.high.isEnabled = false
     mic.isEnabled = false
     c.status.stringValue = "正在连接语音服务…"
+    scheduleUpdate()
     c.linkTask = Task {
       defer {
         c.high.isEnabled = true
@@ -191,6 +181,7 @@ extension Guide {
     }
   }
   func respond(_ answer: String, read: Bool = true) {
+    trace.log(.answer)
     message.stringValue = answer
     message.toolTip = answer
     guard read && sound.state == .on else { return }
@@ -200,7 +191,10 @@ extension Guide {
         live.stringValue = "增强语音未连接，仅显示文字"
         return
       }
-      duplex.sayCloud(answer) { [weak self] in self?.live.stringValue = "合成失败 · 已保留文字回答" }
+      duplex.sayCloud(answer) { [weak self] in
+        self?.trace.log(.voiceFailed)
+        self?.live.stringValue = "合成失败 · 已保留文字回答"
+      }
     } else if duplex.ready {
       duplex.say(answer)
     } else {
@@ -217,11 +211,13 @@ extension Guide {
         question, selected: target != nil, automation: automation.enabled)
     switch intent {
     case .clock:
+      trace.log(.clock)
       let date = DateFormatter()
       date.locale = Locale(identifier: "zh_CN")
       date.dateFormat = "今天是M月d日 EEEE，HH点mm分。"
       respond(date.string(from: Date()))
     case .launch(let app, let id):
+      trace.log(.launchRequest)
       guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
         respond("没找到" + app + "。")
         return true
@@ -233,22 +229,32 @@ extension Guide {
           let active = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
           guard epoch == generation else { return }
           let ok = active.bundleIdentifier == id && !active.isTerminated
+          trace.log(ok ? .launchVerified : .failed)
           respond(ok ? "已打开" + app + "。" : "没有确认应用启动。")
         } catch { if epoch == generation { respond("没有成功打开" + app + "。") } }
       }
     case .chat:
+      trace.log(c.document == nil ? .chat : .knowledge)
       message.stringValue = c.document == nil ? "正在想…" : "正在查阅选中的资料…"
       job = Task {
         do {
           let result = try await c.answer(question)
           guard epoch == generation else { return }
           respond(result, read: c.document == nil)
-        } catch { if epoch == generation { message.stringValue = "暂时无法回答，请检查本机 Ollama 和资料格式。" } }
+        } catch {
+          if epoch == generation {
+            trace.log(.failed)
+            message.stringValue = "暂时无法回答，请检查本机 Ollama 和资料格式。"
+          }
+        }
       }
     case .clarify: respond("要打开哪个应用？可以说「打开计算器」或「打开文本编辑」。")
     case .rejected: respond("好的，不操作。")
-    case .guide: return false
+    case .guide:
+      trace.log(.locate)
+      return false
     case .plan:
+      trace.log(.operate)
       if practiceActive { return false }
       guard let target else {
         respond("请先选择要操作的窗口，我会在执行前给你看计划。")

@@ -35,3 +35,12 @@ smoke-external:
 	swiftc Tests/Fixture.swift -o .build/test/Fixture
 	swiftc -target $$(uname -m)-apple-macos14.0 Sources/Canvas.swift $(filter-out Guide/Smoke.swift,$(wildcard Guide/*.swift)) Tests/External.swift -o .build/test/External
 	.build/test/External --smoke
+
+.PHONY: test-trace trace-summary
+test-trace:
+	@mkdir -p .build/test
+	swiftc Guide/Diagnostics.swift Tests/TraceTest.swift -o .build/test/Trace
+	.build/test/Trace
+
+trace-summary:
+	python3 Scripts/trace-summary.py

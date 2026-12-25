@@ -14,13 +14,17 @@ final class Automation {
   var completed = [String]()
   var running = false
   var monitor: Any?
-  var approval: NSPanel?
+  var approval: NSView?
+  var reviewTime: TimeInterval = 0
+  var onDismiss: (() -> Void)?
   var enabled: Bool { toggle.state == .on }
   func reset() {
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
-    approval?.orderOut(nil)
+    let showing = approval != nil
+    approval?.removeFromSuperview()
     approval = nil
+    if showing { onDismiss?() }
     running = false
     steps = []
     bound = []
@@ -43,33 +47,6 @@ final class Automation {
 }
 
 extension Guide {
-  func installAutomation(_ surface: NSView) {
-    let a = automation
-    func put(_ v: NSView, _ x: Int, _ width: Int) {
-      v.frame = NSRect(x: x, y: 170, width: width, height: 30)
-      surface.addSubview(v)
-    }
-    a.toggle.toolTip = "只在选定窗口内执行审核后的计划，按停止或直接插话即可中断"
-    a.toggle.target = self
-    a.toggle.action = #selector(modeChanged)
-    put(a.toggle, 17, 97)
-    a.add.target = self
-    a.add.action = #selector(addWindow)
-    put(a.add, 110, 94)
-    a.route.lineBreakMode = .byTruncatingTail
-    a.route.font = .systemFont(ofSize: 11)
-    a.route.textColor = .secondaryLabelColor
-    put(a.route, 208, 114)
-    a.route.frame.size.height = 22
-    a.local.toolTip = "无法解析时，只把本次指令交给本机 Ollama。不会提供窗口内容。"
-    put(a.local, 325, 80)
-    a.review.target = self
-    a.review.action = #selector(reviewPlan)
-    a.review.isEnabled = false
-    put(a.review, 406, 101)
-    a.update()
-  }
-
   @objc func modeChanged() {
     stop()
     let a = automation
@@ -117,7 +94,7 @@ extension Guide {
           item.target = self
           item.representedObject = window
         }
-        menu.popUp(positioning: nil, at: .zero, in: automation.add)
+        menu.popUp(positioning: nil, at: .zero, in: mini.more)
       } catch { if epoch == generation { message.stringValue = "请允许屏幕录制后重试。" } }
     }
   }
@@ -146,6 +123,7 @@ extension Guide {
   func preparePlan(_ text: String) {
     let a = automation
     guard AXIsProcessTrusted(), !a.windows.isEmpty else {
+      trace.log(.planFailed)
       message.stringValue = "请授权辅助功能并选择窗口。"
       return
     }
@@ -181,9 +159,11 @@ extension Guide {
           separator: " → ")
         message.stringValue = "共 \(steps.count) 步 · " + summary
         a.review.toolTip = summary
+        trace.log(.planReady, step: steps.count)
         if !smoke { reviewPlan() }
       } catch {
         if epoch == generation {
+          trace.log(.planFailed)
           message.stringValue = error.localizedDescription
           input.stringValue = text
         }
@@ -194,19 +174,25 @@ extension Guide {
   @objc func reviewPlan() {
     let a = automation
     guard a.enabled, !a.steps.isEmpty, !a.running else { return }
-    a.approval?.orderOut(nil)
-    let sheet = GuidePanel(
-      contentRect: NSRect(x: 0, y: 0, width: 510, height: 315),
-      styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-    sheet.title = "小O · 审核任务"
-    sheet.level = .floating
-    sheet.hidesOnDeactivate = false
-    sheet.isReleasedWhenClosed = false
-    let scroll = NSScrollView(frame: NSRect(x: 16, y: 58, width: 478, height: 244))
-    let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 458, height: 240))
+    a.approval?.removeFromSuperview()
+    let sheet = NSView(frame: NSRect(x: 0, y: 0, width: 408, height: 234))
+    let scroll = NSScrollView(frame: NSRect(x: 16, y: 57, width: 376, height: 139))
+    let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 356, height: 139))
     text.isEditable = false
+    text.isVerticallyResizable = true
+    text.textContainer?.widthTracksTextView = true
     text.font = .systemFont(ofSize: 14)
-    text.textContainerInset = NSSize(width: 10, height: 9)
+    text.textContainerInset = NSSize(width: 8, height: 7)
+    text.drawsBackground = false
+    scroll.drawsBackground = false
+    let manual = a.steps.contains {
+      if case .insert = $0.action { return true }
+      return false
+    }
+    let hint = NSTextField(labelWithString: manual ? "含文字输入，请核对后点击执行" : "核对后说「确认执行」或「取消计划」")
+    hint.frame = NSRect(x: 20, y: 201, width: 370, height: 22)
+    hint.font = .systemFont(ofSize: 13, weight: .semibold)
+    sheet.addSubview(hint)
     text.string =
       (a.bound.enumerated().map {
         ActionPlan.names[$0.offset] + "  " + ($0.element.app.localizedName ?? "") + " · "
@@ -218,25 +204,30 @@ extension Guide {
       }).joined(separator: "\n")
     scroll.documentView = text
     scroll.hasVerticalScroller = true
-    sheet.contentView?.addSubview(scroll)
+    sheet.addSubview(scroll)
     for (i, label) in ["取消", "执行 \(a.steps.count) 步"].enumerated() {
       let b = NSButton(
         title: label, target: self, action: i == 0 ? #selector(stop) : #selector(runPlan))
-      b.frame = NSRect(x: 260 + i * 118, y: 12, width: 112, height: 34)
-      sheet.contentView?.addSubview(b)
+      b.frame = NSRect(x: 156 + i * 118, y: 12, width: 112, height: 34)
+      sheet.addSubview(b)
     }
-    sheet.center()
-    sheet.orderFrontRegardless()
     a.approval = sheet
+    a.reviewTime = ProcessInfo.processInfo.systemUptime
+    refreshCompact()
+    mini.view.addSubview(sheet)
+    panel.orderFrontRegardless()
   }
 
   @objc func runPlan() {
     let a = automation
-    guard a.enabled, !a.steps.isEmpty, !a.running, AXIsProcessTrusted() else { return }
+    guard a.enabled, !a.steps.isEmpty, !a.running, AXIsProcessTrusted(),
+      a.steps.allSatisfy({ a.bound.indices.contains($0.slot) })
+    else { return }
     let plan = a.steps
     let bindings = a.bound
     a.reset()
     a.running = true
+    trace.log(.planStart)
     let epoch = generation
     let initial = NSEvent.mouseLocation
     a.monitor = NSEvent.addGlobalMonitorForEvents(matching: [
@@ -281,11 +272,13 @@ extension Guide {
           let result = try await binding.execute(step.action)
           try Task.checkCancellation()
           a.completed.append(result)
+          trace.log(.stepVerified, step: i + 1)
           if smoke { print("verified", i + 1, result) }
         }
         message.stringValue = "完成 \(a.completed.count) 步 · " + (a.completed.last ?? "")
       } catch {
         if epoch == generation {
+          trace.log(.planFailed, step: a.completed.count + 1)
           message.stringValue = "第 \(a.completed.count+1) 步停止 · " + error.localizedDescription
         }
       }

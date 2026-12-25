@@ -39,10 +39,10 @@ final class GuidePanel: NSPanel {
 @MainActor
 final class Guide: NSObject, NSApplicationDelegate {
   let panel = GuidePanel(
-    contentRect: NSRect(x: 0, y: 0, width: 520, height: 240),
+    contentRect: NSRect(x: 0, y: 0, width: 408, height: 64),
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let input = NSTextField()
-  let message = NSTextField(labelWithString: "可以说「打开计算器」，也可以直接问我问题。")
+  let message = StatusText(labelWithString: "")
   let select = NSButton(title: "选择窗口", target: nil, action: nil)
   let mic = NSButton(title: "说话", target: nil, action: nil)
   let sound = NSButton(checkboxWithTitle: "朗读", target: nil, action: nil)
@@ -53,9 +53,10 @@ final class Guide: NSObject, NSApplicationDelegate {
   let companion = Companion()
   let automation = Automation()
   let mini = MiniBar()
+  let trace = TurnTrace()
   let voice = Voice()
   let duplex = Duplex()
-  let live = NSTextField(labelWithString: "本机识字   ·   麦克风已关闭   ·   ⌃⌥空格")
+  let live = StatusText(labelWithString: "本机识字   ·   麦克风已关闭   ·   ⌃⌥空格")
   var lastSpoken = ""
 
   private var heardDuringSpeech = false
@@ -122,97 +123,38 @@ final class Guide: NSObject, NSApplicationDelegate {
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.backgroundColor = .clear
     panel.isOpaque = false
-    let surface = NSVisualEffectView(frame: NSRect(origin: .zero, size: panel.frame.size))
-    surface.material = .popover
-    surface.blendingMode = .behindWindow
-    surface.state = .active
-    surface.wantsLayer = true
-    surface.layer?.cornerRadius = 20
-    surface.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.86).cgColor
-    surface.layer?.masksToBounds = true
-    panel.contentView = surface
-    installAutomation(surface)
-    installAssistant(surface)
-    mini.build(self)
-    func add(_ view: NSView, _ x: Int, _ y: Int, _ w: Int, _ h: Int) {
-      view.frame = NSRect(x: x, y: y + (y > 45 ? 26 : 0), width: w, height: h)
-      surface.addSubview(view)
-    }
-    func button(_ title: String, _ action: Selector, _ x: Int, _ y: Int, _ width: Int) {
-      let b = NSButton(title: title, target: self, action: action)
-      b.bezelStyle = .rounded
-      if title == "停止" { b.contentTintColor = .systemRed }
-      add(b, x, y, width, 32)
-    }
-    if let url = Bundle.main.url(forResource: "xiao-o-mascot", withExtension: "svg"),
-      let logo = NSImage(contentsOf: url)
-    {
-      add(NSImageView(image: logo), 12, 96, 40, 40)
-    }
-    let name = NSTextField(labelWithString: "小O")
-    name.font = .systemFont(ofSize: 15, weight: .bold)
-    add(name, 54, 105, 42, 21)
-    select.target = self
-    select.action = #selector(choose)
-    select.cell?.lineBreakMode = .byTruncatingTail
-    add(select, 94, 98, 112, 32)
-    button("练习", #selector(practice), 207, 98, 60)
-    sound.state = .on
-    sound.target = self
-    sound.action = #selector(mute)
-    add(sound, 275, 103, 64, 23)
+    panel.hasShadow = true
+    panel.contentView = mini.view
     model.isEnabled =
       env["OVA_GUIDE_URL"] != nil && env["OVA_GUIDE_MODEL"] != nil && env["OVA_GUIDE_PYTHON"] != nil
-    model.toolTip = model.isEnabled ? "按次把所选窗口画面发送给配置的模型" : "默认本机识字。配置模型地址后可开启。"
-    model.target = self
-    model.action = #selector(changeMode)
-    add(model, 340, 103, 94, 23)
-    button("隐藏", #selector(toggle), 438, 98, 70)
-
-    message.font = .systemFont(ofSize: 14, weight: .medium)
-    message.maximumNumberOfLines = 2
-    message.lineBreakMode = .byTruncatingTail
-    add(message, 20, 53, 480, 40)
-    live.font = .systemFont(ofSize: 12, weight: .medium)
-    live.textColor = .secondaryLabelColor
-    live.lineBreakMode = .byTruncatingTail
-    live.frame = NSRect(x: 20, y: 54, width: 342, height: 20)
-    surface.addSubview(live)
-    confirm.frame = NSRect(x: 365, y: 48, width: 138, height: 31)
+    sound.state = .on
+    automation.update()
+    companion.high.isEnabled = Bundle.main.object(forInfoDictionaryKey: "XiaoOAsrHost") != nil
     confirm.target = self
     confirm.action = #selector(confirmClick)
-    confirm.bezelColor = .systemOrange
-    surface.addSubview(confirm)
     clearClick()
-    if Duplex.configured {
-      mic.title = "开麦"
-      mic.toolTip = "连续对话，朗读时可以直接打断。再次点击关闭麦克风。"
-    }
-    input.placeholderString = "想让我做什么？"
-    input.bezelStyle = .roundedBezel
-    input.target = self
-    input.action = #selector(submit)
-    input.controlSize = .large
-    add(input, 15, 14, 230, 32)
-    mic.bezelColor = .systemOrange
-    mic.target = self
-    mic.action = #selector(dictate)
-    add(mic, 247, 13, 66, 32)
-    button("迷你", #selector(toggleCompact), 314, 13, 56)
-    button("停止", #selector(stop), 370, 13, 64)
-    button("退出", #selector(quit), 439, 13, 65)
+    mini.build(self)
+    message.changed = { [weak self] in self?.scheduleUpdate() }
+    live.changed = message.changed
+    companion.statusChanged = message.changed
+    automation.onDismiss = { [weak self] in self?.refreshCompact() }
+    duplex.playbackChanged = { [weak self] in self?.scheduleUpdate() }
+    duplex.firstPCM = { [weak self] in self?.trace.log(.firstPCM) }
+    trace.log(.launch)
     placePanel(summon: true)
+    refreshCompact()
   }
 
   func show() {
     placePanel(summon: true)
+    refreshCompact()
     panel.orderFrontRegardless()
   }
   @objc func toggle() {
     if panel.isVisible {
       stop()
       panel.orderOut(nil)
-      if mini.expanded != nil { toggleCompact() }
+      trace.log(.dismissed)
     } else {
       show()
     }
@@ -268,7 +210,7 @@ final class Guide: NSObject, NSApplicationDelegate {
           item.target = self
         }
         message.stringValue = "只在提问时查看选定窗口。取消选择可解除绑定。"
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: select)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: mini.more)
       } catch { if epoch == generation { message.stringValue = "请在隐私与安全性中允许屏幕录制，重新打开小O。" } }
     }
   }
@@ -301,14 +243,26 @@ final class Guide: NSObject, NSApplicationDelegate {
     guard duplex.active else { return }
     switch event.type {
     case "ready":
+      trace.log(.micReady)
       mic.title = "关麦"
       live.stringValue = "● 连续聆听 · \(duplex.echoStatus) · 说话即可打断"
       resetIdleTimer()
     case "closed", "route":
+      trace.log(.audioError)
       stop()
       message.stringValue =
         (event.type == "route" ? DuplexError.route : DuplexError.runtime).localizedDescription
     case "onset":
+      trace.log(.speechStart)
+      if automation.approval != nil || (offer != nil && !duplex.speaking && !duplex.inPlaybackTail)
+      {
+        heardDuringSpeech = false
+        awaitingIntent = false
+        echoCandidate = false
+        live.stringValue = "● 正在听…"
+        resetIdleTimer()
+        return
+      }
       if automation.running || !automation.steps.isEmpty {
         let completed = automation.completed.count
         cancelTurn()
@@ -327,6 +281,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       live.stringValue = "● 正在听…"
       resetIdleTimer()
     case "partial":
+      trace.log(.firstPartial)
       let key = normalized(event.text ?? "")
       if awaitingIntent && SpokenIntent.interruption(key) {
         cancelTurn()
@@ -343,6 +298,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       }
       if !echoCandidate { live.stringValue = "● " + (event.text ?? "") }
     case "final":
+      trace.log(.final)
       let text = event.text ?? ""
       let key = normalized(text)
       live.stringValue = "● 连续聆听 · \(duplex.echoStatus) · 说话即可打断"
@@ -378,6 +334,7 @@ final class Guide: NSObject, NSApplicationDelegate {
   }
 
   @objc func stop() {
+    trace.log(.stopped)
     inputEpoch += 1
     inputTask?.cancel()
     micTimer?.cancel()
@@ -391,7 +348,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     message.toolTip = nil
     previous = ""
     input.stringValue = ""
-    message.stringValue = "已停止 · 没有录音或采集画面"
+    message.stringValue = ""
   }
   @objc func dictate() {
     if Duplex.configured {
@@ -404,9 +361,11 @@ final class Guide: NSObject, NSApplicationDelegate {
         return
       }
       stop()
-      message.stringValue = "直接提问，或者说「停止」关闭麦克风。"
+      message.stringValue = ""
       live.stringValue = duplex.remote ? "连接 L40 识别…" : "正在准备本地语音…"
       mic.title = "取消"
+      trace.log(.micRequest)
+      scheduleUpdate()
       let epoch = inputEpoch
       inputTask = Task { [weak self] in
         guard let self, self.inputEpoch == epoch else { return }
@@ -465,6 +424,8 @@ final class Guide: NSObject, NSApplicationDelegate {
   }
   func ask(_ raw: String) {
     let question = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    trace.begin()
+    if handleBarCommand(question) { return }
     cancelTurn()
     if StopIntent.matches(question) || question == "清除" {
       stop()
@@ -506,7 +467,20 @@ final class Guide: NSObject, NSApplicationDelegate {
           else { throw GuideError.changed }
           current = refreshed
         }
-        let reply = try await locate(current, question: question)
+        let reply: Reply
+        do {
+          reply = try await locate(current, question: question)
+        } catch GuideError.changed
+          where practiceActive && model.state == .off && SpokenIntent.labelGroup(question) != nil
+        {
+          // Retry only a read on the app's own practice window, never a dispatched effect.
+          trace.log(.practiceRefresh)
+          try await Task.sleep(for: .milliseconds(160))
+          guard generation == epoch, practiceActive, target?.windowID == current.windowID else {
+            throw GuideError.changed
+          }
+          reply = try await locate(current, question: question)
+        }
         try Task.checkCancellation()
         guard generation == epoch else { return }
         previous = question + " → " + reply.answer
@@ -519,7 +493,16 @@ final class Guide: NSObject, NSApplicationDelegate {
           return
         }
         respond(reply.answer)
-      } catch { if generation == epoch { message.stringValue = error.localizedDescription } }
+      } catch {
+        if generation == epoch {
+          if case GuideError.changed = error {
+            trace.log(.targetChanged)
+          } else {
+            trace.log(.failed)
+          }
+          message.stringValue = error.localizedDescription
+        }
+      }
     }
   }
 
@@ -528,6 +511,8 @@ final class Guide: NSObject, NSApplicationDelegate {
     guard scope.isVisible() else { throw GuideError.changed }
     try Task.checkCancellation()
     let image = try await snapshot(window)
+    try Task.checkCancellation()
+    trace.log(.captured)
     try Task.checkCancellation()
     guard scope.isVisible() else { throw GuideError.changed }
     let reply: Reply
@@ -568,6 +553,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       draw(point, label: reply.label ?? "", scope: scope)
       prepareClick(scope, point: point, label: reply.label ?? "", pixels: sample(latest))
     }
+    trace.log(worker == nil ? .localTarget : .modelTarget)
     return reply
   }
 

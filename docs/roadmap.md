@@ -1,5 +1,7 @@
 # Roadmap
 
+**Build 9** · [单框交互、语音指令与本机诊断](assistant-build9.md)。历史版本截图和操作说明见下文。
+
 **Build 8 desktop update.** [Assistant-first product direction and acceptance](assistant-build8.md) · [Nine upstream implementations and reuse decisions](assistant-research.md). Earlier entries retain their original scope.
 
 This is the canonical feature backlog for Open Voice Agent. It is ordered by

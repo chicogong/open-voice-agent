@@ -40,38 +40,94 @@ struct PanelAnchor {
   }
 }
 
+@MainActor final class StatusText: NSTextField {
+  var changed: (() -> Void)?
+  override var stringValue: String { didSet { if oldValue != stringValue { changed?() } } }
+}
+
 @MainActor final class MiniBar {
+  static let width: CGFloat = 408
   var anchor = PanelAnchor()
   var screens = NSScreen.screens.map { $0.frame }
-  var expanded: NSView?
-  let view = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 352, height: 48))
+  let view = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: width, height: 64))
+  let header = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 64))
   let state = NSTextField(labelWithString: "")
-  let caption = NSTextField(labelWithString: "")
-  var timer: Timer?
+  let more = NSButton()
+  let halt = NSButton()
+  let readout = NSScrollView()
+  let text = NSTextView()
+  let rule = NSBox()
+  var updating = false
+  var extra: CGFloat = 0
+  var previous = ""
+  var height: CGFloat { 64 + extra }
+  var listening: Bool?
+  let audio = NSButton()
 
   func build(_ guide: Guide) {
     view.material = .popover
     view.blendingMode = .behindWindow
     view.state = .active
     view.wantsLayer = true
-    view.layer?.cornerRadius = 20
+    view.layer?.cornerRadius = 22
     view.layer?.masksToBounds = true
-    view.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor
-    state.frame = NSRect(x: 14, y: 13, width: 84, height: 21)
-    state.font = .systemFont(ofSize: 13, weight: .semibold)
-    view.addSubview(state)
-    caption.frame = NSRect(x: 98, y: 13, width: 124, height: 21)
-    caption.font = .systemFont(ofSize: 13)
-    caption.lineBreakMode = .byTruncatingTail
-    view.addSubview(caption)
-    for (i, title) in ["停止", "展开"].enumerated() {
-      let button = NSButton(
-        title: title, target: guide,
-        action: i == 0 ? #selector(Guide.stop) : #selector(Guide.toggleCompact))
-      button.frame = NSRect(x: 222 + i * 60, y: 8, width: 60, height: 32)
-      if i == 0 { button.contentTintColor = .systemRed }
-      view.addSubview(button)
+    view.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.94).cgColor
+    view.addSubview(header)
+    func icon(
+      _ button: NSButton, _ x: CGFloat, _ size: CGFloat, _ symbol: String, _ name: String,
+      _ action: Selector
+    ) {
+      button.frame = NSRect(x: x, y: (64 - size) / 2, width: size, height: size)
+      button.isBordered = false
+      button.title = ""
+      button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
+      button.imagePosition = .imageOnly
+      button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+      button.target = guide
+      button.action = action
+      button.toolTip = name
+      button.setAccessibilityLabel(name)
+      header.addSubview(button)
     }
+    icon(audio, 11, 42, "mic.fill", "开麦", #selector(Guide.dictate))
+    audio.wantsLayer = true
+    audio.layer?.cornerRadius = 21
+    audio.contentTintColor = .white
+    icon(halt, 330, 32, "stop.fill", "停止并关麦", #selector(Guide.stop))
+    halt.contentTintColor = .systemRed
+    icon(more, 365, 32, "ellipsis", "更多操作", #selector(Guide.moreActions))
+    more.contentTintColor = .secondaryLabelColor
+    state.frame = NSRect(x: 65, y: 34, width: 258, height: 18)
+    state.font = .systemFont(ofSize: 12, weight: .medium)
+    state.lineBreakMode = .byTruncatingTail
+    header.addSubview(state)
+    let input = guide.input
+    input.frame = NSRect(x: 63, y: 9, width: 260, height: 24)
+    input.isBordered = false
+    input.drawsBackground = false
+    input.focusRingType = .none
+    input.font = .systemFont(ofSize: 15, weight: .medium)
+    input.usesSingleLineMode = true
+    input.setAccessibilityLabel("说出或输入需求")
+    input.target = guide
+    input.action = #selector(Guide.submit)
+    header.addSubview(input)
+    rule.boxType = .separator
+    view.addSubview(rule)
+    readout.drawsBackground = false
+    readout.hasVerticalScroller = true
+    readout.autohidesScrollers = true
+    text.isEditable = false
+    text.isSelectable = true
+    text.drawsBackground = false
+    text.isVerticallyResizable = true
+    text.textContainer?.widthTracksTextView = true
+    text.font = .systemFont(ofSize: 14)
+    text.textColor = .labelColor
+    readout.documentView = text
+    view.addSubview(readout)
+    guide.confirm.bezelStyle = .rounded
+    view.addSubview(guide.confirm)
   }
 }
 
@@ -81,11 +137,11 @@ extension Guide {
     guard let pointerArea = PanelGeometry.visibleFrame(at: NSEvent.mouseLocation, screens: screens)
     else { return }
     let area = summon ? pointerArea : (panel.screen?.visibleFrame ?? pointerArea)
-    let size =
-      mini.expanded == nil ? CGSize(width: 520, height: 240) : CGSize(width: 352, height: 48)
     let proposed = mini.anchor.place(
-      in: area, current: mini.anchor.last == nil ? nil : panel.frame, size: size)
-    panel.setFrame(proposed, display: true)
+      in: area, current: mini.anchor.last == nil ? nil : panel.frame,
+      size: CGSize(width: MiniBar.width, height: mini.height))
+    if panel.frame != proposed { panel.setFrame(proposed, display: true) }
+    mini.header.frame.origin.y = mini.extra
   }
 
   func applicationDidChangeScreenParameters(_ notification: Notification) {
@@ -101,60 +157,101 @@ extension Guide {
     }
   }
 
-  @objc func toggleCompact() {
-    if let original = mini.expanded {
-      mini.timer?.invalidate()
-      mini.timer = nil
-      mini.expanded = nil
-      placePanel()
-      panel.contentView = original
-    } else {
-      panel.makeFirstResponder(nil)
-      mini.expanded = panel.contentView
-      // Detach before changing size so the full controls retain their frames.
-      panel.contentView = nil
-      placePanel()
-      panel.contentView = mini.view
-      refreshCompact()
-      mini.timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) {
-        [weak self] timer in
-        MainActor.assumeIsolated {
-          guard let self else {
-            timer.invalidate()
-            return
-          }
-          self.refreshCompact()
-        }
-      }
+  func scheduleUpdate() {
+    guard !mini.updating else { return }
+    mini.updating = true
+    DispatchQueue.main.async { [weak self] in
+      self?.mini.updating = false
+      self?.refreshCompact()
     }
   }
 
   func refreshCompact() {
+    let bar = mini
     let hot = duplex.active || voice.listening || mic.title == "取消"
-    mini.state.stringValue = hot ? "● 麦克风开" : "○ 麦克风关"
-    mini.state.textColor = hot ? .systemOrange : .secondaryLabelColor
-    let status: String
-    if automation.running {
-      status = message.stringValue
-    } else if automation.approval != nil {
-      status = "等待审核"
-    } else if duplex.held {
-      status = "正在听…"
-    } else if let item = (marker?.contentView as? GuideCanvas)?.items.first, !item.label.isEmpty {
-      status = "已定位 · " + item.label
-    } else if duplex.speaking {
-      status = "正在朗读"
-    } else if hot && live.stringValue.hasPrefix("● ") && !live.stringValue.hasPrefix("● 连续") {
-      status = String(live.stringValue.dropFirst(2))
-    } else if message.stringValue.hasPrefix("请看标记处的「") {
-      status = message.stringValue.replacingOccurrences(of: "请看标记处的「", with: "上次 · ")
-        .replacingOccurrences(of: "」。", with: "")
-    } else if target == nil {
-      status = "展开选择窗口"
+    let review = automation.approval != nil
+    let waiting = hot && !duplex.ready && !voice.listening
+    let speaking = duplex.speaking && !duplex.held
+    let busy =
+      automation.running || review || hot || speaking || companion.conversation != nil
+      || marker != nil
+    let phase: String
+    if review {
+      phase = "请核对操作"
+    } else if automation.running {
+      phase = "正在操作"
+    } else if !mic.isEnabled {
+      phase = "连接中"
+    } else if live.stringValue.hasPrefix("合成失败") || live.stringValue.hasPrefix("增强语音未连接") {
+      phase = hot ? "正在听 · 仅文字" : "仅文字"
+    } else if waiting {
+      phase = "准备开麦"
+    } else if speaking {
+      phase = "正在朗读"
+    } else if hot {
+      phase = "正在听"
     } else {
-      status = message.stringValue
+      phase = "轻点开麦"
     }
-    mini.caption.stringValue = status
-    mini.caption.toolTip = status
+    let context =
+      companion.document?.lastPathComponent
+      ?? (practiceActive ? "练习" : target?.owningApplication?.applicationName)
+    var items = ["小O", phase]
+    if companion.high.state == .on { items.append(companion.links.connected ? "增强语音" : "未连接") }
+    if let context, context != "小O" { items.append(context) }
+    bar.state.stringValue = items.joined(separator: "  ·  ")
+    bar.state.toolTip = bar.state.stringValue
+    bar.state.textColor = hot ? .systemOrange : .secondaryLabelColor
+    bar.audio.isEnabled = mic.isEnabled
+    if hot != bar.listening {
+      let label = hot ? "停止并关麦" : "开麦"
+      bar.audio.image = NSImage(
+        systemSymbolName: hot ? "waveform" : "mic.fill", accessibilityDescription: label)
+      bar.audio.setAccessibilityLabel(label)
+      bar.audio.toolTip = label
+      bar.audio.layer?.backgroundColor =
+        (hot
+        ? NSColor.systemOrange : NSColor(calibratedRed: 0.17, green: 0.18, blue: 0.21, alpha: 1))
+        .cgColor
+      bar.listening = hot
+    }
+    bar.halt.isHidden = !busy && message.stringValue.isEmpty
+    let transcript = hot && live.stringValue.hasPrefix("● ") && !live.stringValue.hasPrefix("● 连续")
+    input.placeholderString =
+      transcript ? String(live.stringValue.dropFirst(2)) : (hot ? "说说你想做什么…" : "想让我做什么？")
+    let reply = message.stringValue
+    let click = confirm.isEnabled && !review
+    let display = !review && !reply.isEmpty
+    let width: CGFloat = 376
+    var lines: CGFloat = 0
+    if display {
+      lines = min(
+        124,
+        ceil(
+          (reply as NSString).boundingRect(
+            with: CGSize(width: width - 24, height: 10000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: bar.text.font!]
+          ).height) + 6)
+    }
+    let extra: CGFloat = review ? 234 : (display ? lines + 20 : 0) + (click ? 39 : 0)
+    if extra != bar.extra {
+      bar.extra = extra
+      placePanel()
+    }
+    bar.rule.isHidden = extra == 0
+    bar.rule.frame = NSRect(x: 17, y: extra, width: 374, height: 1)
+    bar.readout.isHidden = !display
+    confirm.isHidden = !click
+    if click { confirm.frame = NSRect(x: 242, y: 7, width: 150, height: 32) }
+    if display {
+      bar.readout.frame = NSRect(x: 16, y: extra - lines - 10, width: width, height: lines)
+      if bar.previous != reply {
+        bar.text.frame = NSRect(x: 0, y: 0, width: width, height: lines)
+        bar.text.string = reply
+        bar.text.scrollToBeginningOfDocument(nil)
+        bar.previous = reply
+      }
+    }
   }
 }

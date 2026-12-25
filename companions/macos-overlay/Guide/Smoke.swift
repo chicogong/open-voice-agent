@@ -77,20 +77,11 @@ extension Guide {
             to: URL(fileURLWithPath: path))
         }
       }
-      toggleCompact()
       refreshCompact()
-      guard mini.caption.stringValue == "已定位 · Export", marker?.isVisible == true else {
-        throw GuideError.changed
-      }
-      toggleCompact()
+      guard panel.frame.width == 408, marker?.isVisible == true else { throw GuideError.changed }
       if let path = env["OVA_MINI_IMAGE"] {
         panel.orderFrontRegardless()
-        toggleCompact()
-        refreshCompact()
-        defer {
-          toggleCompact()
-          panel.orderOut(nil)
-        }
+        defer { panel.orderOut(nil) }
         if let view = panel.contentView,
           let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         {
@@ -150,9 +141,8 @@ extension Guide {
           try await Task.sleep(for: .milliseconds(100))
         }
         guard duplex.ready else { throw DuplexError.runtime }
-        toggleCompact()
         refreshCompact()
-        guard mini.state.stringValue.contains("麦克风开") else { throw GuideError.speech }
+        guard mini.listening == true else { throw GuideError.speech }
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
         var checked = 0
         for i in stride(from: 0, to: data.count, by: 3072) {
@@ -169,8 +159,7 @@ extension Guide {
         try await Task.sleep(for: .milliseconds(800))
         guard checked == 2, !duplex.active, marker == nil else { throw GuideError.speech }
         refreshCompact()
-        guard mini.state.stringValue.contains("麦克风关") else { throw GuideError.speech }
-        toggleCompact()
+        guard mini.listening == false else { throw GuideError.speech }
         print("PASS continuous PCM → Silero → X-ASR → 2 native markers → spoken stop")
       }
       if model.isEnabled {
@@ -247,6 +236,14 @@ extension Guide {
       guard message.stringValue.hasPrefix("已点击 Preview"), offer == nil, !confirm.isEnabled else {
         throw GuideError.changed
       }
+      ask("预览")
+      await job?.value
+      panel.orderFrontRegardless()
+      ask("确认点击")
+      panel.orderOut(nil)
+      guard message.stringValue.hasPrefix("已点击 Preview"), offer == nil else {
+        throw GuideError.changed
+      }
       ask("帮我点设置")
       await job?.value
       guard message.stringValue.hasPrefix("已点击 Settings") else { throw GuideError.changed }
@@ -254,7 +251,7 @@ extension Guide {
       await job?.value
       stop()
       guard offer == nil, !confirm.isEnabled else { throw GuideError.changed }
-      print("PASS practice manual confirm, direct click, stop invalidation")
+      print("PASS practice manual and command confirm, direct click, stop invalidation")
       practiceWindow.close()
       guard marker == nil, target == nil, !duplex.active else { throw GuideError.changed }
       print("PASS practice window 3/3 and close")
@@ -321,28 +318,64 @@ extension Guide {
         ArrowGeometry.arrowControl(from: start, to: end) != nil
       else { throw GuideError.changed }
     }
-    let original = panel.frame
-    input.stringValue = "小O draft"
-    toggleCompact()
-    guard panel.frame.size == small, mini.timer != nil else { throw GuideError.changed }
-    toggleCompact()
-    guard panel.frame == original, input.stringValue == "小O draft", mini.timer == nil else {
-      throw GuideError.changed
+    func captureBar(_ variable: String) throws {
+      guard let path = env[variable] else { return }
+      panel.orderFrontRegardless()
+      defer { panel.orderOut(nil) }
+      let view = mini.view
+      view.layoutSubtreeIfNeeded()
+      guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+        throw GuideError.changed
+      }
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
+    try captureBar("OVA_IDLE_BAR")
+    let original = panel.frame
+    guard original.size == CGSize(width: 408, height: 64) else { throw GuideError.changed }
+    input.stringValue = "小O draft"
+    message.stringValue = String(repeating: "长回答保留在原框中。", count: 25)
+    refreshCompact()
+    guard panel.frame.height > original.height, panel.frame.maxY == original.maxY,
+      panel.contentView === mini.view
+    else { throw GuideError.changed }
+    message.stringValue = ""
+    refreshCompact()
+    guard panel.frame == original, input.stringValue == "小O draft" else { throw GuideError.changed }
     input.stringValue = ""
     automation.running = true
-    toggleCompact()
-    guard
-      let stopButton = mini.view.subviews.compactMap({ $0 as? NSButton }).first(where: {
-        $0.title == "停止"
-      })
+    refreshCompact()
+    mini.halt.performClick(nil)
+    guard !automation.running, !duplex.active else { throw GuideError.changed }
+    ask("关闭朗读")
+    guard sound.state == .off, handleBarCommand("打开朗读"), sound.state == .on,
+      !handleBarCommand("输入「关闭朗读」")
     else { throw GuideError.changed }
-    stopButton.performClick(nil)
-    guard !automation.running && !duplex.active && mini.expanded != nil else {
+    sound.state = .off
+    stop()
+    refreshCompact()
+    automation.toggle.state = .on
+    automation.steps = [
+      PlannedStep(slot: 0, action: .click("预览")), PlannedStep(slot: 1, action: .insert("小O 练习")),
+    ]
+    reviewPlan()
+    guard panel.frame.height == 298, automation.approval?.superview === mini.view else {
       throw GuideError.changed
     }
-    toggleCompact()
-    print("PASS bilingual stop whitelist, two-display geometry, arrow edge cases, mini round trip")
+    ask("确认执行")
+    guard !automation.running, automation.approval != nil else { throw GuideError.changed }
+    try captureBar("OVA_REVIEW_BAR")
+    ask("取消计划")
+    refreshCompact()
+    guard automation.approval == nil, automation.steps.isEmpty, panel.frame.height < 150 else {
+      throw GuideError.changed
+    }
+    automation.toggle.state = .off
+    stop()
+    refreshCompact()
+    panel.orderOut(nil)
+    print(
+      "PASS bilingual stops, two displays, arrow, one bar, draft, inline review, no voice writes")
   }
 
   func testSpeech() async throws {

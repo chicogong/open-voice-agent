@@ -83,6 +83,7 @@ extension Guide {
     confirm.title = "确认点击"
     confirm.toolTip = "先提问定位按钮，再确认点击一次"
     confirm.isEnabled = false
+    scheduleUpdate()
   }
 
   func practiceButton(_ point: CGPoint, label: String) -> NSButton? {

@@ -75,14 +75,14 @@ extension Guide {
       else { throw ActionFailure(message.stringValue) }
       reviewPlan()
       guard let sheet = a.approval,
-        let approve = sheet.contentView?.subviews.compactMap({ $0 as? NSButton }).first(where: {
+        let approve = sheet.subviews.compactMap({ $0 as? NSButton }).first(where: {
           $0.title.hasPrefix("执行")
         })
       else { throw GuideError.changed }
       if let path = env["XIAO_REVIEW_IMAGE"] {
         panel.orderFrontRegardless()
         defer { panel.orderOut(nil) }
-        for (view, name) in [(panel.contentView, "panel"), (sheet.contentView, "review")] {
+        for (view, name) in [(panel.contentView, "panel"), (Optional(sheet), "review")] {
           if let view, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
             view.cacheDisplay(in: view.bounds, to: bitmap)
             try bitmap.representation(using: .png, properties: [:])?.write(

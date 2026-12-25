@@ -127,6 +127,8 @@ final class AudioPipe: @unchecked Sendable {
 
 @MainActor
 final class Duplex {
+  var playbackChanged: (() -> Void)?
+  var firstPCM: (() -> Void)?
   var remote = false
   private var cloudTask: Task<Void, Never>?
   private var standalone: AVAudioEngine?
@@ -149,7 +151,10 @@ final class Duplex {
   private var lastSpeechEnd = Date.distantPast
   var inPlaybackTail: Bool { Date().timeIntervalSince(lastSpeechEnd) < 0.55 }
   private(set) var speaking = false {
-    didSet { if oldValue && !speaking { lastSpeechEnd = Date() } }
+    didSet {
+      if oldValue && !speaking { lastSpeechEnd = Date() }
+      if oldValue != speaking { playbackChanged?() }
+    }
   }
   private(set) var packets = 0
   private(set) var peak: Float = 0
@@ -384,6 +389,7 @@ final class Duplex {
         self.pipe?.schedule(out)
         player.scheduleBuffer(out)
         if !self.held && !player.isPlaying { self.play(player) }
+        if !self.rendered { self.firstPCM?() }
         self.rendered = true
       }
     }
@@ -429,6 +435,7 @@ final class Duplex {
           self.pipe?.schedule(pcm)
           node.scheduleBuffer(pcm)
           if !self.held && !node.isPlaying { self.play(node) }
+          if !self.rendered { self.firstPCM?() }
           self.rendered = true
         }
         guard let self, self.outputID == key, !Task.isCancelled else { return }

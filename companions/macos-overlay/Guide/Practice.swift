@@ -6,9 +6,12 @@ extension Guide {
   @objc func practice() {
     if automation.enabled {
       automation.toggle.state = .off
-      modeChanged()
+      automation.windows = []
+      automation.update()
+      model.isEnabled = env["OVA_GUIDE_URL"] != nil && env["OVA_GUIDE_MODEL"] != nil
     }
-    stop()
+    cancelTurn()
+    previous = ""
     target = nil
     select.title = "选择窗口"
     guard #available(macOS 14.4, *) else {
@@ -21,12 +24,13 @@ extension Guide {
         styleMask: [.titled, .closable], backing: .buffered, defer: false)
       w.title = "小O · 语音指引练习"
       w.isReleasedWhenClosed = false
+      w.animationBehavior = .none
       w.center()
       let title = NSTextField(labelWithString: "试试用声音找按钮")
       title.font = .systemFont(ofSize: 25, weight: .semibold)
       title.frame = NSRect(x: 40, y: 270, width: 560, height: 42)
       w.contentView?.addSubview(title)
-      let hint = NSTextField(labelWithString: "点小O的「开麦」，说「导出在哪里」，再打断它说「那设置呢？」")
+      let hint = NSTextField(labelWithString: "点麦克风，说「导出在哪里」，再说「那设置呢？」")
       hint.frame = NSRect(x: 40, y: 226, width: 585, height: 30)
       hint.font = .systemFont(ofSize: 15)
       hint.textColor = .secondaryLabelColor
@@ -65,7 +69,7 @@ extension Guide {
         }
         target = item
         select.title = "小O · 练习窗口"
-        message.stringValue = "试试「帮我点预览」，或定位后按橙色点击按钮。"
+        message.stringValue = "试试「帮我点预览」，或定位后确认点击。"
       } catch {
         if epoch == generation { message.stringValue = error.localizedDescription }
       }
