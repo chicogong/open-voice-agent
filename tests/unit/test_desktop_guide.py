@@ -51,6 +51,6 @@ def test_short_location_response() -> None:
 
     assert parse_point('{"point_2d":[50,410],"label":"Export"}')["y"] == 410
     assert "x" not in parse_point('{"point_2d":null}')
-    for payload in ['{"point_2d":[-1,20]}', '{}', '{"point_2d":[true, 99]}']:
+    for payload in ['{"point_2d":[-1,20]}', "{}", '{"point_2d":[true, 99]}']:
         with pytest.raises(ValueError):
             parse_point(payload)

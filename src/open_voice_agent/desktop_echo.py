@@ -80,5 +80,13 @@ class PairedInput:
                     clean = (np.frombuffer(clean, dtype="<i2") // 128).astype("<i2").tobytes()
                 result = PcmFrame(frame.sequence, clean)
                 if self.debug and frame.sequence % 3 == 0:
-                    print("dsp", frame.sequence, round(frame.rms_dbfs), round(reference.rms_dbfs), round(self.echo.coherence,2), round(result.rms_dbfs), file=sys.stderr)
+                    print(
+                        "dsp",
+                        frame.sequence,
+                        round(frame.rms_dbfs),
+                        round(reference.rms_dbfs),
+                        round(self.echo.coherence, 2),
+                        round(result.rms_dbfs),
+                        file=sys.stderr,
+                    )
                 yield result
