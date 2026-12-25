@@ -63,6 +63,7 @@ struct PanelAnchor {
   var height: CGFloat { 64 + extra }
   var listening: Bool?
   let audio = NSButton()
+  let close = NSButton()
 
   func build(_ guide: Guide) {
     view.material = .popover
@@ -89,20 +90,24 @@ struct PanelAnchor {
       button.setAccessibilityLabel(name)
       header.addSubview(button)
     }
-    icon(audio, 11, 42, "mic.fill", "开麦", #selector(Guide.dictate))
+    icon(close, 5, 24, "xmark.circle.fill", "关闭并关麦", #selector(Guide.toggle))
+    close.frame.origin.y = 34
+    close.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+    close.contentTintColor = .secondaryLabelColor
+    icon(audio, 31, 40, "mic.fill", "开麦", #selector(Guide.dictate))
     audio.wantsLayer = true
-    audio.layer?.cornerRadius = 21
+    audio.layer?.cornerRadius = 20
     audio.contentTintColor = .white
     icon(halt, 330, 32, "stop.fill", "停止并关麦", #selector(Guide.stop))
     halt.contentTintColor = .systemRed
     icon(more, 365, 32, "ellipsis", "更多操作", #selector(Guide.moreActions))
     more.contentTintColor = .secondaryLabelColor
-    state.frame = NSRect(x: 65, y: 34, width: 258, height: 18)
+    state.frame = NSRect(x: 82, y: 34, width: 248, height: 18)
     state.font = .systemFont(ofSize: 12, weight: .medium)
     state.lineBreakMode = .byTruncatingTail
     header.addSubview(state)
     let input = guide.input
-    input.frame = NSRect(x: 63, y: 9, width: 260, height: 24)
+    input.frame = NSRect(x: 80, y: 9, width: 248, height: 24)
     input.isBordered = false
     input.drawsBackground = false
     input.focusRingType = .none
@@ -176,7 +181,9 @@ extension Guide {
       automation.running || review || hot || speaking || companion.conversation != nil
       || marker != nil
     let phase: String
-    if review {
+    if waitingForWake && duplex.ready {
+      phase = "本机待唤醒 · 麦克风开"
+    } else if review {
       phase = "请核对操作"
     } else if automation.running {
       phase = "正在操作"
@@ -197,7 +204,13 @@ extension Guide {
       companion.document?.lastPathComponent
       ?? (practiceActive ? "练习" : target?.owningApplication?.applicationName)
     var items = ["小O", phase]
-    if companion.high.state == .on { items.append(companion.links.connected ? "增强语音" : "未连接") }
+    if !waitingForWake {
+      if companion.high.state == .on {
+        items.append(companion.links.connected ? "L40 / L20 · \(SpeechTempo.speed)×" : "未连接")
+      } else {
+        items.append("本机语音")
+      }
+    }
     if let context, context != "小O" { items.append(context) }
     bar.state.stringValue = items.joined(separator: "  ·  ")
     bar.state.toolTip = bar.state.stringValue
@@ -218,7 +231,9 @@ extension Guide {
     bar.halt.isHidden = !busy && message.stringValue.isEmpty
     let transcript = hot && live.stringValue.hasPrefix("● ") && !live.stringValue.hasPrefix("● 连续")
     input.placeholderString =
-      transcript ? String(live.stringValue.dropFirst(2)) : (hot ? "说说你想做什么…" : "想让我做什么？")
+      waitingForWake
+      ? "说「你好小欧」后等我就绪"
+      : transcript ? String(live.stringValue.dropFirst(2)) : (hot ? "说说你想做什么…" : "想让我做什么？")
     let reply = message.stringValue
     let click = confirm.isEnabled && !review
     let display = !review && !reply.isEmpty

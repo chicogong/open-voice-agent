@@ -396,6 +396,13 @@ final class Duplex {
   }
 
   func sayCloud(_ text: String, failed: @escaping () -> Void) {
+    sayCloud(
+      AsyncStream { pipe in
+        pipe.yield(text)
+        pipe.finish()
+      }, failed: failed)
+  }
+  func sayCloud(_ input: AsyncStream<String>, failed: @escaping () -> Void) {
     silence()
     let key = outputID
     let node: AVAudioPlayerNode
@@ -418,7 +425,9 @@ final class Duplex {
     rendered = false
     cloudTask = Task { [weak self] in
       do {
-        try await CosyAudio.stream(text) { [weak self] data in
+        let tempo = try SpeechTempo(rate: SpeechTempo.speed)
+        let enqueue: @MainActor (Data) -> Void = { [weak self] data in
+          guard !data.isEmpty else { return }
           guard let self, self.outputID == key, !Task.isCancelled else { return }
           let count = data.count / 2
           guard
@@ -438,6 +447,12 @@ final class Duplex {
           if !self.rendered { self.firstPCM?() }
           self.rendered = true
         }
+        var conversionFailed = false
+        try await CosyAudio.stream(input) { data in
+          do { enqueue(try tempo.process(data)) } catch { conversionFailed = true }
+        }
+        guard !conversionFailed else { throw DuplexError.runtime }
+        enqueue(try tempo.process(Data(), end: true))
         guard let self, self.outputID == key, !Task.isCancelled else { return }
         let tail = AVAudioPCMBuffer(pcmFormat: node.outputFormat(forBus: 0), frameCapacity: 1)!
         tail.frameLength = 1

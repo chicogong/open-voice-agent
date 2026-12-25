@@ -70,11 +70,27 @@ enum AssistantIntent: Equatable {
   let links = VoiceLinks()
   var conversation: Process?
   var linkTask: Task<Void, Never>?
+  var prewarm: Task<Void, Never>?
+  func warmChat() {
+    if prewarm != nil { return }
+    prewarm = Task {
+      defer { prewarm = nil }
+      var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/generate")!)
+      request.httpMethod = "POST"
+      request.timeoutInterval = 15
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.httpBody = Data(
+        #"{"model":"qwen3:4b-instruct","prompt":"","keep_alive":"10m","stream":false}"#.utf8)
+      _ = try? await URLSession.shared.data(for: request)
+    }
+  }
   func cancel() {
     if let conversation, conversation.isRunning { conversation.terminate() }
     conversation = nil
   }
-  func answer(_ question: String) async throws -> String {
+  func answer(_ question: String, onDelta: @escaping @MainActor (String) -> Void = { _ in })
+    async throws -> String
+  {
     guard let python = ProcessInfo.processInfo.environment["OVA_GUIDE_PYTHON"] else {
       throw DuplexError.runtime
     }
@@ -95,8 +111,23 @@ enum AssistantIntent: Equatable {
     let text = try await Task.detached {
       try input.fileHandleForWriting.write(contentsOf: bytes)
       try input.fileHandleForWriting.close()
-      let data = try output.fileHandleForReading.readToEnd() ?? Data()
-      return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      var pending = Data()
+      var answer = ""
+      while true {
+        let data = output.fileHandleForReading.availableData
+        guard !data.isEmpty else { throw DuplexError.runtime }
+        pending.append(data)
+        while let end = pending.firstIndex(of: 10) {
+          let row = pending[..<end]
+          pending.removeSubrange(...end)
+          if row.elementsEqual("null".utf8) {
+            return answer.trimmingCharacters(in: .whitespacesAndNewlines)
+          }
+          let delta = try JSONDecoder().decode(String.self, from: row)
+          answer += delta
+          await onDelta(delta)
+        }
+      }
     }.value
     try Task.checkCancellation()
     guard !text.isEmpty else { throw DuplexError.runtime }
@@ -149,17 +180,16 @@ extension Guide {
     c.links.close()
     duplex.remote = false
     refreshSource()
+    UserDefaults.standard.set(c.high.state != .on, forKey: "useLocalVoiceOnly")
     guard c.high.state == .on else { return }
-    let alert = NSAlert()
-    alert.messageText = "使用你的增强语音服务？"
-    alert.informativeText =
-      "开麦后，检测到的语音片段送到 L40 识别。开启朗读时，普通回答文本送往 L20 CosyVoice3。资料问答保持本机静音。可随时取消勾选，关闭连接。"
-    alert.addButton(withTitle: "连接")
-    alert.addButton(withTitle: "取消")
-    guard alert.runModal() == .alertFirstButtonReturn else {
-      c.high.state = .off
-      return
-    }
+    connectVoice()
+  }
+
+  func connectVoice() {
+    let c = companion
+    c.high.state = .on
+    c.warmChat()
+    duplex.remote = true
     c.high.isEnabled = false
     mic.isEnabled = false
     c.status.stringValue = "正在连接语音服务…"
@@ -173,10 +203,11 @@ extension Guide {
       do {
         try await c.links.connect()
         duplex.remote = true
-        message.stringValue = "增强语音已连接。开麦后直接说你想做什么。"
+        trace.log(.online)
+        if message.stringValue.hasPrefix("语音连接失败") { message.stringValue = "" }
       } catch {
-        c.high.state = .off
-        message.stringValue = "语音服务连接失败。已保留本机模式。"
+        trace.log(.offline)
+        message.stringValue = "语音连接失败。点击麦克风重连，或在更多菜单选择本机语音。"
       }
     }
   }
@@ -236,13 +267,37 @@ extension Guide {
     case .chat:
       trace.log(c.document == nil ? .chat : .knowledge)
       message.stringValue = c.document == nil ? "正在想…" : "正在查阅选中的资料…"
-      job = Task {
+      job = Task { [self] in
         do {
-          let result = try await c.answer(question)
+          let useRemote =
+            c.document == nil && sound.state == .on && c.high.state == .on && c.links.connected
+          let (deltas, pipe) = AsyncStream<String>.makeStream()
+          defer { pipe.finish() }
+          var answer = ""
+          let result = try await c.answer(question) { [weak self] part in
+            guard let self, self.generation == epoch else { return }
+            if answer.isEmpty {
+              self.trace.log(.firstToken)
+              if useRemote && self.sound.state == .on {
+                self.duplex.sayCloud(deltas) { [weak self] in
+                  self?.trace.log(.voiceFailed)
+                  self?.live.stringValue = "合成失败 · 已保留文字回答"
+                }
+              }
+            }
+            answer += part
+            self.message.stringValue = answer
+            if useRemote {
+              self.lastSpoken = answer
+              if self.sound.state == .on { pipe.yield(part) }
+            }
+          }
           guard epoch == generation else { return }
-          respond(result, read: c.document == nil)
+          pipe.finish()
+          respond(result, read: c.document == nil && !useRemote)
         } catch {
           if epoch == generation {
+            duplex.silence()
             trace.log(.failed)
             message.stringValue = "暂时无法回答，请检查本机 Ollama 和资料格式。"
           }

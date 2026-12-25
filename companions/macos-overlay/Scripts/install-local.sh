@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 support="$HOME/Library/Application Support/XiaoO"
-runtime="${XIAOO_RUNTIME:-duplex-b8}"
+runtime="${XIAOO_RUNTIME:-duplex-b10}"
 app="$HOME/Applications/XiaoO.app"
 model_dir="${OVA_GUIDE_AUDIO:-../../.models}"
 [[ "$runtime" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2

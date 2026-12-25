@@ -44,6 +44,7 @@ class StreamingAsrConfig:
     finish_timeout_s: float = 8.0
     extra_headers: tuple[tuple[str, str], ...] = ()
     require_final: bool = False
+    require_reset_ack: bool = False
 
     def __post_init__(self) -> None:
         parsed = urlsplit(self.url)
@@ -218,6 +219,8 @@ class WebSocketStreamingAsrStream:
         self._error: str | None = None
         self._partial_queue: asyncio.Queue[TranscriptUpdate] = asyncio.Queue()
         self._final_queue: asyncio.Queue[TranscriptUpdate | None] = asyncio.Queue()
+        self._reset_ready = asyncio.Event()
+        self._reset_ready.set()
         self._reader_task: asyncio.Task[None] = asyncio.create_task(self._read_loop())
 
     async def _read_loop(self) -> None:
@@ -233,6 +236,10 @@ class WebSocketStreamingAsrStream:
                 except json.JSONDecodeError:
                     continue
                 if not isinstance(payload, dict):
+                    continue
+                if not self._reset_ready.is_set():
+                    if payload.get("type") == "reset_ok":
+                        self._reset_ready.set()
                     continue
                 update, is_delta, err = parse_ws_asr_event(
                     self._config.protocol,
@@ -329,7 +336,11 @@ class WebSocketStreamingAsrStream:
         if self._config.protocol == "openai-realtime":
             await self._ws.send_text(json.dumps({"type": "input_audio_buffer.clear"}))
         else:
+            if self._config.require_reset_ack:
+                self._reset_ready.clear()
             await self._ws.send_text(json.dumps({"type": "reset", "utterance_id": self._utterance_id}))
+            if self._config.require_reset_ack:
+                await asyncio.wait_for(self._reset_ready.wait(), timeout=self._config.finish_timeout_s)
 
     async def aclose(self) -> None:
         if self._closed:

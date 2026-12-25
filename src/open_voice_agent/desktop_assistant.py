@@ -2,6 +2,7 @@
 
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -34,10 +35,11 @@ def passages(path: Path, question: str) -> list[str]:
         db.close()
 
 
-def answer(question: str, history: list[list[str]], document: str = "") -> str:
+def stream_answer(question: str, history: list[list[str]], document: str = "") -> Iterator[str]:
     context = passages(Path(document), question) if document else []
     if document and not context:
-        return "这份资料里没找到相关内容，你可以换个关键词。"
+        yield "这份资料里没找到相关内容，你可以换个关键词。"
+        return
     prompt = (
         "你是小O，中文桌面助理。自然简短地回应，先直接回答，最多两句、80字。"
         "你在对话通道，无法操作电脑，不能假称执行了任务。遇到不明确的操作先问目标。"
@@ -56,7 +58,7 @@ def answer(question: str, history: list[list[str]], document: str = "") -> str:
     body = {
         "model": "qwen3:4b-instruct",
         "messages": messages,
-        "stream": False,
+        "stream": True,
         "keep_alive": "10m",
         "options": {"num_predict": 140, "temperature": 0.3},
     }
@@ -64,11 +66,32 @@ def answer(question: str, history: list[list[str]], document: str = "") -> str:
         "http://127.0.0.1:11434/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
     )
     with build_opener(ProxyHandler({})).open(request, timeout=20) as response:
-        return str(json.load(response)["message"]["content"]).strip()[:300]
+        yield from read_deltas(response)
+
+
+def read_deltas(lines: Iterator[bytes]) -> Iterator[str]:
+    remaining = 300
+    for line in lines:
+        event = json.loads(line)
+        if "error" in event:
+            raise ValueError("chat service error")
+        text = event.get("message", {}).get("content", "")
+        if text:
+            yield text[:remaining]
+            remaining -= len(text)
+        if event.get("done") or remaining <= 0:
+            return
+    raise EOFError("incomplete assistant turn")
+
+
+def answer(question: str, history: list[list[str]], document: str = "") -> str:
+    return "".join(stream_answer(question, history, document)).strip()
 
 
 if __name__ == "__main__":
     try:
-        print(answer(**json.load(sys.stdin)), flush=True)
+        for delta in stream_answer(**json.load(sys.stdin)):
+            print(json.dumps(delta, ensure_ascii=False), flush=True)
+        print("null", flush=True)
     except Exception:
         raise SystemExit(1) from None

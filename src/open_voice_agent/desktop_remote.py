@@ -1,4 +1,4 @@
-"""Explicitly selected remote microphone path. Local VAD, one ASR stream per utterance."""
+"""Explicitly selected remote microphone path. Local VAD, one ASR connection per microphone session."""
 
 import asyncio
 import json
@@ -23,6 +23,7 @@ async def listen(source: PairedInput | StreamingPcmNormalizer, vad: VadProcessor
             connect_timeout_s=4,
             finish_timeout_s=2,
             require_final=True,
+            require_reset_ack=True,
         )
     )
     stream = await provider.open_stream()
@@ -53,8 +54,7 @@ async def listen(source: PairedInput | StreamingPcmNormalizer, vad: VadProcessor
                 else:
                     continue
                 start = None
-                await stream.aclose()
-                stream = await provider.open_stream()
+                await stream.reset()
     finally:
         await stream.aclose()
         await provider.aclose()

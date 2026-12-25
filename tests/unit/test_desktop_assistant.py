@@ -25,3 +25,15 @@ def test_instruction_selection_is_bounded() -> None:
     assert "感受" in skill_for("陪我聊聊")
     assert "第一步" in skill_for("帮我规划搬家")
     assert skill_for("../../untrusted/SKILL.md") == ""
+
+
+def test_stream_yields_before_done_and_fails_closed_on_truncation() -> None:
+    from open_voice_agent.desktop_assistant import read_deltas
+
+    stream = read_deltas(iter([b'{"message":{"content":"one"}}', b'{"message":{"content":"two"},"done":true}']))
+    assert next(stream) == "one"
+    assert list(stream) == ["two"]
+    with pytest.raises(EOFError):
+        list(read_deltas(iter([b'{"message":{"content":"partial"}}'])))
+    with pytest.raises(ValueError):
+        list(read_deltas(iter([b'{"error":"failed"}'])))

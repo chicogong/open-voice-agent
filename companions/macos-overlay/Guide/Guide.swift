@@ -58,6 +58,7 @@ final class Guide: NSObject, NSApplicationDelegate {
   let duplex = Duplex()
   let live = StatusText(labelWithString: "本机识字   ·   麦克风已关闭   ·   ⌃⌥空格")
   var lastSpoken = ""
+  var waitingForWake = false
 
   private var heardDuringSpeech = false
   private var awaitingIntent = false
@@ -86,6 +87,8 @@ final class Guide: NSObject, NSApplicationDelegate {
     duplex.receive = { [weak self] event in self?.audioEvent(event) }
     if CommandLine.arguments.contains("--assistant-check") {
       Task { await assistantCheck() }
+    } else if CommandLine.arguments.contains("--stream-check") {
+      Task { await streamCheck() }
     } else if CommandLine.arguments.contains("--audio-check") {
       Task { await audioCheck() }
     } else if smoke {
@@ -93,6 +96,9 @@ final class Guide: NSObject, NSApplicationDelegate {
       Task { await runSmoke() }
     } else {
       installShortcut()
+      if companion.high.isEnabled && !UserDefaults.standard.bool(forKey: "useLocalVoiceOnly") {
+        connectVoice()
+      }
       show()
     }
   }
@@ -241,12 +247,28 @@ final class Guide: NSObject, NSApplicationDelegate {
   }
   func audioEvent(_ event: AudioEvent) {
     guard duplex.active else { return }
+    if waitingForWake && ["onset", "partial", "final"].contains(event.type) {
+      if event.type == "final", WakePhrase.matches(event.text ?? "") {
+        trace.log(.wake)
+        stop()
+        dictate()
+      }
+      return
+    }
     switch event.type {
     case "ready":
       trace.log(.micReady)
       mic.title = "关麦"
       live.stringValue = "● 连续聆听 · \(duplex.echoStatus) · 说话即可打断"
-      resetIdleTimer()
+      if waitingForWake {
+        micTimer?.cancel()
+        micTimer = Task { [weak self] in
+          do { try await Task.sleep(for: .seconds(900)) } catch { return }
+          if self?.waitingForWake == true { self?.stop() }
+        }
+      } else {
+        resetIdleTimer()
+      }
     case "closed", "route":
       trace.log(.audioError)
       stop()
@@ -335,6 +357,10 @@ final class Guide: NSObject, NSApplicationDelegate {
 
   @objc func stop() {
     trace.log(.stopped)
+    if waitingForWake {
+      waitingForWake = false
+      duplex.remote = companion.high.state == .on
+    }
     inputEpoch += 1
     inputTask?.cancel()
     micTimer?.cancel()
@@ -350,17 +376,30 @@ final class Guide: NSObject, NSApplicationDelegate {
     input.stringValue = ""
     message.stringValue = ""
   }
-  @objc func dictate() {
+  @objc func dictate() { beginListening(wake: false) }
+  @objc func wakeStandby() {
+    if waitingForWake {
+      stop()
+      return
+    }
+    beginListening(wake: true)
+  }
+  func beginListening(wake: Bool) {
     if Duplex.configured {
+      guard mic.isEnabled else { return }
+      if wake { stop() }
       if duplex.active {
         stop()
         return
       }
       guard !duplex.remote || companion.links.connected else {
-        message.stringValue = "增强语音已断开，请重新连接。"
+        connectVoice()
+        message.stringValue = "正在重连，连接后请再次开麦。"
         return
       }
       stop()
+      waitingForWake = wake
+      if wake { duplex.remote = false } else { companion.warmChat() }
       message.stringValue = ""
       live.stringValue = duplex.remote ? "连接 L40 识别…" : "正在准备本地语音…"
       mic.title = "取消"
@@ -423,6 +462,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     ask(text)
   }
   func ask(_ raw: String) {
+    if waitingForWake { stop() }
     let question = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     trace.begin()
     if handleBarCommand(question) { return }

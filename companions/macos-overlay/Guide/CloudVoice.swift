@@ -4,8 +4,10 @@ import AppKit
 // Only the local preview installer supplies SSH aliases. Never accept hosts from model output.
 @MainActor final class VoiceLinks {
   private var links: [Process] = []
-  var connected: Bool { links.count == 2 && links.allSatisfy { $0.isRunning } }
+  private var checked = false
+  var connected: Bool { checked && links.count == 2 && links.allSatisfy { $0.isRunning } }
   func close() {
+    checked = false
     for process in links where process.isRunning { process.terminate() }
     links.removeAll()
   }
@@ -28,19 +30,31 @@ import AppKit
       }
       for _ in 0..<25 {
         try await Task.sleep(for: .milliseconds(250))
-        guard connected else { throw DuplexError.runtime }
+        guard links.count == 2 && links.allSatisfy({ $0.isRunning }) else {
+          throw DuplexError.runtime
+        }
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         var available = true
         for port in [28302, 28202] {
           var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/health")!)
           req.timeoutInterval = 1
-          if (try? await session.data(for: req)) == nil {
+          guard let (data, response) = try? await session.data(for: req),
+            (response as? HTTPURLResponse)?.statusCode == 200,
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            json["status"] as? String == "ok",
+            json["sample_rate"] as? Int == (port == 28302 ? 16000 : 24000),
+            let model = json["model"] as? String,
+            model.lowercased().contains(port == 28302 ? "paraformer" : "cosyvoice3")
+          else {
             available = false
             break
           }
         }
-        if available && connected { return }
+        if available && links.count == 2 && links.allSatisfy({ $0.isRunning }) {
+          checked = true
+          return
+        }
       }
       throw DuplexError.runtime
     } catch {
@@ -53,6 +67,15 @@ import AppKit
 enum CosyAudio {
   // The same continue/finish protocol as the Python WebSocketStreamingTTSProvider.
   static func stream(_ text: String, receive: @escaping @MainActor (Data) -> Void) async throws {
+    try await stream(
+      AsyncStream { pipe in
+        pipe.yield(text)
+        pipe.finish()
+      }, receive: receive)
+  }
+  static func stream(_ input: AsyncStream<String>, receive: @escaping @MainActor (Data) -> Void)
+    async throws
+  {
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 6
     config.timeoutIntervalForResource = 25
@@ -65,15 +88,25 @@ enum CosyAudio {
       session.invalidateAndCancel()
     }
     try await withTaskCancellationHandler {
-      for payload in [
-        [
-          "action": "continue-task", "task_id": id, "voice": "zh_ref_aishell",
-          "text": String(text.prefix(400)),
-        ], ["action": "finish-task", "task_id": id],
-      ] {
-        let body = try JSONEncoder().encode(payload)
-        try await socket.send(.string(String(decoding: body, as: UTF8.self)))
+      let sender = Task {
+        do {
+          var remaining = 400
+          for await delta in input {
+            try Task.checkCancellation()
+            let text = String(delta.prefix(remaining))
+            if text.isEmpty { continue }
+            remaining -= text.count
+            let body = try JSONEncoder().encode([
+              "action": "continue-task", "task_id": id, "voice": "zh_ref_aishell", "text": text,
+            ])
+            try await socket.send(.string(String(decoding: body, as: UTF8.self)))
+          }
+          try Task.checkCancellation()
+          let end = try JSONEncoder().encode(["action": "finish-task", "task_id": id])
+          try await socket.send(.string(String(decoding: end, as: UTF8.self)))
+        } catch { socket.cancel(with: .goingAway, reason: nil) }
       }
+      defer { sender.cancel() }
       var bytes = 0
       var pending = Data()
       while !Task.isCancelled {

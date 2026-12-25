@@ -425,3 +425,29 @@ def test_desktop_requires_explicit_final_instead_of_executing_partial() -> None:
             await stream.aclose()
 
     asyncio.run(run())
+
+
+def test_reset_barrier_ignores_late_asr_final() -> None:
+    from open_voice_agent.asr.websocket import WebSocketStreamingAsrStream
+
+    async def run() -> None:
+        ws = _FakeWebSocket()
+        config = StreamingAsrConfig(
+            url="ws://localhost/ws/asr",
+            protocol="json-pcm",
+            require_final=True,
+            require_reset_ack=True,
+            finish_timeout_s=0.2,
+        )
+        stream = WebSocketStreamingAsrStream(config, ws)
+        reset = asyncio.create_task(stream.reset())
+        await asyncio.sleep(0)
+        assert not reset.done()
+        for kind, text in [("final", "old"), ("reset_ok", ""), ("final", "new")]:
+            await ws.incoming.put(("text", json.dumps({"type": kind, "text": text})))
+        await reset
+        result = await stream.finish()
+        assert result is not None and result.text == "new"
+        await stream.aclose()
+
+    asyncio.run(run())

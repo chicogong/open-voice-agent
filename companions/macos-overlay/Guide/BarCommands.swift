@@ -21,7 +21,24 @@ extension Guide {
     add("打开练习", #selector(practice))
     menu.addItem(.separator())
     add("朗读回答", #selector(toggleSound), sound)
-    add("增强语音…", #selector(toggleEnhanced), companion.high)
+    add("L40 识别 + L20 朗读", #selector(toggleEnhanced), companion.high)
+    let wake = NSMenuItem(
+      title: "本机待唤醒 · 你好小欧（15 分钟）", action: #selector(wakeStandby), keyEquivalent: "")
+    wake.target = self
+    wake.state = waitingForWake ? .on : .off
+    wake.isEnabled = Duplex.configured && mic.isEnabled
+    menu.addItem(wake)
+    let rates = NSMenu()
+    for value in [Float(1), 1.15, 1.25, 1.4] {
+      let item = rates.addItem(
+        withTitle: "\(value)×", action: #selector(selectRate(_:)), keyEquivalent: "")
+      item.representedObject = value
+      item.target = self
+      item.state = SpeechTempo.speed == value ? .on : .off
+    }
+    let speed = NSMenuItem(title: "CosyVoice 语速", action: nil, keyEquivalent: "")
+    speed.submenu = rates
+    menu.addItem(speed)
     add("视觉模型…", #selector(toggleVisual), model)
     add(companion.source.title, #selector(selectSource))
     add("多窗口操作", #selector(toggleAutomation), automation.toggle)
@@ -40,6 +57,12 @@ extension Guide {
     add("隐藏并关麦   ⌃⌥空格", #selector(toggle))
     add("退出小O", #selector(quit))
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: mini.more)
+  }
+  @objc func selectRate(_ item: NSMenuItem) {
+    if let value = item.representedObject as? Float {
+      SpeechTempo.speed = value
+      scheduleUpdate()
+    }
   }
   @objc func toggleLogging() {
     let defaults = UserDefaults.standard
@@ -194,6 +217,16 @@ extension Guide {
       }
     case "开启增强语音", "打开增强语音":
       if companion.high.isEnabled && companion.high.state == .off { toggleEnhanced() }
+    case "说快点", "语速快一点", "说快一点":
+      SpeechTempo.speed = 1.4
+      scheduleUpdate()
+    case "说慢点", "语速慢一点", "说慢一点":
+      SpeechTempo.speed = 1.15
+      scheduleUpdate()
+    case "正常语速", "恢复原速":
+      SpeechTempo.speed = 1
+      scheduleUpdate()
+    case "进入待唤醒", "等待唤醒": wakeStandby()
     case "关闭增强语音":
       if companion.high.state == .on { toggleEnhanced() }
     case "移除资料":

@@ -2,7 +2,8 @@ import Foundation
 
 // Callers cannot pass free-form strings. Never put content, window names or IDs on disk.
 enum TraceEvent: String, Codable {
-  case launch, micRequest, micReady, audioError, speechStart, firstPartial, final, submitted
+  case firstToken, online, offline, wake, launch, micRequest, micReady, audioError, speechStart,
+    firstPartial, final, submitted
   case practiceRefresh, answer, knowledge, planReady, planStart, stepVerified, planFailed
   case captured, localTarget, modelTarget, targetChanged, firstPCM, voiceFailed, stopped
   case launchVerified, failed, bound, dismissed, chat, locate, operate, launchRequest, clock
@@ -14,7 +15,7 @@ enum Diagnostics {
   static let queue = DispatchQueue(label: "org.openvoiceagent.diagnostics", qos: .utility)
   static let session =
     (CommandLine.arguments.contains {
-      ["--smoke", "--assistant-check", "--audio-check"].contains($0)
+      ["--smoke", "--assistant-check", "--stream-check", "--audio-check"].contains($0)
     } ? "test-" : "") + UUID().uuidString.prefix(8)
   struct Entry: Codable {
     let time: Int64
