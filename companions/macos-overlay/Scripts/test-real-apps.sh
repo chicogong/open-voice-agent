@@ -24,7 +24,7 @@ for i in 1...10 {out.beginPDFPage(nil);out.setFillColor(NSColor(calibratedHue:CG
 out.closePDF()
 SWIFT
 if [[ "${XIAO_TEST_VOICE:-0}" == 1 ]]; then
-  export OVA_GUIDE_PYTHON="${OVA_GUIDE_PYTHON:-$HOME/Library/Application Support/XiaoO/duplex-b6/bin/python}"
+  export OVA_GUIDE_PYTHON="${OVA_GUIDE_PYTHON:-$HOME/Library/Application Support/XiaoO/duplex-b7/bin/python}"
   export OVA_GUIDE_AUDIO="${OVA_GUIDE_AUDIO:-$HOME/Library/Application Support/XiaoO/models}"
   say -v Tingting -o "$R/stop.aiff" '请停止说话'
   ffmpeg -loglevel error -i "$R/stop.aiff" -ar 48000 -ac 1 -af 'apad=pad_dur=1' -f s16le "$R/stop.pcm"

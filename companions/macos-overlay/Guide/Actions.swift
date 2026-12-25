@@ -53,6 +53,7 @@ struct ActionPlan {
   }
 
   static func parse(_ text: String, count: Int) throws -> [PlannedStep] {
+    try SpokenIntent.checkPlan(text)
     var steps: [PlannedStep] = []
     var slot = 0
     var parts = [String]()
@@ -89,16 +90,24 @@ struct ActionPlan {
       s = s.trimmingCharacters(in: .whitespaces)
       if s.isEmpty { throw ActionFailure("请在窗口名称后指定操作。") }
       guard slot < count else { throw ActionFailure("请先选择窗口 " + names[slot]) }
-      if let prefix = ["点击", "点一下", "点", "按下", "输入", "写入", "填写"].first(where: { s.hasPrefix($0) }) {
+      if ["点", "点击", "按"].contains(where: s.hasPrefix), s.contains("和") {
+        let names = s.dropFirst(s.hasPrefix("点击") ? 2 : 1).components(separatedBy: "和")
+        guard names.allSatisfy({ allowed.contains(normalized($0)) }) else {
+          throw ActionFailure("请分别指定两个按钮。")
+        }
+        steps += names.map { PlannedStep(slot: slot, action: .click($0)) }
+      } else if let prefix = ["点击", "点一下", "点", "按下", "按", "输入", "写入", "写上", "填写"].first(where: {
+        s.hasPrefix($0)
+      }) {
         let value = String(s.dropFirst(prefix.count)).trimmingCharacters(
           in: CharacterSet(charactersIn: " ：:「」“”"))
         steps.append(
           PlannedStep(
             slot: slot,
-            action: ["输入", "写入", "填写"].contains(prefix) ? .insert(value) : .click(value)))
-      } else if ["向下滚动", "下滚", "向下滚", "下翻", "往下滚动", "往下滚", "向下翻页", "翻下页"].contains(s) {
+            action: ["输入", "写入", "写上", "填写"].contains(prefix) ? .insert(value) : .click(value)))
+      } else if ["往下看", "向下滚动", "下滚", "向下滚", "下翻", "往下滚动", "往下滚", "向下翻页", "翻下页"].contains(s) {
         steps.append(PlannedStep(slot: slot, action: .scroll(1)))
-      } else if ["向上滚动", "上滚", "向上滚", "上翻", "往上滚动", "往上滚", "向上翻页", "翻上页"].contains(s) {
+      } else if ["往上看", "向上滚动", "上滚", "向上滚", "上翻", "往上滚动", "往上滚", "向上翻页", "翻上页"].contains(s) {
         steps.append(PlannedStep(slot: slot, action: .scroll(-1)))
       } else {
         throw ActionFailure("未理解「\(s.prefix(22))」，请分步说明。")

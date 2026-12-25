@@ -39,6 +39,13 @@ extension Guide {
       ] {
         guard (try? ActionPlan.parse(rejected, count: 2)) == nil else { throw GuideError.changed }
       }
+      guard SpokenIntent.correction("先找导出，不对，找设置") == "找设置",
+        SpokenIntent.acknowledgement("对对"), SpokenIntent.interruption("不对换成设置"),
+        SpokenIntent.labelGroup("不要找导出") == nil,
+        (try? ActionPlan.parse("不要点击预览", count: 1)) == nil,
+        (try? ActionPlan.parse("在A按预览和下一步，去B写上「别点」，去C往下看", count: 3))?.count == 4
+      else { throw GuideError.changed }
+      print("PASS streaming intent, correction, no-op, protected literal, multi-action grammar")
       print("PASS action grammar, literal text, window and policy limits")
       try await Task.sleep(for: .milliseconds(350))
       guard #available(macOS 14.4, *) else { throw GuideError.changed }
@@ -175,8 +182,18 @@ extension Guide {
         try checkMarker(control, in: fixture)
         guard previous.hasPrefix("请帮我找到导出按钮") else { throw GuideError.changed }
         print(
-          "PASS AgentSession → VLM → click-through ring",
+          "PASS model mode unique label, local=\(worker == nil)",
           Int(Date().timeIntervalSince(start) * 1000), "ms")
+        guard worker == nil else { throw GuideError.changed }
+        let remoteStart = Date()
+        input.stringValue = "画面中将内容导出到外部的控件在哪里？"
+        submit()
+        await job?.value
+        guard worker != nil else { throw GuideError.changed }
+        try checkMarker(control, in: fixture)
+        print(
+          "PASS actual VLM semantic target", Int(Date().timeIntervalSince(remoteStart) * 1000), "ms"
+        )
         if CommandLine.arguments.contains("--long") {
           input.stringValue = "那设置呢？"
           submit()
@@ -185,7 +202,7 @@ extension Guide {
           print("PASS Chinese follow-up → Settings")
         }
         stop()
-        input.stringValue = "Export"
+        input.stringValue = "画面中将内容导出到外部的控件在哪里？"
         submit()
         let pending = job
         for _ in 0..<100 {

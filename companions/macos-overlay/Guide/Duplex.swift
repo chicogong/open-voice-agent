@@ -159,7 +159,14 @@ final class Duplex {
   private struct UnsupportedVoiceRoute: Error {}
   func start(replayRate: Int? = nil) async throws {
     do {
-      try await configure(replayRate: replayRate, useAEC: true)
+      // A failed VoiceProcessingIO initialization can leave the next sink without input.
+      let runtime = ProcessInfo.processInfo.environment["OVA_GUIDE_PYTHON"] ?? ""
+      let dsp = URL(fileURLWithPath: runtime).deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("lib/libspeexdsp.1.dylib")
+      let software =
+        FileManager.default.isReadableFile(atPath: dsp.path)
+        && ProcessInfo.processInfo.environment["OVA_SYSTEM_AEC"] != "1"
+      try await configure(replayRate: replayRate, useAEC: !software)
     } catch is UnsupportedVoiceRoute {
       // Release the failed voice IO unit before creating a second graph.
       stop()

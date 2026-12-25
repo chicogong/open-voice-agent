@@ -87,3 +87,10 @@ def test_paired_stream_fragmentation_and_echo_only():
     frames = [frame for i in range(0, len(raw), 157) for frame in stream.push(raw[i : i + 157])]
     assert len(frames) == stream.echo.matches == 4
     assert all(frame.rms_dbfs < -90 for frame in frames)
+
+
+def test_echo_library_absent_falls_back(monkeypatch, tmp_path):
+    from open_voice_agent import desktop_aec
+
+    monkeypatch.setattr(desktop_aec.sys, "prefix", str(tmp_path))
+    assert desktop_aec.load_echo() is None

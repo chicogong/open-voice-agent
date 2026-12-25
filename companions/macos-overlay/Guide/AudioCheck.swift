@@ -6,6 +6,9 @@ extension Guide {
   func audioCheck() async {
     let boot = DispatchTime.now().uptimeNanoseconds
     var finals = 0
+    var targetHeard = false
+    let human = CommandLine.arguments.contains("--human")
+    let echoOnly = CommandLine.arguments.contains("--echo-only")
     var elapsed: UInt64?
     var failure = false
     var injected: UInt64?
@@ -18,7 +21,10 @@ extension Guide {
         onset = DispatchTime.now().uptimeNanoseconds
         outputAdvanced = outputAdvanced || duplex.playingFrames > 0
       }
-      if event.type == "final" && !(event.text ?? "").isEmpty { finals += 1 }
+      if event.type == "final" && !(event.text ?? "").isEmpty {
+        finals += 1
+        if normalized(event.text ?? "").contains("设置") { targetHeard = true }
+      }
       if ["closed", "route"].contains(event.type) {
         failure = true
         return
@@ -60,8 +66,11 @@ extension Guide {
         exit(finals >= 2 ? 0 : 1)
       }
       try await Task.sleep(for: .milliseconds(400))
-      duplex.say("请现在打断我，说一句帮我找设置。这是小O的连续语音验收，测试结束时会自动关闭麦克风。")
-      for _ in 0..<40 {
+      let speech =
+        human ? "现在请打断我。我会继续说话，直到听到你的声音，然后自动关麦。" : "这里是小欧的外放测试。我正在为你介绍这个页面，测试完成后会自动关闭麦克风。"
+      lastSpoken = speech
+      duplex.say(speech)
+      for _ in 0..<(human || echoOnly ? 75 : 40) {
         try await Task.sleep(for: .milliseconds(100))
         outputAdvanced = outputAdvanced || duplex.playingFrames > 0
       }
@@ -81,8 +90,10 @@ extension Guide {
         )
       }
       print("nonSilentOutputBuffers=\(duplex.audibleBuffers)")
+      print("targetHeard=\(targetHeard) onset=\(onset != nil)")
       let ok =
-        duplex.audibleBuffers > 0 && rendered && outputAdvanced && duplex.packets > 0
+        (!human || (targetHeard && elapsed != nil)) && (!echoOnly || (onset == nil && finals == 0))
+        && duplex.audibleBuffers > 0 && rendered && outputAdvanced && duplex.packets > 0
         && duplex.peak > 0 && !failure
         && (env["OVA_INTERRUPT_PCM"] == nil
           || (synthetic && elapsed != nil && finals > 0 && (onset ?? 0) >= (injected ?? 0)))

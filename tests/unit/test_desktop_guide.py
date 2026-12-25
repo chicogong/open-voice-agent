@@ -44,3 +44,13 @@ def test_desktop_session_sends_one_image_and_closes_provider(monkeypatch: pytest
     assert len(seen) == 1 and len(seen[0]) == 2
     assert json.loads(seen[0][0]["text"]) == {"previous": "Export", "question": "Where?"}
     assert seen[0][1]["image_url"]["url"] == "data:image/jpeg;base64,AAAA"
+
+
+def test_short_location_response() -> None:
+    from open_voice_agent.desktop_guide import parse_point
+
+    assert parse_point('{"point_2d":[50,410],"label":"Export"}')["y"] == 410
+    assert "x" not in parse_point('{"point_2d":null}')
+    for payload in ['{"point_2d":[-1,20]}', '{}', '{"point_2d":[true, 99]}']:
+        with pytest.raises(ValueError):
+            parse_point(payload)

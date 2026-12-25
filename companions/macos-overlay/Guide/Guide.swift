@@ -55,8 +55,8 @@ final class Guide: NSObject, NSApplicationDelegate {
   let voice = Voice()
   let duplex = Duplex()
   let live = NSTextField(labelWithString: "本机识字   ·   麦克风已关闭   ·   ⌃⌥空格")
-  private var lastSpoken = ""
-  private let acknowledgements = ["嗯", "嗯嗯", "哦", "好", "好的", "啊"]
+  var lastSpoken = ""
+
   private var heardDuringSpeech = false
   private var awaitingIntent = false
   private var echoCandidate = false
@@ -325,9 +325,15 @@ final class Guide: NSObject, NSApplicationDelegate {
       resetIdleTimer()
     case "partial":
       let key = normalized(event.text ?? "")
+      if awaitingIntent && SpokenIntent.interruption(key) {
+        cancelTurn()
+        awaitingIntent = false
+        live.stringValue = "● 已打断 · 正在听新要求"
+        return
+      }
       if awaitingIntent && !key.isEmpty {
         echoCandidate = normalized(lastSpoken).contains(key)
-        if !echoCandidate && !acknowledgements.contains(key) {
+        if !echoCandidate && !SpokenIntent.acknowledgement(key) {
           cancelTurn()
           awaitingIntent = false
         }
@@ -347,14 +353,14 @@ final class Guide: NSObject, NSApplicationDelegate {
         stop()
         return
       }
-      if ["停一下", "听一下", "等一下", "等等", "清除", "暂停", "先停一下"].contains(key) {
+      if SpokenIntent.pauses.contains(key) {
         cancelTurn()
         message.stringValue = "已打断，继续听你说。"
         return
       }
-      guard !acknowledgements.contains(key) else { return }
+      guard !SpokenIntent.acknowledgement(key) else { return }
       if heardDuringSpeech && normalized(lastSpoken).contains(key) && key.count >= 2 { return }
-      ask(text)
+      ask(automation.enabled ? text : SpokenIntent.correction(text))
     default: break
     }
   }
@@ -534,11 +540,22 @@ final class Guide: NSObject, NSApplicationDelegate {
     let labels = Task.detached { try recognize(image) }
     defer { labels.cancel() }
     if model.state == .on {
-      let client = ModelTurn()
-      worker = client
-      let result = try await client.ask(image, question: question, previous: previous)
+      let group = SpokenIntent.labelGroup(question)
+      let local =
+        group == nil
+        ? [] : ((try? await labels.value) ?? []).filter { group!.contains(normalized($0.text)) }
       try Task.checkCancellation()
-      reply = refine(result, labels: (try? await labels.value) ?? [])
+      if local.count == 1, local[0].confidence >= 0.8 {
+        reply = matchLabel(local, question: question)
+      } else if local.count > 1 {
+        reply = Reply(answer: "有多个同名按钮，请指定左边、右边、上方或下方。")
+      } else {
+        let client = ModelTurn()
+        worker = client
+        let result = try await client.ask(image, question: question, previous: previous)
+        try Task.checkCancellation()
+        reply = refine(result, labels: (try? await labels.value) ?? [])
+      }
     } else {
       reply = matchLabel(try await labels.value, question: question)
     }

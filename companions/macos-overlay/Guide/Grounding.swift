@@ -100,6 +100,7 @@ func stable(_ a: [UInt8], _ b: [UInt8], _ reply: Reply) -> Bool {
 struct VisibleLabel {
   let text: String
   let box: CGRect  // Vision lower-left
+  var confidence: Float = 1
   var x: Int { Int((box.midX * 1000).rounded()) }
   var y: Int { Int(((1 - box.midY) * 1000).rounded()) }
 }
@@ -121,7 +122,7 @@ func recognize(_ image: CGImage) throws -> [VisibleLabel] {
   try VNImageRequestHandler(cgImage: image).perform([request])
   return (request.results ?? []).compactMap { item in
     guard let word = item.topCandidates(1).first, word.confidence >= 0.35 else { return nil }
-    return VisibleLabel(text: word.string, box: item.boundingBox)
+    return VisibleLabel(text: word.string, box: item.boundingBox, confidence: word.confidence)
   }
 }
 

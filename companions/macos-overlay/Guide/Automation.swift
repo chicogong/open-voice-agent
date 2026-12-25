@@ -153,6 +153,7 @@ extension Guide {
     message.stringValue = "规划中 · 尚未操作窗口"
     job = Task {
       do {
+        try SpokenIntent.checkPlan(text)
         let steps: [PlannedStep]
         do { steps = try ActionPlan.parse(text, count: a.windows.count) } catch {
           guard a.local.state == .on else { throw error }

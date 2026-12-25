@@ -9,6 +9,7 @@ enum LocalPlanner {
   }
   struct Response: Decodable { let response: String }
   static func plan(_ request: String, count: Int) async throws -> [PlannedStep] {
+    try SpokenIntent.checkPlan(request)
     let prompt = """
       Convert the user goal to an ordered JSON object {"steps":[{"slot":"A","action":"click","argument":"Preview"}]}.
       Allowed slots: \(ActionPlan.names.prefix(count).joined(separator:",")). A is default. Preserve step order.
@@ -36,6 +37,7 @@ enum LocalPlanner {
     let rows =
       try JSONDecoder().decode([String: [Candidate]].self, from: Data(result.response.utf8))[
         "steps"] ?? []
+    guard !rows.isEmpty else { throw ActionFailure("没有可执行的安全步骤，请说出窗口、操作和目标。") }
     let steps = try rows.map { row -> PlannedStep in
       guard let i = ActionPlan.names.firstIndex(of: row.slot) else { throw GuideError.changed }
       let op: Operation

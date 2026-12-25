@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 support="$HOME/Library/Application Support/XiaoO"
-runtime="${XIAOO_RUNTIME:-duplex-b6}"
+runtime="${XIAOO_RUNTIME:-duplex-b7}"
 app="$HOME/Applications/XiaoO.app"
 model_dir="${OVA_GUIDE_AUDIO:-../../.models}"
 [[ "$runtime" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
@@ -18,6 +18,10 @@ if [[ ! -e "$support/$runtime" ]]; then
   (cd ../.. && uv build --wheel --out-dir "$dist")
   wheel=("$dist"/*.whl)
   uv pip install --python "$support/$runtime/bin/python" "${wheel[0]}[asr,vad,llm]"
+fi
+if [[ -n "${XIAOO_SPEEX_PREFIX:-}" ]]; then
+  install -m 755 "$XIAOO_SPEEX_PREFIX/lib/libspeexdsp.1.dylib" "$support/$runtime/lib/"
+  install -m 644 "$XIAOO_SPEEX_PREFIX/COPYING" "$support/$runtime/lib/SpeexDSP-COPYING"
 fi
 "$support/$runtime/bin/python" -I - "$support/models" <<'PY'
 from pathlib import Path
@@ -36,6 +40,9 @@ iconutil -c icns .build/XiaoO.iconset -o .build/XiaoO.icns
 staging="$(mktemp -d .build/install.XXXXXX)/XiaoO.app"
 ditto .build/XiaoO.app "$staging"
 cp .build/XiaoO.icns "$staging/Contents/Resources/"
+if [[ -f "$support/$runtime/lib/SpeexDSP-COPYING" ]]; then
+  cp "$support/$runtime/lib/SpeexDSP-COPYING" "$staging/Contents/Resources/"
+fi
 plist="$staging/Contents/Info.plist"
 plutil -insert CFBundleIconFile -string XiaoO.icns "$plist"
 plutil -insert XiaoORuntime -string "$runtime" "$plist"
