@@ -37,3 +37,23 @@ def test_stream_yields_before_done_and_fails_closed_on_truncation() -> None:
         list(read_deltas(iter([b'{"message":{"content":"partial"}}'])))
     with pytest.raises(ValueError):
         list(read_deltas(iter([b'{"error":"failed"}'])))
+
+
+def test_warmup_uses_chat_prefix_and_real_question_stays_plain() -> None:
+    import json
+    from io import BytesIO
+    from unittest.mock import patch
+
+    from open_voice_agent.desktop_assistant import stream_answer
+
+    with patch("open_voice_agent.desktop_assistant.build_opener") as opener:
+        send = opener.return_value.open
+        send.side_effect = [BytesIO(b'{"done":true}'), BytesIO(b'{"done":true}')]
+        list(stream_answer("你好", [], warm=True))
+        list(stream_answer("为什么天空是蓝色的", [["上一句", "回答"]]))
+        warm, actual = [json.loads(call.args[0].data) for call in send.call_args_list]
+        assert warm["messages"][0] == actual["messages"][0]
+        assert len(warm["messages"]) == 2
+        assert warm["options"]["num_predict"] == 1
+        assert actual["options"]["num_predict"] == 140
+        assert actual["messages"][-1]["content"] == "为什么天空是蓝色的"

@@ -9,6 +9,7 @@ enum WakePhrase {
 extension Guide {
   // No microphone or desktop actions. One synthetic phrase and one non-personal local chat.
   func streamCheck() async {
+    companion.warmChat()
     let links = companion.links
     do {
       guard !WakePhrase.matches("输入你好小欧"), !WakePhrase.matches("你好小欧打开计算器"),
@@ -79,10 +80,19 @@ extension Guide {
       var count = 0
       let (tokens, text) = AsyncStream<String>.makeStream()
       var bytes = 0
+      var cleanBytes = 0
+      var pauses = SpeechPauses()
+      let playback = try SpeechTempo(rate: SpeechTempo.speed)
+      let clean = CosyAudio.voice == "zh_ref_studio_vivian"
       let result = Task {
         try await CosyAudio.stream(tokens) { part in
           if bytes == 0 { print("chatFirstPCMms", Int(-t.timeIntervalSinceNow * 1000)) }
           bytes += part.count
+          let ready = clean ? pauses.process(part) : part
+          if let data = try? playback.process(ready), !data.isEmpty {
+            if cleanBytes == 0 { print("chatPlayableMs", Int(-t.timeIntervalSinceNow * 1000)) }
+            cleanBytes += data.count
+          }
         }
       }
       let reply = try await companion.answer("请用两句话介绍春天，第一句简短一点，总共五十个字。") { token in
@@ -95,7 +105,7 @@ extension Guide {
         "chatTextEndMs", Int(-t.timeIntervalSinceNow * 1000), "chunks", count, "earlyAudio",
         bytes > 0)
       try await result.value
-      guard count > 1, !reply.isEmpty, bytes > 4800 else { throw GuideError.model }
+      guard count > 1, !reply.isEmpty, bytes > 4800, cleanBytes > 0 else { throw GuideError.model }
       if CommandLine.arguments.contains("--play-sample") {
         var failed = false
         var started = false

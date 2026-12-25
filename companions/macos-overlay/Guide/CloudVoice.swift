@@ -65,6 +65,11 @@ import AppKit
 }
 
 enum CosyAudio {
+  static let voices = ["zh_ref_studio_vivian", "zh_ref_aishell"]
+  static var voice: String {
+    let value = UserDefaults.standard.string(forKey: "cosyVoice") ?? ""
+    return voices.contains(value) ? value : voices[0]
+  }
   // The same continue/finish protocol as the Python WebSocketStreamingTTSProvider.
   static func stream(_ text: String, receive: @escaping @MainActor (Data) -> Void) async throws {
     try await stream(
@@ -88,16 +93,28 @@ enum CosyAudio {
       session.invalidateAndCancel()
     }
     try await withTaskCancellationHandler {
+      let voiceID = voice
       let sender = Task {
         do {
           var remaining = 400
+          var clause = 0
           for await delta in input {
             try Task.checkCancellation()
-            let text = String(delta.prefix(remaining))
+            // Avoid starting a new synthesis task for every short Chinese lead-in.
+            var text = ""
+            for char in delta.prefix(remaining) {
+              clause += 1
+              if char == "，" && clause <= 8 {
+                text.append(" ")
+              } else {
+                text.append(char)
+                if "，。！？；：、,.!?;:".contains(char) { clause = 0 }
+              }
+            }
             if text.isEmpty { continue }
             remaining -= text.count
             let body = try JSONEncoder().encode([
-              "action": "continue-task", "task_id": id, "voice": "zh_ref_aishell", "text": text,
+              "action": "continue-task", "task_id": id, "voice": voiceID, "text": text,
             ])
             try await socket.send(.string(String(decoding: body, as: UTF8.self)))
           }

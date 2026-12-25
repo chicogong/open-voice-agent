@@ -3,7 +3,7 @@ import Foundation
 // Callers cannot pass free-form strings. Never put content, window names or IDs on disk.
 enum TraceEvent: String, Codable {
   case firstToken, online, offline, wake, launch, micRequest, micReady, audioError, speechStart,
-    firstPartial, final, submitted
+    firstPartial, endpoint, final, submitted
   case practiceRefresh, answer, knowledge, planReady, planStart, stepVerified, planFailed
   case captured, localTarget, modelTarget, targetChanged, firstPCM, voiceFailed, stopped
   case launchVerified, failed, bound, dismissed, chat, locate, operate, launchRequest, clock
@@ -87,6 +87,7 @@ enum Diagnostics {
       speech = now
       partial = false
       since = nil
+    case .endpoint: since = speech
     case .firstPartial:
       if partial { return }
       partial = true
@@ -97,7 +98,8 @@ enum Diagnostics {
     case .launch, .stopped, .audioError: since = nil
     default: since = began
     }
-    let id = [TraceEvent.speechStart, .firstPartial, .final].contains(event) ? utterance : turn
+    let id =
+      [TraceEvent.speechStart, .firstPartial, .endpoint, .final].contains(event) ? utterance : turn
     Diagnostics.record(event, turn: id, since: since, step: step)
   }
 }

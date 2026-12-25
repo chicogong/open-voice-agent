@@ -2,6 +2,20 @@ import AppKit
 import ScreenCaptureKit
 
 extension Guide {
+  @objc func toggleRecognition() {
+    stop()
+    UserDefaults.standard.set(!companion.localRecognition, forKey: "localRecognition")
+    duplex.remote = companion.high.state == .on && !companion.localRecognition
+    refreshSource()
+    message.stringValue = duplex.remote ? "已切到 L40 识别" : "已切到本机识别"
+  }
+  @objc func selectVoice(_ sender: NSMenuItem) {
+    guard let id = sender.representedObject as? String, CosyAudio.voices.contains(id) else {
+      return
+    }
+    UserDefaults.standard.set(id, forKey: "cosyVoice")
+    message.stringValue = "下次朗读使用 " + sender.title
+  }
   @objc func moreActions() {
     let menu = NSMenu()
     menu.autoenablesItems = false
@@ -21,13 +35,29 @@ extension Guide {
     add("打开练习", #selector(practice))
     menu.addItem(.separator())
     add("朗读回答", #selector(toggleSound), sound)
-    add("L40 识别 + L20 朗读", #selector(toggleEnhanced), companion.high)
+    add("后台语音 · L20 朗读", #selector(toggleEnhanced), companion.high)
+    let recognition = menu.addItem(
+      withTitle: "使用本机识别 · X-ASR", action: #selector(toggleRecognition), keyEquivalent: "")
+    recognition.target = self
+    recognition.isEnabled = companion.high.state == .on && companion.high.isEnabled
+    recognition.state = companion.localRecognition || companion.high.state == .off ? .on : .off
     let wake = NSMenuItem(
       title: "本机待唤醒 · 你好小欧（15 分钟）", action: #selector(wakeStandby), keyEquivalent: "")
     wake.target = self
     wake.state = waitingForWake ? .on : .off
     wake.isEnabled = Duplex.configured && mic.isEnabled
     menu.addItem(wake)
+    let voices = NSMenu()
+    for (id, name) in zip(CosyAudio.voices, ["Vivian", "AISHELL"]) {
+      let item = voices.addItem(
+        withTitle: name, action: #selector(selectVoice(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = id
+      item.state = CosyAudio.voice == id ? .on : .off
+    }
+    let voice = NSMenuItem(title: "CosyVoice 音色", action: nil, keyEquivalent: "")
+    voice.submenu = voices
+    menu.addItem(voice)
     let rates = NSMenu()
     for value in [Float(1), 1.15, 1.25, 1.4] {
       let item = rates.addItem(

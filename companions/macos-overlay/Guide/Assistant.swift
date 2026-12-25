@@ -3,18 +3,26 @@ import UniformTypeIdentifiers
 
 enum AssistantIntent: Equatable {
   case launch(String, String)
-  case clock, guide, plan, chat, clarify, rejected
+  case clock, guide, plan, chat, clarify, unclearClick, rejected
   static let apps = [
     ("计算器", "com.apple.calculator"), ("文本编辑", "com.apple.TextEdit"),
     ("预览", "com.apple.Preview"), ("日历", "com.apple.iCal"), ("Safari", "com.apple.Safari"),
     ("访达", "com.apple.finder"), ("系统设置", "com.apple.systempreferences"),
   ]
+  static func overview(_ text: String) -> Bool {
+    let key = normalized(text)
+    return ["屏幕", "界面", "页面", "窗口"].contains(where: key.contains)
+      && ["有什么", "是什么", "看见", "看到", "看看", "看一下", "看得到", "干嘛", "做什么", "有哪些"].contains(
+        where: key.contains)
+      && !["不要", "别看", "不用", "禁止"].contains(where: key.contains)
+  }
   static func route(_ text: String, selected: Bool, automation: Bool) -> Self {
     let key = normalized(text)
     if ["几点了", "现在几点", "现在几点了", "现在是什么时间", "今天几号", "今天星期几"].contains(key) { return .clock }
     if ["别点", "不要点", "别打开", "不要打开", "取消操作", "别输入", "不要输入", "不要操作"].contains(where: key.hasPrefix) {
       return .rejected
     }
+    if ["别看", "不要看", "不用看", "禁止看"].contains(where: key.contains) { return .rejected }
     if CommandSafety.safe(text) {
       for (app, id) in apps {
         if ["打开", "请打开", "帮我打开", "请帮我打开", "启动", "切到", "切换到"].contains(where: {
@@ -33,10 +41,15 @@ enum AssistantIntent: Equatable {
       return .chat
     }
     let isTask = (try? ActionPlan.parse(text, count: 3)) != nil
+    if !isTask && ["帮我点", "请帮我点", "点一下", "请点击", "点击"].contains(where: key.hasPrefix)
+      && !automation
+    {
+      return .unclearClick
+    }
     if isTask || ["帮我点击", "点击", "帮我输入", "输入", "滚动", "帮我滚动"].contains(where: key.hasPrefix) {
       return .plan
     }
-    if SpokenIntent.labelGroup(text) != nil
+    if overview(text) || SpokenIntent.labelGroup(text) != nil
       || [
         "这个窗口", "这个按钮", "当前页面", "这个界面", "这个页面", "屏幕上", "那个按钮", "这个图标", "控件在哪里", "导出按钮", "左边的",
         "右边的",
@@ -65,23 +78,33 @@ enum AssistantIntent: Equatable {
   let source = NSButton(title: "添加资料", target: nil, action: nil)
   let status = NSTextField(labelWithString: "本机语音 · 未添加资料")
   var statusChanged: (() -> Void)?
+  var localRecognition: Bool { UserDefaults.standard.bool(forKey: "localRecognition") }
   var history = [[String]]()
   var document: URL?
   let links = VoiceLinks()
   var conversation: Process?
   var linkTask: Task<Void, Never>?
   var prewarm: Task<Void, Never>?
+  private var warmedAt: TimeInterval?
   func warmChat() {
-    if prewarm != nil { return }
+    guard prewarm == nil, conversation == nil,
+      let python = ProcessInfo.processInfo.environment["OVA_GUIDE_PYTHON"]
+    else { return }
+    if let warmedAt, ProcessInfo.processInfo.systemUptime - warmedAt < 300 { return }
     prewarm = Task {
       defer { prewarm = nil }
-      var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/generate")!)
-      request.httpMethod = "POST"
-      request.timeoutInterval = 15
-      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      request.httpBody = Data(
-        #"{"model":"qwen3:4b-instruct","prompt":"","keep_alive":"10m","stream":false}"#.utf8)
-      _ = try? await URLSession.shared.data(for: request)
+      // Prime the same chat template and system prefix, never user history or documents.
+      let ok = await Task.detached(priority: .utility) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: python)
+        p.arguments = ["-I", "-m", "open_voice_agent.desktop_assistant", "--warm"]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        do { try p.run() } catch { return false }
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+      }.value
+      if ok { warmedAt = ProcessInfo.processInfo.systemUptime }
     }
   }
   func cancel() {
@@ -141,7 +164,8 @@ extension Guide {
     defer { companion.statusChanged?() }
     let c = companion
     c.status.stringValue =
-      (c.links.connected ? "L40 识别 · L20 朗读" : "本机语音") + " · "
+      (c.links.connected ? (c.localRecognition ? "本机识别 · L20 朗读" : "L40 识别 · L20 朗读") : "本机语音")
+      + " · "
       + (c.document?.lastPathComponent ?? "未添加资料")
     c.source.title = c.document == nil ? "添加资料" : "移除资料"
   }
@@ -189,7 +213,7 @@ extension Guide {
     let c = companion
     c.high.state = .on
     c.warmChat()
-    duplex.remote = true
+    duplex.remote = !c.localRecognition
     c.high.isEnabled = false
     mic.isEnabled = false
     c.status.stringValue = "正在连接语音服务…"
@@ -202,7 +226,7 @@ extension Guide {
       }
       do {
         try await c.links.connect()
-        duplex.remote = true
+        duplex.remote = !c.localRecognition
         trace.log(.online)
         if message.stringValue.hasPrefix("语音连接失败") { message.stringValue = "" }
       } catch {
@@ -303,16 +327,27 @@ extension Guide {
           }
         }
       }
+    case .unclearClick: respond("没听清可操作的按钮名，没有点击。请说完整名称，或先问按钮在哪里。")
     case .clarify: respond("要打开哪个应用？可以说「打开计算器」或「打开文本编辑」。")
     case .rejected: respond("好的，不操作。")
     case .guide:
+      if target == nil && !practiceActive && model.state == .off
+        && (AssistantIntent.overview(question) || SpokenIntent.labelGroup(question) != nil)
+      {
+        bindFront(extra: false, request: question)
+        return true
+      }
       trace.log(.locate)
       return false
     case .plan:
       trace.log(.operate)
       if practiceActive { return false }
       guard let target else {
-        respond("请先选择要操作的窗口，我会在执行前给你看计划。")
+        if (try? ActionPlan.parse(question, count: 1)) != nil {
+          bindFront(extra: false, request: question)
+        } else {
+          respond("请先选择窗口，再说要点的按钮名称。")
+        }
         return true
       }
       if !automation.enabled {

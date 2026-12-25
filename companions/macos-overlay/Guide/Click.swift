@@ -13,6 +13,11 @@ struct ButtonIdentity {
       && frame == other.frame
   }
 
+  static func nameOf(_ element: AXUIElement) -> String {
+    let title = AXRead.string(element, kAXTitleAttribute)
+    return title.isEmpty ? AXRead.string(element, kAXDescriptionAttribute) : title
+  }
+
   static func lookup(scope: Target, at point: CGPoint, label: String) -> ButtonIdentity? {
     guard AXIsProcessTrusted(), scope.isVisible(at: point) else { return nil }
     let app = AXUIElementCreateApplication(scope.pid)
@@ -48,12 +53,12 @@ struct ButtonIdentity {
       guard let parent = related(hit, kAXParentAttribute) else { return nil }
       hit = parent
     }
+    let name = nameOf(hit)
     var pid: pid_t = 0
     var actions: CFArray?
     guard AXUIElementGetPid(hit, &pid) == .success, pid == scope.pid,
       (attr(hit, kAXRoleAttribute) as? String) == kAXButtonRole,
       (attr(hit, kAXEnabledAttribute) as? Bool) == true,
-      let name = attr(hit, kAXTitleAttribute) as? String,
       !name.isEmpty, normalized(name) == normalized(label),
       let frame = rect(hit), frame.contains(point),
       let window = related(hit, kAXWindowAttribute), let bounds = rect(window),

@@ -6,8 +6,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
-from open_voice_agent.knowledge import SqliteKnowledgeBase
-
 
 def skill_for(question: str) -> str:
     # This small bundled catalog is trusted. User-selected documents never become tools.
@@ -26,6 +24,8 @@ def passages(path: Path, question: str) -> list[str]:
     if path.suffix.lower() not in {".txt", ".md"} or not path.is_file() or path.stat().st_size > 512_000:
         raise ValueError("Choose a small text document")
     text = path.read_text(encoding="utf-8")
+    from open_voice_agent.knowledge import SqliteKnowledgeBase
+
     db = SqliteKnowledgeBase()
     try:
         for i in range(0, len(text), 450):
@@ -35,13 +35,13 @@ def passages(path: Path, question: str) -> list[str]:
         db.close()
 
 
-def stream_answer(question: str, history: list[list[str]], document: str = "") -> Iterator[str]:
+def stream_answer(question: str, history: list[list[str]], document: str = "", *, warm: bool = False) -> Iterator[str]:
     context = passages(Path(document), question) if document else []
     if document and not context:
         yield "这份资料里没找到相关内容，你可以换个关键词。"
         return
     prompt = (
-        "你是小O，中文桌面助理。自然简短地回应，先直接回答，最多两句、80字。"
+        "你是小O，中文桌面助理。像朋友一样说话，先给结论，默认一两句、50字内。不用标题、列表或表情。不确定就直说。你看不到屏幕。"
         "你在对话通道，无法操作电脑，不能假称执行了任务。遇到不明确的操作先问目标。"
         "需要陪聊时先接住对方的话，不强行教学。"
     )
@@ -52,15 +52,14 @@ def stream_answer(question: str, history: list[list[str]], document: str = "") -
     messages = [{"role": "system", "content": prompt}]
     for user, reply in history[-3:]:
         messages.extend([{"role": "user", "content": user[:400]}, {"role": "assistant", "content": reply[:300]}])
-    messages.append(
-        {"role": "user", "content": json.dumps({"question": question, "sources": context}, ensure_ascii=False)}
-    )
+    content = json.dumps({"question": question, "sources": context}, ensure_ascii=False) if context else question
+    messages.append({"role": "user", "content": content})
     body = {
         "model": "qwen3:4b-instruct",
         "messages": messages,
         "stream": True,
         "keep_alive": "10m",
-        "options": {"num_predict": 140, "temperature": 0.3},
+        "options": {"num_predict": 1 if warm else 140, "temperature": 0.3},
     }
     request = Request(
         "http://127.0.0.1:11434/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
@@ -90,6 +89,9 @@ def answer(question: str, history: list[list[str]], document: str = "") -> str:
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["--warm"]:
+            list(stream_answer("你好", [], warm=True))
+            raise SystemExit(0)
         for delta in stream_answer(**json.load(sys.stdin)):
             print(json.dumps(delta, ensure_ascii=False), flush=True)
         print("null", flush=True)

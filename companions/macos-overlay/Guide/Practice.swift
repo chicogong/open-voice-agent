@@ -23,6 +23,7 @@ extension Guide {
         contentRect: NSRect(x: 0, y: 0, width: 660, height: 360),
         styleMask: [.titled, .closable], backing: .buffered, defer: false)
       w.title = "小O · 语音指引练习"
+      w.level = .floating
       w.isReleasedWhenClosed = false
       w.animationBehavior = .none
       w.center()
@@ -77,6 +78,32 @@ extension Guide {
   }
 
   @objc func practiceChoice(_ button: NSButton) {
+    trace.log(.stepVerified, step: 1)
     message.stringValue = "已点击 " + button.title + "。继续试试另一个按钮。"
+  }
+}
+
+extension Guide {
+  // Only for the three buttons owned by this app. An external target is never
+  // dispatched through AppKit and still requires a reviewed plan.
+  func practiceClick(_ text: String, scope: Target) -> Bool {
+    guard practiceActive, let w = practiceWindow, w.isVisible,
+      w.windowNumber == Int(scope.id), scope.pid == getpid(),
+      let steps = try? ActionPlan.parse(text, count: 1), steps.count == 1,
+      case .click(let name) = steps[0].action,
+      let group = labelPairs.first(where: { $0.contains(normalized(name)) }),
+      let buttons = w.contentView?.subviews.compactMap({ $0 as? NSButton })
+        .filter({ group.contains(normalized($0.title)) }),
+      buttons.count == 1, let button = buttons.first
+    else { return false }
+    let anchor = w.convertPoint(toScreen: CGPoint(x: button.frame.midX, y: button.frame.midY))
+    let point = CGPoint(x: anchor.x, y: NSScreen.screens[0].frame.maxY - anchor.y)
+    guard scope.isVisible(at: point), practiceButton(point, label: button.title) === button else {
+      trace.log(.targetChanged)
+      message.stringValue = GuideError.changed.localizedDescription
+      return true
+    }
+    button.performClick(nil)
+    return true
   }
 }

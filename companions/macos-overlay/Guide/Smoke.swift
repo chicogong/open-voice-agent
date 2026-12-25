@@ -30,6 +30,29 @@ extension Guide {
     input.isEditable = false
     do {
       try testReuse()
+      var pauses = SpeechPauses()
+      let quiet = Data(count: 1920)
+      let speech = Data(repeating: 50, count: 1920)
+      for _ in 0..<25 {
+        guard pauses.process(quiet).isEmpty else { throw GuideError.speech }
+      }
+      guard pauses.process(speech) == quiet + quiet + speech,
+        pauses.process(speech) == speech,
+        AssistantIntent.route("帮我点预", selected: false, automation: false) == .unclearClick,
+        AssistantIntent.route("不要看我的屏幕上有什么", selected: false, automation: false) == .rejected,
+        SpokenIntent.interruption("停一")
+      else { throw GuideError.speech }
+      print("PASS bounded Vivian lead, intact speech, incomplete command never clicks")
+      guard AssistantIntent.route("你看看我屏幕上有什么", selected: false, automation: false) == .guide,
+        AssistantIntent.route("帮我点一下预览按钮", selected: false, automation: false) == .plan,
+        try ActionPlan.parse("麻烦你帮我点击一下设置按钮吧", count: 1) == [
+          PlannedStep(slot: 0, action: .click("设置"))
+        ],
+        (try? ActionPlan.parse("别点一下预览按钮", count: 1)) == nil,
+        (try? ActionPlan.parse("点击删除按钮", count: 1)) == nil,
+        overviewReply([VisibleLabel(text: "Preview", box: .zero)]).answer.contains("预览")
+      else { throw GuideError.changed }
+      print("PASS screen overview, conversational click and rejection")
       let commands = try ActionPlan.parse("A 点击预览，再点下一步，B 输入「小O，测试」，C 向上滚动", count: 3)
       guard commands.count == 4, commands[2] == PlannedStep(slot: 1, action: .insert("小O，测试"))
       else { throw GuideError.changed }
@@ -244,7 +267,7 @@ extension Guide {
       guard message.stringValue.hasPrefix("已点击 Preview"), offer == nil else {
         throw GuideError.changed
       }
-      ask("帮我点设置")
+      ask("帮我点一下设置按钮")
       await job?.value
       guard message.stringValue.hasPrefix("已点击 Settings") else { throw GuideError.changed }
       ask("预览")
@@ -255,6 +278,18 @@ extension Guide {
       practiceWindow.close()
       guard marker == nil, target == nil, !duplex.active else { throw GuideError.changed }
       print("PASS practice window 3/3 and close")
+      let testImage = try await snapshot(window)
+      let started = Date()
+      do {
+        _ = try await boundedLabels(testImage, timeout: 0.05) { _ in
+          Thread.sleep(forTimeInterval: 0.6)
+          return []
+        }
+        throw GuideError.changed
+      } catch let e as ActionFailure {
+        guard e.reason.contains("超时"), -started.timeIntervalSinceNow < 0.5 else { throw e }
+      }
+      print("PASS stalled OCR returns without waiting for worker")
       exit(0)
     } catch {
       print("FAIL desktop smoke:", error.localizedDescription)

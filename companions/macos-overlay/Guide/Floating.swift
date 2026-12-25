@@ -206,7 +206,10 @@ extension Guide {
     var items = ["小O", phase]
     if !waitingForWake {
       if companion.high.state == .on {
-        items.append(companion.links.connected ? "L40 / L20 · \(SpeechTempo.speed)×" : "未连接")
+        items.append(
+          companion.links.connected
+            ? (companion.localRecognition ? "本机" : "L40") + " / L20 · \(SpeechTempo.speed)×" : "未连接"
+        )
       } else {
         items.append("本机语音")
       }

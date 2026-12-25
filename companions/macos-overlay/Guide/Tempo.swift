@@ -7,7 +7,7 @@ final class SpeechTempo {
   static var speed: Float {
     get {
       let value = UserDefaults.standard.float(forKey: "cosyRate")
-      return [Float(1), 1.15, 1.25, 1.4].contains(value) ? value : 1.25
+      return [Float(1), 1.15, 1.25, 1.4].contains(value) ? value : 1.15
     }
     set { UserDefaults.standard.set(newValue, forKey: "cosyRate") }
   }
@@ -35,5 +35,38 @@ final class SpeechTempo {
     let count = sonicReadShortFromStream(handle, &out, n)
     guard count == n else { throw DuplexError.runtime }
     return out.withUnsafeBytes { Data($0) }
+  }
+}
+
+// Vivian sometimes starts a clause with a faint reference tail followed by
+// over a second of room noise. Work on 40 ms PCM16 frames before Sonic and AEC.
+struct SpeechPauses {
+  private var started = false
+  private var quiet = Data()
+  private var skipped = 0
+  private let frame = 1920
+
+  mutating func process(_ data: Data, end: Bool = false) -> Data {
+    let voiced = data.withUnsafeBytes { bytes in
+      stride(from: 0, to: bytes.count, by: 2).contains {
+        abs(Int(bytes.loadUnaligned(fromByteOffset: $0, as: Int16.self))) > 2000
+      }
+    }
+    if !voiced && !end {
+      if started && skipped < 4 {
+        skipped += 1
+        return data
+      }
+      quiet.append(data)
+      let limit = frame * (started ? 3 : 2)
+      if quiet.count > limit { quiet.removeFirst(quiet.count - limit) }
+      return Data()
+    }
+    defer {
+      quiet.removeAll(keepingCapacity: true)
+      skipped = 0
+      started = true
+    }
+    return quiet + data
   }
 }

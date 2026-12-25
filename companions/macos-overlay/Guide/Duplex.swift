@@ -448,11 +448,16 @@ final class Duplex {
           self.rendered = true
         }
         var conversionFailed = false
+        var pauses = SpeechPauses()
+        let clean = CosyAudio.voice == "zh_ref_studio_vivian"
         try await CosyAudio.stream(input) { data in
-          do { enqueue(try tempo.process(data)) } catch { conversionFailed = true }
+          do {
+            let frames = clean ? pauses.process(data) : data
+            if !frames.isEmpty { enqueue(try tempo.process(frames)) }
+          } catch { conversionFailed = true }
         }
         guard !conversionFailed else { throw DuplexError.runtime }
-        enqueue(try tempo.process(Data(), end: true))
+        enqueue(try tempo.process(pauses.process(Data(), end: true), end: true))
         guard let self, self.outputID == key, !Task.isCancelled else { return }
         let tail = AVAudioPCMBuffer(pcmFormat: node.outputFormat(forBus: 0), frameCapacity: 1)!
         tail.frameLength = 1

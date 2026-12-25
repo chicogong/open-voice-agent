@@ -302,6 +302,7 @@ final class Guide: NSObject, NSApplicationDelegate {
       }
       live.stringValue = "● 正在听…"
       resetIdleTimer()
+    case "endpoint": trace.log(.endpoint)
     case "partial":
       trace.log(.firstPartial)
       let key = normalized(event.text ?? "")
@@ -359,7 +360,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     trace.log(.stopped)
     if waitingForWake {
       waitingForWake = false
-      duplex.remote = companion.high.state == .on
+      duplex.remote = companion.high.state == .on && !companion.localRecognition
     }
     inputEpoch += 1
     inputTask?.cancel()
@@ -392,7 +393,7 @@ final class Guide: NSObject, NSApplicationDelegate {
         stop()
         return
       }
-      guard !duplex.remote || companion.links.connected else {
+      guard companion.high.state != .on || companion.links.connected else {
         connectVoice()
         message.stringValue = "正在重连，连接后请再次开麦。"
         return
@@ -509,6 +510,7 @@ final class Guide: NSObject, NSApplicationDelegate {
         }
         let reply: Reply
         do {
+          if practiceClick(question, scope: Target(current)) { return }
           reply = try await locate(current, question: question)
         } catch GuideError.changed
           where practiceActive && model.state == .off && SpokenIntent.labelGroup(question) != nil
@@ -532,7 +534,7 @@ final class Guide: NSObject, NSApplicationDelegate {
           confirmClick()
           return
         }
-        respond(reply.answer)
+        respond(reply.answer, read: !AssistantIntent.overview(question) || model.state == .on)
       } catch {
         if generation == epoch {
           if case GuideError.changed = error {
@@ -556,7 +558,7 @@ final class Guide: NSObject, NSApplicationDelegate {
     try Task.checkCancellation()
     guard scope.isVisible() else { throw GuideError.changed }
     let reply: Reply
-    let labels = Task.detached { try recognize(image) }
+    let labels = Task { try await boundedLabels(image) }
     defer { labels.cancel() }
     if model.state == .on {
       let group = SpokenIntent.labelGroup(question)
@@ -576,7 +578,10 @@ final class Guide: NSObject, NSApplicationDelegate {
         reply = refine(result, labels: (try? await labels.value) ?? [])
       }
     } else {
-      reply = matchLabel(try await labels.value, question: question)
+      let visible = try await labels.value
+      reply =
+        AssistantIntent.overview(question)
+        ? overviewReply(visible) : matchLabel(visible, question: question)
     }
     try Task.checkCancellation()
     guard scope.isVisible() else { throw GuideError.changed }

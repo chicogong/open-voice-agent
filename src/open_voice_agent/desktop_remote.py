@@ -45,6 +45,7 @@ async def listen(source: PairedInput | StreamingPcmNormalizer, vad: VadProcessor
                 if partial:
                     emit("partial", partial.text)
                 if event and event.type == VadEventType.SPEECH_END:
+                    emit("endpoint")
                     result = await stream.finish()
                     emit("final", result.text if result else "")
                 elif frame.start_ms - start >= 20000:

@@ -222,3 +222,45 @@ final class ModelTurn {
 func normalized(_ value: String) -> String {
   value.lowercased().filter { $0.isLetter || $0.isNumber }
 }
+
+// Vision can block inside perform even after cancellation. Bound both caller wait
+// and the number of outstanding native requests, and never reuse a late result.
+private let recognitionSlot = DispatchSemaphore(value: 1)
+private func claimRecognitionSlot() -> Bool {
+  recognitionSlot.wait(timeout: .now()) == .success
+}
+func boundedLabels(
+  _ image: CGImage, timeout: Double = 2.5,
+  run: @escaping @Sendable (CGImage) throws -> [VisibleLabel] = { try recognize($0) }
+)
+  async throws -> [VisibleLabel]
+{
+  let (results, pipe) = AsyncThrowingStream<[VisibleLabel], Error>.makeStream()
+  guard claimRecognitionSlot() else {
+    throw ActionFailure("识字仍在忙，请稍后再试，或直接说要点的按钮。")
+  }
+  DispatchQueue.global(qos: .userInitiated).async {
+    defer { recognitionSlot.signal() }
+    do {
+      pipe.yield(try run(image))
+      pipe.finish()
+    } catch { pipe.finish(throwing: error) }
+  }
+  DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+    pipe.finish(throwing: ActionFailure("窗口识字超时，没有点击。请直接说要点的按钮。"))
+  }
+  for try await labels in results {
+    try Task.checkCancellation()
+    return labels
+  }
+  throw CancellationError()
+}
+
+func overviewReply(_ labels: [VisibleLabel]) -> Reply {
+  let names = Set(labels.filter { $0.confidence >= 0.8 }.map { normalized($0.text) })
+  let found = labelPairs.filter { group in group.contains(where: names.contains) }.map { $0[0] }
+  let detail =
+    found.isEmpty
+    ? "没认出常用按钮，可以开启视觉模型了解页面内容。" : "识别到" + found.prefix(6).joined(separator: "、") + "等文字。"
+  return Reply(answer: "我只能看当前绑定的窗口。" + detail)
+}

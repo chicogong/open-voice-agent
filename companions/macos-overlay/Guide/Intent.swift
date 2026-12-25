@@ -1,7 +1,7 @@
 import Foundation
 
 enum SpokenIntent {
-  static let pauses = ["停一下", "听一下", "等一下", "等等", "清除", "暂停", "先停一下", "先别说了"]
+  static let pauses = ["停一", "听一", "停一下", "听一下", "等一下", "等等", "清除", "暂停", "先停一下", "先别说了"]
   static func acknowledgement(_ key: String) -> Bool {
     ["嗯", "嗯嗯", "哦", "好", "好的", "啊", "对", "对对", "我在听", "你继续"].contains(key)
   }

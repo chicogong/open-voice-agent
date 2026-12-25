@@ -74,7 +74,7 @@ struct ActionPlan {
     for segment in parts {
       var s = segment.trimmingCharacters(in: .whitespacesAndNewlines)
       if s.isEmpty { continue }
-      for prefix in ["请", "帮我", "先", "然后", "接着", "再", "最后", "切换到", "切到", "在", "去", "窗口"]
+      for prefix in ["麻烦", "请", "你", "帮我", "先", "然后", "接着", "再", "最后", "切换到", "切到", "在", "去", "窗口"]
       where s.hasPrefix(prefix) { s.removeFirst(prefix.count) }
       for (i, name) in names.enumerated() {
         if let first = s.first,
@@ -96,15 +96,21 @@ struct ActionPlan {
           throw ActionFailure("请分别指定两个按钮。")
         }
         steps += names.map { PlannedStep(slot: slot, action: .click($0)) }
-      } else if let prefix = ["点击", "点一下", "点", "按下", "按", "输入", "写入", "写上", "填写"].first(where: {
-        s.hasPrefix($0)
-      }) {
+      } else if let prefix = ["点击一下", "点击", "点一下", "点", "按一下", "按下", "按", "输入", "写入", "写上", "填写"]
+        .first(where: {
+          s.hasPrefix($0)
+        })
+      {
         let value = String(s.dropFirst(prefix.count)).trimmingCharacters(
           in: CharacterSet(charactersIn: " ：:「」“”"))
+        var label = normalized(value)
+        for suffix in ["吧", "按钮", "这个", "的"] where label.hasSuffix(suffix) {
+          label.removeLast(suffix.count)
+        }
         steps.append(
           PlannedStep(
             slot: slot,
-            action: ["输入", "写入", "写上", "填写"].contains(prefix) ? .insert(value) : .click(value)))
+            action: ["输入", "写入", "写上", "填写"].contains(prefix) ? .insert(value) : .click(label)))
       } else if ["往下看", "向下滚动", "下滚", "向下滚", "下翻", "往下滚动", "往下滚", "向下翻页", "翻下页"].contains(s) {
         steps.append(PlannedStep(slot: slot, action: .scroll(1)))
       } else if ["往上看", "向上滚动", "上滚", "向上滚", "上翻", "往上滚动", "往上滚", "向上翻页", "翻上页"].contains(s) {
@@ -230,7 +236,10 @@ final class BoundWindow {
       let e = queue[cursor]
       cursor += 1
       let role = AXRead.string(e, kAXRoleAttribute)
-      if ["AXToolbar", "AXMenu", "AXTabGroup", "AXOutline", "AXTable"].contains(role) { continue }
+      if ["AXMenu", "AXOutline", "AXTable"].contains(role) { continue }
+      if ["AXToolbar", "AXTabGroup"].contains(role) {
+        guard case .click = action else { continue }
+      }
       if case .scroll = action, role == "AXScrollArea",
         let bar = AXRead.get(e, kAXVerticalScrollBarAttribute),
         CFGetTypeID(bar) == AXUIElementGetTypeID(),
@@ -239,7 +248,7 @@ final class BoundWindow {
         found.append(e)
       }
       if case .click(let label) = action, role == "AXButton" {
-        let name = normalized(AXRead.string(e, kAXTitleAttribute))
+        let name = normalized(ButtonIdentity.nameOf(e))
         if name == normalized(label)
           || labelPairs.contains(where: { $0.contains(name) && $0.contains(normalized(label)) })
         {
@@ -283,7 +292,7 @@ final class BoundWindow {
     let value = kAXValueAttribute
     switch action {
     case .click:
-      let title = AXRead.string(e, kAXTitleAttribute)
+      let title = ButtonIdentity.nameOf(e)
       guard ActionPlan.allowed.contains(normalized(title)), let box = AXRead.rect(e),
         let hit = ButtonIdentity.lookup(
           scope: scope, at: CGPoint(x: box.midX, y: box.midY), label: title),
@@ -296,7 +305,7 @@ final class BoundWindow {
         try await Task.sleep(for: .milliseconds(75))
         try check()
         if AXRead.string(window, kAXTitleAttribute) != before
-          || (AXRead.get(e, kAXTitleAttribute) as? String).map({ $0 != title }) == true
+          || (!ButtonIdentity.nameOf(e).isEmpty && ButtonIdentity.nameOf(e) != title)
           || AXRead.get(e, kAXEnabledAttribute) as? Bool == false
         {
           return "按钮状态已变化"
