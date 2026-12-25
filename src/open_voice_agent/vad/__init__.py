@@ -1,6 +1,7 @@
 """Voice activity detection contracts, policies, and model adapters."""
 
 from open_voice_agent.vad.comparison import VadComparisonResult, VadModelSpec, compare_vad
+from open_voice_agent.vad.drc import AudioDRC, AudioDrcConfig
 from open_voice_agent.vad.dynamic import EnergyPromotionConfig, EnergyPromotionController, HistoricalDynamicVadPolicy
 from open_voice_agent.vad.evaluation import VadSegment, VadValidationReport, detect_frames, validate_wave
 from open_voice_agent.vad.frame import PCM_FRAME_BYTES, PCM_FRAME_MS, PCM_SAMPLES_PER_FRAME, PcmFrame
@@ -30,6 +31,8 @@ __all__ = [
     "SILERO_VAD_VERSION",
     "AdaptiveVadConfig",
     "AdaptiveVadPolicy",
+    "AudioDRC",
+    "AudioDrcConfig",
     "COMPARISON_PROFILES",
     "DynamicSilenceConfig",
     "EnergyPromotionConfig",

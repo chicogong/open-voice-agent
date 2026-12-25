@@ -18,6 +18,7 @@ from open_voice_agent.asr.model import (
     TranscriptUpdate,
 )
 from open_voice_agent.runtime.audio import AudioFrame
+from open_voice_agent.runtime.backchannel import BackchannelController, BackchannelCue
 from open_voice_agent.runtime.config import (
     AgentProviders,
     AgentSessionConfig,
@@ -208,6 +209,9 @@ class AgentSession:
         tools: Sequence[ToolDefinition] = (),
         knowledge: KnowledgeRetriever | None = None,
         memory: MemoryStore | None = None,
+        backchannel: BackchannelController | None = None,
+        on_backchannel: Callable[[BackchannelCue], Awaitable[None] | None] | None = None,
+        on_backchannel_cancel: Callable[[BackchannelCue], Awaitable[None] | None] | None = None,
     ) -> None:
         if (tts is None) != (emit_audio is None):
             raise ValueError("tts and emit_audio must be configured together")
@@ -274,6 +278,9 @@ class AgentSession:
         self._generation = 0
         self._active_turn_id: int | None = None
         self._active_turn_interruptible = True
+        self._backchannel = backchannel
+        self._on_backchannel = on_backchannel
+        self._on_backchannel_cancel = on_backchannel_cancel
         self._queued_transcripts: deque[tuple[str, Mapping[str, int] | None]] = deque(maxlen=16)
         self._task: asyncio.Task[None] | None = None
         self._closed = False
@@ -435,6 +442,27 @@ class AgentSession:
             )
         )
 
+        if (
+            speech_active
+            and directive.action not in (TurnAction.BACKCHANNEL, TurnAction.IGNORE)
+            and self._backchannel is not None
+        ):
+            cancelled_cue = self._backchannel.on_user_speech_continued(now_ms)
+            if cancelled_cue is not None and self._on_backchannel_cancel is not None:
+                res = self._on_backchannel_cancel(cancelled_cue)
+                if inspect.isawaitable(res):
+                    await res
+
+        if directive.action is TurnAction.BACKCHANNEL and self._backchannel is not None:
+            cue = self._backchannel.maybe_trigger(
+                now_ms,
+                assistant_speaking=self.is_assistant_speaking,
+            )
+            if cue is not None and self._on_backchannel is not None:
+                res = self._on_backchannel(cue)
+                if inspect.isawaitable(res):
+                    await res
+
         if directive.action is TurnAction.INTERRUPT and active_turn_id is not None:
             if not self.turn_policy.allow_speech_interruptions:
                 await self._emit(
@@ -454,6 +482,10 @@ class AgentSession:
     @property
     def is_turn_interruptible(self) -> bool:
         return self._active_turn_interruptible
+
+    def set_turn_interruptible(self, interruptible: bool) -> None:
+        """Hot-update whether the currently active turn may be interrupted."""
+        self._active_turn_interruptible = interruptible
 
     @property
     def queued_transcripts(self) -> tuple[str, ...]:

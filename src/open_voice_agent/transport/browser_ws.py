@@ -35,6 +35,7 @@ from open_voice_agent.protocol import (
     TextTurnMessage,
     TranscriptMessage,
     TranslationMessage,
+    UpdateVadConfigMessage,
     VideoFrameMessage,
     parse_control_message,
     parse_hello_message,
@@ -73,6 +74,7 @@ from open_voice_agent.transport.browser_vad import (
     TurnEngineFactory,
 )
 from open_voice_agent.vad.frame import PcmFrame
+from open_voice_agent.vad.policy import DynamicSilenceConfig
 from open_voice_agent.vision import (
     MAX_WS_MESSAGE_BYTES,
     LatestFrameBuffer,
@@ -111,6 +113,7 @@ class BrowserWsSession:
         "_agent_session",
         "_ctx",
         "_deferred_barge_in_frames",
+        "_min_barge_in_frames",
         "_frame_buffer",
         "_pre_translate_task",
         "_send_lock",
@@ -171,6 +174,7 @@ class BrowserWsSession:
         self._speech_end_ns: int | None = None
         self._text_turn_seq = count(1)
         self._deferred_barge_in_frames: list[PcmFrame] | None = None
+        self._min_barge_in_frames = 1
 
         socket_tools = list(ctx.active_tools)
         if self._vision_attached and not any(t.name == "highlight_screen_element" for t in socket_tools):
@@ -556,6 +560,64 @@ class BrowserWsSession:
             if isinstance(self._session_llm, OpenAICompatibleLlm):
                 self._session_llm.vision_detail = control.detail
             await self._emit_vision_status(vision_detail=control.detail)
+            return
+        if isinstance(control, UpdateVadConfigMessage):
+            ds_cfg: DynamicSilenceConfig | None = None
+            if control.update_dynamic_silence and control.dynamic_silence is not None:
+                raw_pts = control.dynamic_silence.get("points")
+                pts_kwargs: dict[str, Any] = {}
+                if raw_pts is not None:
+                    if not isinstance(raw_pts, list) or not raw_pts:
+                        raise BrowserProtocolError("invalid_field", "dynamic_silence.points must be a non-empty list")
+                    parsed_pts: list[tuple[int, float]] = []
+                    for item in raw_pts:
+                        if not isinstance(item, list) or len(item) != 2:
+                            raise BrowserProtocolError(
+                                "invalid_field",
+                                "each dynamic_silence point must be [speech_ms, percent]",
+                            )
+                        parsed_pts.append((int(item[0]), float(item[1])))
+                    pts_kwargs["points"] = tuple(parsed_pts)
+                for key in ("min_silence_ms", "max_silence_ms"):
+                    if key in control.dynamic_silence:
+                        val = control.dynamic_silence[key]
+                        if isinstance(val, bool) or not isinstance(val, int):
+                            raise BrowserProtocolError("invalid_field", f"dynamic_silence.{key} must be an integer")
+                        pts_kwargs[key] = val
+                for key in ("enable_grow", "enable_shrink"):
+                    if key in control.dynamic_silence:
+                        pts_kwargs[key] = bool(control.dynamic_silence[key])
+                try:
+                    ds_cfg = DynamicSilenceConfig(**pts_kwargs)
+                except (TypeError, ValueError) as error:
+                    raise BrowserProtocolError("invalid_field", str(error)) from error
+            try:
+                vad_updated = self._vad_session.update_vad_config(
+                    end_silence_ms=control.end_silence_ms,
+                    dynamic_silence=ds_cfg,
+                    update_dynamic_silence=control.update_dynamic_silence,
+                )
+            except ValueError as error:
+                raise BrowserProtocolError("invalid_field", str(error)) from error
+            if control.min_barge_in_frames is not None:
+                self._min_barge_in_frames = control.min_barge_in_frames
+            if control.interruptible is not None and self._agent_session is not None:
+                self._agent_session.set_turn_interruptible(control.interruptible)
+            await self._send_json(
+                {
+                    "type": "vad_config_updated",
+                    "protocol_version": 1,
+                    "vad_updated": vad_updated,
+                    "end_silence_ms": control.end_silence_ms,
+                    "min_barge_in_frames": self._min_barge_in_frames,
+                    "interruptible": (
+                        self._agent_session.is_turn_interruptible
+                        if self._agent_session is not None
+                        else control.interruptible
+                    ),
+                    "dynamic_silence_enabled": ds_cfg is not None if control.update_dynamic_silence else None,
+                }
+            )
             return
         if isinstance(control, TextTurnMessage):
             if self._agent_session is None or self._session_llm is None:
