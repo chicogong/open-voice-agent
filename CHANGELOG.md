@@ -4,6 +4,22 @@ All notable changes to `open-voice-agent` are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+Spatial Voice Stage UI redesign, 1,991× static-asset hot-path caching, transport/runtime/ESM modularization, and production VAD & barge-in upgrades.
+
+### Added
+
+- **Spatial Voice Stage UI (`ova browser`)**: Full-bleed dark spatial stage with animated 3-frame Companion portrait (`companion-idle/talk/blink.webp`, 91.6 KB total) + champagne-gold audio ring, Assistant glacier-blue fluid orb (`stage-engine.js`), floating cinematic subtitles, circular 3-button dock, and collapsible Developer Lab drawer.
+- **ETag / `304 Not Modified` Static Asset Caching**: Cached SHA-256 ETags and `@lru_cache` asset loaders in `transport/browser_security.py` (**1,991×** faster warm path, `131.87 µs → 0.066 µs`), plus `tests/unit/test_browser_assets.py` enforcing zero-`innerHTML` and JS syntax guardrails.
+- **Silero ONNX Session Cache & Preload (`vad/silero.py`)**: Thread-safe process-level `_SESSION_CACHE`, `preload_silero_session()`, `clear_silero_session_cache()`, and `use_session_cache: bool = True` to eliminate repeated ONNX cold-start across concurrent sessions while keeping per-instance LSTM state isolated.
+- **Dynamic Silence Endpointing (`DynamicSilenceConfig`)**: Optional piecewise-linear speech-duration silence window (`enable_grow` / `enable_shrink`, `[min_silence_ms, max_silence_ms]` clamp, 32 ms frame-grid quantization) integrated into `AdaptiveVadPolicy`.
+- **Non-Interruptible Turn Protection (`AgentSession`)**: Turn-level `interruptible: bool = True` and `queue_if_protected: bool = False` on `start_turn(...)`, bounded deferred transcript queue (`maxlen=16`) auto-dispatched upon turn completion, and `force: bool = False` on `interrupt(...)`.
+
+### Changed
+
+- **Backend & Frontend Modularization**: Extracted slotted `BrowserWsSession` (`transport/browser_ws.py`, cutting `transport/browser.py` by 56%); decomposed `AgentSession._run` into focused helpers; split `browser/app.js` (**1,497 → 847 lines, -43.4%**) into native browser ES modules (`server-handlers.js`, `audio-capture.js`, `audio-player.js`, `vision-client.js`, `stage-engine.js`) with zero build step; compacted `styles.css` (**3,237 → 1,304 lines, -59.7%**).
+
 ### Added
 
 - **「小O (Xiao O)」 Companion Identity, Animated Mascot & Warm Greetings**: Added handcrafted vector mascot (`docs/assets/xiao-o-mascot.svg`), live animated SVG avatar inside `ova browser` (blinks, breathes, shifts emerald/amber/signal-orange by voice state), renamed default persona display label to `小O` (keeping `id="nova"` for 100% API compatibility), added time-of-day greetings, distinct `farewell` lines across all 8 personas, and natural micro-copy on barge-in, screen share, and target highlight.

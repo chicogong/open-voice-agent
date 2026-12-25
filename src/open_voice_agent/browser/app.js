@@ -1,95 +1,50 @@
+import { createAudioCapture } from "./audio-capture.js";
+import { createAudioPlayer } from "./audio-player.js";
+import { createServerHandlers } from "./server-handlers.js";
+import { createVisionClient } from "./vision-client.js";
+
+const $ = (id) => document.getElementById(id);
 const elements = {
-  start: document.querySelector("#startButton"),
-  sample: document.querySelector("#sampleButton"),
-  audioInput: document.querySelector("#audioInput"),
-  screenShare: document.querySelector("#screenShareButton"),
-  visionBar: document.querySelector("#visionBar"),
-  visionVideo: document.querySelector("#visionVideo"),
-  visionHighlightRing: document.querySelector("#visionHighlightRing"),
-  visionDetailSelect: document.querySelector("#visionDetailSelect"),
-  visionStats: document.querySelector("#visionStats"),
-  visionStop: document.querySelector("#visionStopButton"),
-  textTurnForm: document.querySelector("#textTurnForm"),
-  textTurnInput: document.querySelector("#textTurnInput"),
+  start: $("startButton"), sample: $("sampleButton"), audioInput: $("audioInput"),
+  screenShare: $("screenShareButton"), visionBar: $("visionBar"), visionVideo: $("visionVideo"),
+  visionHighlightRing: $("visionHighlightRing"), visionDetailSelect: $("visionDetailSelect"),
+  visionStats: $("visionStats"), visionStop: $("visionStopButton"),
+  textTurnForm: $("textTurnForm"), textTurnInput: $("textTurnInput"),
   quickPromptChips: document.querySelectorAll(".quick-prompt-chip"),
-  stop: document.querySelector("#stopButton"),
-  interrupt: document.querySelector("#interruptButton"),
-  clear: document.querySelector("#clearButton"),
-  modeConversation: document.querySelector("#modeConversation"),
-  modeInterpreter: document.querySelector("#modeInterpreter"),
-  langPairWrap: document.querySelector("#langPairWrap"),
-  langPairSelect: document.querySelector("#langPairSelect"),
-  translationRow: document.querySelector("#translationCaptionRow"),
-  translationBadge: document.querySelector("#translationBadge"),
-  liveTranslation: document.querySelector("#liveTranslation"),
-  vadProfileBadge: document.querySelector("#vadProfileBadge"),
-  noiseFloor: document.querySelector("#noiseFloor"),
-  connection: document.querySelector(".connection"),
-  connectionStatus: document.querySelector("#connectionStatus"),
-  stateKicker: document.querySelector("#stateKicker"),
-  conversationTitle: document.querySelector("#conversationTitle"),
-  instruction: document.querySelector("#instruction"),
-  agentName: document.querySelector("#agentName"),
-  agentTagline: document.querySelector("#agentTagline"),
-  agentCaptionLabel: document.querySelector("#agentCaptionLabel"),
-  assistantTitle: document.querySelector("#assistantTitle"),
-  personaBar: document.querySelector("#personaBar"),
-  activePersonaMetric: document.querySelector("#activePersonaMetric"),
-  conversationHistory: document.querySelector("#conversationHistory"),
-  inputMode: document.querySelector("#inputMode"),
-  probability: document.querySelector("#probability"),
-  sampleRate: document.querySelector("#sampleRate"),
-  duration: document.querySelector("#duration"),
-  vadState: document.querySelector("#vadState"),
-  energy: document.querySelector("#energy"),
-  asrStatus: document.querySelector("#asrStatus"),
-  liveTranscript: document.querySelector("#liveTranscript"),
-  transcriptList: document.querySelector("#transcriptList"),
-  llmStatus: document.querySelector("#llmStatus"),
-  ttsStatus: document.querySelector("#ttsStatus"),
-  knowledgeStatus: document.querySelector("#knowledgeStatus"),
-  memoryStatus: document.querySelector("#memoryStatus"),
-  mcpStatus: document.querySelector("#mcpStatus"),
-  visionStatus: document.querySelector("#visionStatus"),
-  toolActivity: document.querySelector("#toolActivity"),
-  toolActivityTitle: document.querySelector("#toolActivityTitle"),
-  toolActivityState: document.querySelector("#toolActivityState"),
-  toolActivityDetail: document.querySelector("#toolActivityDetail"),
-  toolFiller: document.querySelector("#toolFiller"),
-  liveAssistant: document.querySelector("#liveAssistant"),
-  assistantList: document.querySelector("#assistantList"),
-  sentAudio: document.querySelector("#sentAudio"),
-  playedAudio: document.querySelector("#playedAudio"),
-  playedText: document.querySelector("#playedText"),
-  asrLatency: document.querySelector("#asrLatency"),
-  llmLatency: document.querySelector("#llmLatency"),
-  sentenceLatency: document.querySelector("#sentenceLatency"),
-  ttsLatency: document.querySelector("#ttsLatency"),
-  playbackLatency: document.querySelector("#playbackLatency"),
-  latencyTotal: document.querySelector("#latencyTotal"),
-  outputLatency: document.querySelector("#outputLatency"),
-  sessionPercentiles: document.querySelector("#sessionPercentiles"),
-  turnCountMetric: document.querySelector("#turnCountMetric"),
+  stop: $("stopButton"), interrupt: $("interruptButton"), clear: $("clearButton"),
+  modeConversation: $("modeConversation"), modeInterpreter: $("modeInterpreter"),
+  langPairWrap: $("langPairWrap"), langPairSelect: $("langPairSelect"),
+  translationRow: $("translationCaptionRow"), translationBadge: $("translationBadge"),
+  liveTranslation: $("liveTranslation"), vadProfileBadge: $("vadProfileBadge"),
+  noiseFloor: $("noiseFloor"), connection: document.querySelector(".connection"),
+  connectionStatus: $("connectionStatus"), stateKicker: $("stateKicker"),
+  conversationTitle: $("conversationTitle"), instruction: $("instruction"),
+  agentName: $("agentName"), agentTagline: $("agentTagline"),
+  agentCaptionLabel: $("agentCaptionLabel"), assistantTitle: $("assistantTitle"),
+  personaBar: $("personaBar"), activePersonaMetric: $("activePersonaMetric"),
+  conversationHistory: $("conversationHistory"), inputMode: $("inputMode"),
+  probability: $("probability"), sampleRate: $("sampleRate"), duration: $("duration"),
+  vadState: $("vadState"), energy: $("energy"), asrStatus: $("asrStatus"),
+  liveTranscript: $("liveTranscript"), transcriptList: $("transcriptList"),
+  llmStatus: $("llmStatus"), ttsStatus: $("ttsStatus"),
+  knowledgeStatus: $("knowledgeStatus"), memoryStatus: $("memoryStatus"),
+  mcpStatus: $("mcpStatus"), visionStatus: $("visionStatus"),
+  toolActivity: $("toolActivity"), toolActivityTitle: $("toolActivityTitle"),
+  toolActivityState: $("toolActivityState"), toolActivityDetail: $("toolActivityDetail"),
+  toolFiller: $("toolFiller"), liveAssistant: $("liveAssistant"), assistantList: $("assistantList"),
+  sentAudio: $("sentAudio"), playedAudio: $("playedAudio"), playedText: $("playedText"),
+  asrLatency: $("asrLatency"), llmLatency: $("llmLatency"), sentenceLatency: $("sentenceLatency"),
+  ttsLatency: $("ttsLatency"), playbackLatency: $("playbackLatency"),
+  latencyTotal: $("latencyTotal"), outputLatency: $("outputLatency"),
+  sessionPercentiles: $("sessionPercentiles"), turnCountMetric: $("turnCountMetric"),
   uiSwitches: document.querySelectorAll(".ui-switch"),
-  segAsr: document.querySelector("#segAsr"),
-  segLlm: document.querySelector("#segLlm"),
-  segSentence: document.querySelector("#segSentence"),
-  segTts: document.querySelector("#segTts"),
-  segPlay: document.querySelector("#segPlay"),
-  bargeInCount: document.querySelector("#bargeInCount"),
-  smartTurnBadge: document.querySelector("#smartTurnBadge"),
-  smartTurnText: document.querySelector("#smartTurnText"),
-  heroLatency: document.querySelector("#heroLatency"),
-  heroPlayout: document.querySelector("#heroPlayout"),
-  playoutFill: document.querySelector("#playoutFill"),
-  heroTurnDecision: document.querySelector("#heroTurnDecision"),
-  heroTurnReason: document.querySelector("#heroTurnReason"),
-  heroBargeIn: document.querySelector("#heroBargeIn"),
-  orbTag: document.querySelector("#orbTag"),
-  errors: document.querySelector("#errorMessage"),
-  events: document.querySelector("#eventList"),
-  canvas: document.querySelector("#waveform"),
-  demoNotice: document.querySelector("#demoNotice"),
+  segAsr: $("segAsr"), segLlm: $("segLlm"), segSentence: $("segSentence"),
+  segTts: $("segTts"), segPlay: $("segPlay"), bargeInCount: $("bargeInCount"),
+  smartTurnBadge: $("smartTurnBadge"), smartTurnText: $("smartTurnText"),
+  heroLatency: $("heroLatency"), heroPlayout: $("heroPlayout"), playoutFill: $("playoutFill"),
+  heroTurnDecision: $("heroTurnDecision"), heroTurnReason: $("heroTurnReason"),
+  heroBargeIn: $("heroBargeIn"), orbTag: $("orbTag"), errors: $("errorMessage"),
+  events: $("eventList"), canvas: $("waveform"), demoNotice: $("demoNotice"),
 };
 
 const BROWSER_PROTOCOL_VERSION = 1;
@@ -191,15 +146,24 @@ const FALLBACK_PERSONAS = [
 ];
 
 const UI_THEME_KEY = "ova_ui_theme";
-const VALID_UI_THEMES = new Set(["studio", "minimal", "broadcast"]);
+const VALID_UI_THEMES = new Set(["companion", "assistant", "studio"]);
+const LEGACY_THEME_MAP = { minimal: "assistant", broadcast: "studio" };
 const latencyHistory = [];
 
-function applyUiTheme(theme, { persist = true } = {}) {
-  const resolved = VALID_UI_THEMES.has(theme) ? theme : "studio";
+function resolveUiTheme(theme) {
+  const mapped = LEGACY_THEME_MAP[theme] || theme;
+  return VALID_UI_THEMES.has(mapped) ? mapped : "companion";
+}
+
+function applyUiTheme(theme, { persist = true, manual = false } = {}) {
+  const resolved = resolveUiTheme(theme);
   document.body.dataset.uiTheme = resolved;
   elements.uiSwitches?.forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.uiTheme === resolved);
   });
+  window.__ovaStage?.setTheme(resolved, { manual });
+  accentPalette = null;
+  ensureWaveformLoop();
   if (persist) {
     try { localStorage.setItem(UI_THEME_KEY, resolved); } catch (_) { /* ignore */ }
   }
@@ -209,9 +173,9 @@ function initUiTheme() {
   const paramTheme = new URLSearchParams(location.search).get("ui");
   let saved = null;
   try { saved = localStorage.getItem(UI_THEME_KEY); } catch (_) { /* ignore */ }
-  applyUiTheme(paramTheme || saved || "studio", { persist: Boolean(paramTheme) });
+  applyUiTheme(paramTheme || saved || "companion", { persist: Boolean(paramTheme), manual: Boolean(paramTheme) });
   elements.uiSwitches?.forEach((btn) => {
-    btn.addEventListener("click", () => applyUiTheme(btn.dataset.uiTheme || "studio"));
+    btn.addEventListener("click", () => applyUiTheme(btn.dataset.uiTheme || "companion", { persist: true, manual: true }));
   });
 }
 
@@ -230,24 +194,13 @@ if (demoMode && elements.demoNotice) {
   elements.inputMode.textContent = "Mock 演示模式 · 固定转写与合成音 · 不调用真实 Provider";
 }
 
-let stream;
-let context;
-let capture;
-let mute;
 let socket;
 let stopping = false;
-let inputGeneration = 0;
-let fileSessionActive = false;
-let audioPumping = false;
 let bargeInTotal = 0;
 let turnLlmFinal = true;
 let turnHasAudio = false;
-let playbackFinishTimer = null;
 let waveform = new Float32Array(512);
 let wavePhase = 0;
-const playbackSources = new Map();
-const playbackNextTime = new Map();
-const playbackStartTimers = new Map();
 
 const TURN_ACTION_LABELS = {
   interrupt: "真实打断 · 放行",
@@ -270,184 +223,29 @@ let activeMode = "conversation";
 let sourceLang = "zh-CN";
 let targetLang = "en-US";
 
-// Adaptive screen-vision frame sampler (opt-in, in-memory only, zero disk writes).
-let screenStream;
-let visionTimer;
-let visionPrevLuma;
-let visionSentCount = 0;
-let visionSkippedCount = 0;
-let visionAttachedToLlm = false;
-const visionCanvas = document.createElement("canvas");
-const visionCtx = visionCanvas.getContext("2d");
-const visionThumbCanvas = document.createElement("canvas");
-visionThumbCanvas.width = 16;
-visionThumbCanvas.height = 16;
-const visionThumbCtx = visionThumbCanvas.getContext("2d", { willReadFrequently: true });
+const vision = createVisionClient({
+  elements,
+  sendJson: (payload) => socket?.send(JSON.stringify(payload)),
+  isConnected: () => socket?.readyState === WebSocket.OPEN,
+  setError,
+  appendSafeEvent,
+});
 
-function updateVisionUi({ active, statsText, pillText }) {
-  if (elements.visionBar) elements.visionBar.hidden = !active;
-  if (elements.screenShare) {
-    elements.screenShare.setAttribute("aria-pressed", active ? "true" : "false");
-    elements.screenShare.textContent = active ? "停止共享" : "共享屏幕";
-  }
-  if (elements.visionStats && statsText) elements.visionStats.textContent = statsText;
-  if (elements.visionStatus && pillText) {
-    elements.visionStatus.textContent = pillText;
-    elements.visionStatus.classList.toggle("enabled", active);
-  }
-}
-
-function computeThumbLuma(video) {
-  if (!visionThumbCtx) return null;
-  visionThumbCtx.drawImage(video, 0, 0, 16, 16);
-  const pixels = visionThumbCtx.getImageData(0, 0, 16, 16).data;
-  const luma = new Uint8Array(256);
-  for (let i = 0; i < 256; i += 1) {
-    const o = i * 4;
-    luma[i] = Math.round(pixels[o] * 0.299 + pixels[o + 1] * 0.587 + pixels[o + 2] * 0.114);
-  }
-  return luma;
-}
-
-function lumaMeanDiff(prev, next) {
-  if (!prev || !next || prev.length !== next.length) return 255;
-  let total = 0;
-  for (let i = 0; i < next.length; i += 1) total += Math.abs(prev[i] - next[i]);
-  return total / next.length;
-}
-
-function lumaSignature(luma) {
-  // Compact 16-char hex signature for server-side duplicate protection.
-  let out = "";
-  for (let i = 0; i < 16; i += 1) {
-    let sum = 0;
-    for (let j = 0; j < 16; j += 1) sum += luma[i * 16 + j];
-    out += (Math.round(sum / 16) >> 4).toString(16);
-  }
-  return out;
-}
-
-function scheduleNextVisionTick() {
-  if (visionTimer) window.clearTimeout(visionTimer);
-  if (!screenStream) return;
-  const voiceState = document.body.dataset.voiceState;
-  const intervalMs = voiceState === "listening" || voiceState === "thinking" ? 1000 : 3000;
-  visionTimer = window.setTimeout(() => {
-    captureAndSendVisionFrame(false);
-    scheduleNextVisionTick();
-  }, intervalMs);
-}
-
-function captureAndSendVisionFrame(force = false) {
-  const video = elements.visionVideo;
-  if (!screenStream || !video || !visionCtx || video.readyState < 2 || !video.videoWidth) return;
-  const luma = computeThumbLuma(video);
-  const diff = lumaMeanDiff(visionPrevLuma, luma);
-  if (!force && visionPrevLuma && diff < 4.0) {
-    visionSkippedCount += 1;
-    updateVisionUi({
-      active: true,
-      statsText: `画面未变已跳过 · 已发 ${visionSentCount} 帧 / 省 ${visionSkippedCount} 帧`,
-    });
-    return;
-  }
-  const maxDim = 1280;
-  const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
-  const width = Math.max(1, Math.round(video.videoWidth * scale));
-  const height = Math.max(1, Math.round(video.videoHeight * scale));
-  visionCanvas.width = width;
-  visionCanvas.height = height;
-  visionCtx.drawImage(video, 0, 0, width, height);
-  const dataUrl = visionCanvas.toDataURL("image/jpeg", 0.82);
-  const base64 = dataUrl.split(",")[1] || "";
-  if (!base64) return;
-  visionPrevLuma = luma;
-  if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({
-      type: "video_frame",
-      mime_type: "image/jpeg",
-      data: base64,
-      captured_at_ms: Date.now(),
-      source: "screen",
-      width,
-      height,
-      signature: luma ? lumaSignature(luma) : "",
-    }));
-    visionSentCount += 1;
-    const kb = Math.round((base64.length * 3) / 4 / 1024);
-    const modeTag = visionAttachedToLlm ? "随提问送入 LLM" : "已缓存等待视觉 LLM";
-    updateVisionUi({
-      active: true,
-      statsText: `${width}×${height} · ~${kb}KB · 已发 ${visionSentCount} / 省 ${visionSkippedCount} 帧 · ${modeTag}`,
-      pillText: `屏幕共享 · ${visionSentCount} 帧`,
-    });
-  } else {
-    updateVisionUi({
-      active: true,
-      statsText: "预览已就绪 · 开始对话或用示例音频后自动传帧",
-      pillText: "屏幕预览就绪",
-    });
-  }
-}
-
-async function startScreenShare() {
-  if (!navigator.mediaDevices?.getDisplayMedia) {
-    setError("当前浏览器不支持屏幕共享（getDisplayMedia）。");
-    return;
-  }
-  setError();
-  try {
-    screenStream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 1, max: 2 } },
-      audio: false,
-    });
-    visionPrevLuma = undefined;
-    visionSentCount = 0;
-    visionSkippedCount = 0;
-    const [track] = screenStream.getVideoTracks();
-    track?.addEventListener("ended", () => stopScreenShare({ notify: true }));
-    if (elements.visionVideo) {
-      elements.visionVideo.srcObject = screenStream;
-      await elements.visionVideo.play().catch(() => {});
-    }
-    updateVisionUi({
-      active: true,
-      statsText: "等待首帧采样（说话 1fps / 静默 0.33fps，静止自动跳过）",
-      pillText: "屏幕共享中",
-    });
-    window.setTimeout(() => {
-      captureAndSendVisionFrame(true);
-      scheduleNextVisionTick();
-    }, 250);
-    if (elements.liveAssistant) elements.liveAssistant.textContent = "看到啦，只放在内存里看，不会保存哦。";
-    appendSafeEvent("event-start", "VISION", "已开启屏幕共享", "仅内存环形缓存，不落盘");
-  } catch (error) {
-    screenStream = undefined;
-    if (error && error.name !== "NotAllowedError") {
-      setError(error instanceof Error ? error.message : "无法开启屏幕共享");
-    }
-  }
-}
-
-function stopScreenShare({ notify = true } = {}) {
-  if (visionTimer) window.clearTimeout(visionTimer);
-  visionTimer = undefined;
-  const hadStream = Boolean(screenStream);
-  screenStream?.getTracks().forEach((track) => track.stop());
-  screenStream = undefined;
-  visionPrevLuma = undefined;
-  if (elements.visionVideo) elements.visionVideo.srcObject = null;
-  if (notify && hadStream && socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: "clear_vision" }));
-  }
-  updateVisionUi({ active: false, statsText: "", pillText: "视觉待机" });
-  if (hadStream) {
-    if (elements.liveAssistant) elements.liveAssistant.textContent = "好，不看屏幕了，缓存已清空。";
-    appendSafeEvent("event-backchannel", "VISION", "已停止屏幕共享", "服务端缓存帧已清空");
-  }
-}
-
-let screenHighlightTimer;
+const audioPlayer = createAudioPlayer({
+  getContext: () => audioCapture.getContext(),
+  isConnected: () => socket?.readyState === WebSocket.OPEN,
+  sendJson: (payload) => socket?.send(JSON.stringify(payload)),
+  isTurnLlmFinal: () => turnLlmFinal,
+  onAudioScheduled: () => { turnHasAudio = true; },
+  onSpeaking: () => {
+    elements.ttsStatus.textContent = "正在播放";
+    setVoiceState("speaking", `${activePersona.name} 正在说`);
+  },
+  onSynthesizingNext: () => {
+    elements.ttsStatus.textContent = "正在合成下一句";
+  },
+  onCompleted: () => markPlaybackCompleted(),
+});
 
 function timeAwareGreeting(persona) {
   if (!persona || persona.id !== "nova") return persona?.greeting || "我在这里，随时可以开始。";
@@ -458,53 +256,23 @@ function timeAwareGreeting(persona) {
   return "夜深了，我是小O。早点休息，有急事的话我陪你快速搞定。";
 }
 
-function showScreenHighlight(xNorm, yNorm, label) {
-  const ring = elements.visionHighlightRing;
-  if (ring) {
-    const cx = Math.max(0, Math.min(100, Number(xNorm) / 10));
-    const cy = Math.max(0, Math.min(100, Number(yNorm) / 10));
-    ring.style.left = `${cx}%`;
-    ring.style.top = `${cy}%`;
-    ring.title = label || "";
-    ring.hidden = false;
-    if (screenHighlightTimer) window.clearTimeout(screenHighlightTimer);
-    screenHighlightTimer = window.setTimeout(() => { ring.hidden = true; }, 6000);
-  }
-  if (elements.liveAssistant && label) {
-    elements.liveAssistant.textContent = `在这儿呢，帮你圈出「${label}」啦。`;
-  }
-  appendSafeEvent("event-start", "GUIDE", label ? `已定位：${label}` : "已定位屏幕目标", `(${xNorm}, ${yNorm})`);
-}
-
 async function sendTextTurn(rawText) {
   const text = String(rawText || "").trim();
   if (!text) return;
   setError();
   try {
-    if (!context || context.state === "closed") context = new AudioContext();
-    if (context.state !== "running") await context.resume().catch(() => {});
+    await audioCapture.ensureContext();
     if (socket?.readyState !== WebSocket.OPEN) {
-      fileSessionActive = true;
+      audioCapture.setFileSessionActive(true);
       await connectSession(16000);
     }
-    if (screenStream) captureAndSendVisionFrame(true);
+    if (vision.isSharing()) vision.captureNow(true);
     socket.send(JSON.stringify({ type: "text_turn", text }));
     if (elements.textTurnInput) elements.textTurnInput.value = "";
     setVoiceState("thinking", "正在思考");
   } catch (error) {
     setError(error instanceof Error ? error.message : "发送文字问题失败");
   }
-}
-
-function sendVisionDetail(detail) {
-  if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: "set_vision_detail", detail }));
-  }
-}
-
-function toggleScreenShare() {
-  if (screenStream) stopScreenShare({ notify: true });
-  else void startScreenShare();
 }
 
 function applyModeUi(mode, nextSrc, nextDst) {
@@ -541,7 +309,7 @@ function sendSetMode(mode) {
 }
 
 function sendManualInterrupt() {
-  cancelAllPlayback();
+  audioPlayer.cancelAll();
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: "interrupt" }));
   }
@@ -628,6 +396,7 @@ function setConnection(label, live = false) {
 
 function setVoiceState(state, label) {
   document.body.dataset.voiceState = state;
+  window.__ovaStage?.setVoiceState(state, label);
   elements.stateKicker.textContent = label;
 }
 
@@ -669,6 +438,10 @@ function selectPersona(personaId) {
   const found = personas.find((item) => item.id === personaId);
   if (!found) return;
   updatePersonaUi(found, { resetGreeting: true });
+  const suggestedStage = window.__ovaStage?.onPersonaSelected(found.id);
+  if (suggestedStage) {
+    applyUiTheme(suggestedStage, { persist: false, manual: false });
+  }
   if (found.default_mode) {
     sendSetMode(found.default_mode);
   }
@@ -677,11 +450,7 @@ function selectPersona(personaId) {
   }
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: "set_persona", persona: found.id }));
-    elements.events.querySelector(".empty-event")?.remove();
-    const item = document.createElement("li");
-    item.className = "event-start";
-    item.innerHTML = `<time>PERSONA</time><strong>已切换人设 · ${found.name}</strong><span>${found.role} · speaker=${found.tts_speaker}</span>`;
-    elements.events.prepend(item);
+    appendSafeEvent("event-start", "PERSONA", `已切换人设 · ${found.name}`, `${found.role} · speaker=${found.tts_speaker}`);
   }
 }
 
@@ -700,14 +469,18 @@ async function loadPersonas() {
     if (!Array.isArray(payload.personas) || payload.personas.length === 0) return;
     personas = payload.personas;
     if (elements.personaBar) {
-      elements.personaBar.innerHTML = "";
+      elements.personaBar.replaceChildren();
       personas.forEach((persona) => {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "persona-chip";
         button.role = "tab";
         button.dataset.personaId = persona.id;
-        button.innerHTML = `<strong>${persona.name}</strong><span>${persona.role}</span>`;
+        const strong = document.createElement("strong");
+        strong.textContent = persona.name;
+        const span = document.createElement("span");
+        span.textContent = persona.role;
+        button.append(strong, span);
         elements.personaBar.append(button);
       });
       bindPersonaButtons();
@@ -730,57 +503,63 @@ function resetMetrics() {
 
 function refreshInputControls() {
   const connected = socket?.readyState === WebSocket.OPEN;
-  const canInject = fileSessionActive && connected && !audioPumping && !stopping;
-  elements.start.disabled = Boolean(stream || fileSessionActive || connected);
+  const fileActive = audioCapture.isFileSessionActive();
+  const canInject = fileActive && connected && !audioCapture.isPumping() && !stopping;
+  elements.start.disabled = Boolean(audioCapture.isMicActive() || fileActive || connected);
   elements.sample.disabled = connected ? !canInject : false;
   elements.audioInput.disabled = connected ? !canInject : false;
   elements.stop.disabled = !connected || stopping;
   if (elements.interrupt) elements.interrupt.disabled = !connected || stopping;
 }
 
-function clearPlaybackFinishTimer() {
-  if (playbackFinishTimer !== null) {
-    window.clearTimeout(playbackFinishTimer);
-    playbackFinishTimer = null;
-  }
-}
-
 function markPlaybackCompleted() {
-  clearPlaybackFinishTimer();
+  audioPlayer.clearFinishTimer();
   elements.ttsStatus.textContent = "播放完成";
   setVoiceState("listening", "继续听你说");
   if (elements.conversationTitle && socket?.readyState === WebSocket.OPEN) {
     elements.conversationTitle.textContent = `正在和 ${activePersona.name} 对话`;
   }
   if (!demoMode && socket?.readyState === WebSocket.OPEN) {
-    elements.inputMode.textContent = fileSessionActive
+    elements.inputMode.textContent = audioCapture.isFileSessionActive()
       ? "本轮回答已完成 · 点击“用示例音频测试”继续追问，或点击“结束”关闭会话"
       : "麦克风持续监听中 · 可随时继续提问或打断";
   }
 }
 
-function schedulePlaybackCompletionCheck(delayMs = 420) {
-  clearPlaybackFinishTimer();
-  playbackFinishTimer = window.setTimeout(() => {
-    playbackFinishTimer = null;
-    if (playbackSources.size === 0 && turnLlmFinal) {
-      markPlaybackCompleted();
-    }
-  }, delayMs);
-}
+let waveformCtx = null;
+let waveformRaf = 0;
+let accentPalette = null;
 
 function activeAccentColor() {
-  const styles = getComputedStyle(document.documentElement);
-  const state = document.body.dataset.voiceState;
-  if (state === "speaking") return styles.getPropertyValue("--signal").trim() || "#e5481a";
-  if (state === "thinking") return styles.getPropertyValue("--trace-think").trim() || "#fbbf24";
-  if (state === "listening") return styles.getPropertyValue("--trace-listen").trim() || "#34d399";
-  return styles.getPropertyValue("--trace-idle").trim() || "#e4e4e7";
+  if (!accentPalette) {
+    const s = getComputedStyle(document.documentElement);
+    accentPalette = {
+      speaking: s.getPropertyValue("--signal").trim() || "#e5481a",
+      thinking: s.getPropertyValue("--trace-think").trim() || "#fbbf24",
+      listening: s.getPropertyValue("--trace-listen").trim() || "#34d399",
+      idle: s.getPropertyValue("--trace-idle").trim() || "#e4e4e7",
+    };
+  }
+  return accentPalette[document.body.dataset.voiceState] || accentPalette.idle;
+}
+
+function shouldRunWaveform() {
+  return !document.hidden && document.body.dataset.uiTheme === "studio" && Boolean(elements.canvas);
+}
+
+function ensureWaveformLoop() {
+  if (shouldRunWaveform() && !waveformRaf) {
+    waveformRaf = requestAnimationFrame(drawWaveform);
+  } else if (!shouldRunWaveform() && waveformRaf) {
+    cancelAnimationFrame(waveformRaf);
+    waveformRaf = 0;
+  }
 }
 
 function drawWaveform() {
+  waveformRaf = 0;
+  if (!shouldRunWaveform()) return;
   const canvas = elements.canvas;
-  if (!canvas) return;
   const ratio = window.devicePixelRatio || 1;
   const width = Math.floor(canvas.clientWidth * ratio);
   const height = Math.floor(canvas.clientHeight * ratio);
@@ -788,11 +567,12 @@ function drawWaveform() {
     canvas.width = width;
     canvas.height = height;
   }
-  const drawing = canvas.getContext("2d");
-  if (!drawing || width === 0 || height === 0) {
-    requestAnimationFrame(drawWaveform);
+  if (!waveformCtx) waveformCtx = canvas.getContext("2d");
+  if (!waveformCtx || width === 0 || height === 0) {
+    waveformRaf = requestAnimationFrame(drawWaveform);
     return;
   }
+  const drawing = waveformCtx;
   drawing.clearRect(0, 0, width, height);
 
   let energyPeak = 0;
@@ -823,7 +603,7 @@ function drawWaveform() {
   drawing.stroke();
   drawing.shadowBlur = 0;
 
-  requestAnimationFrame(drawWaveform);
+  waveformRaf = requestAnimationFrame(drawWaveform);
 }
 
 function consumePcm(buffer) {
@@ -843,405 +623,44 @@ function consumePcm(buffer) {
 }
 
 function addEvent(message) {
-  elements.events.querySelector(".empty-event")?.remove();
-  const item = document.createElement("li");
-  item.className = message.event === "speech_end" ? "event-end" : "event-start";
-  const seconds = (message.at_ms / 1000).toFixed(2);
+  const cls = message.event === "speech_end" ? "event-end" : "event-start";
   const label = message.event === "speech_start" ? "检测到说话" : "检测到停顿";
-  item.innerHTML = `<time>${seconds}s</time><strong>${label}</strong><span>p=${message.probability.toFixed(3)} · ${message.energy_dbfs.toFixed(1)} dBFS</span>`;
-  elements.events.prepend(item);
+  appendSafeEvent(
+    cls,
+    `${(message.at_ms / 1000).toFixed(2)}s`,
+    label,
+    `p=${message.probability.toFixed(3)} · ${message.energy_dbfs.toFixed(1)} dBFS`,
+  );
   if (elements.noiseFloor && Number.isFinite(message.noise_floor_dbfs)) {
     elements.noiseFloor.textContent = `${message.noise_floor_dbfs.toFixed(1)} dBFS`;
   }
-  setVoiceState(message.event === "speech_start" ? "listening" : "thinking", message.event === "speech_start" ? "正在听你说" : "正在理解");
+  setVoiceState(
+    message.event === "speech_start" ? "listening" : "thinking",
+    message.event === "speech_start" ? "正在听你说" : "正在理解",
+  );
 }
 
-function cancelPlayback(turnId) {
-  clearPlaybackFinishTimer();
-  const sources = playbackSources.get(turnId) || new Set();
-  playbackSources.delete(turnId);
-  playbackNextTime.delete(turnId);
-  const timers = playbackStartTimers.get(turnId) || new Map();
-  playbackStartTimers.delete(turnId);
-  for (const timer of timers.values()) window.clearTimeout(timer);
-  for (const source of sources) {
-    try { source.stop(); } catch (_) { /* already stopped */ }
-  }
+function appendHistoryLine(listEl, stamp, text) {
+  const paragraph = document.createElement("p");
+  const timestamp = document.createElement("small");
+  timestamp.textContent = stamp;
+  paragraph.append(timestamp, document.createTextNode(text));
+  listEl.prepend(paragraph);
+  if (elements.conversationHistory) elements.conversationHistory.open = true;
 }
 
-function cancelAllPlayback() {
-  for (const turnId of playbackSources.keys()) cancelPlayback(turnId);
+function formatLatencyMs(value) {
+  if (!Number.isFinite(value)) return "—";
+  if (value < 1) return `${value.toFixed(3)} ms`;
+  if (value < 10) return `${value.toFixed(1)} ms`;
+  return `${Math.round(value)} ms`;
 }
 
-function scheduleAudio(message) {
-  if (!context || context.state === "closed") return;
-  turnHasAudio = true;
-  clearPlaybackFinishTimer();
-  const binary = atob(message.payload);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  const view = new DataView(bytes.buffer);
-  const sampleCount = bytes.byteLength / message.sample_width;
-  const frameCount = sampleCount / message.channels;
-  const buffer = context.createBuffer(message.channels, frameCount, message.sample_rate);
-  for (let channel = 0; channel < message.channels; channel += 1) {
-    const output = buffer.getChannelData(channel);
-    for (let frame = 0; frame < frameCount; frame += 1) {
-      output[frame] = view.getInt16((frame * message.channels + channel) * 2, true) / 32768;
-    }
-  }
-  const source = context.createBufferSource();
-  source.buffer = buffer;
-  source.connect(context.destination);
-  const sources = playbackSources.get(message.turn_id) || new Set();
-  sources.add(source);
-  playbackSources.set(message.turn_id, sources);
-  const startAt = Math.max(context.currentTime + 0.02, playbackNextTime.get(message.turn_id) || 0);
-  playbackNextTime.set(message.turn_id, startAt + buffer.duration);
-  const timers = playbackStartTimers.get(message.turn_id) || new Map();
-  const timer = window.setTimeout(() => {
-    timers.delete(message.frame_id);
-    if (socket?.readyState === WebSocket.OPEN && playbackSources.get(message.turn_id)?.has(source)) {
-      socket.send(JSON.stringify({ type: "playback_started", turn_id: message.turn_id, frame_id: message.frame_id }));
-    }
-  }, Math.max(0, (startAt - context.currentTime) * 1000));
-  timers.set(message.frame_id, timer);
-  playbackStartTimers.set(message.turn_id, timers);
-  elements.ttsStatus.textContent = "正在播放";
-  setVoiceState("speaking", `${activePersona.name} 正在说`);
-  source.addEventListener("ended", () => {
-    const active = playbackSources.get(message.turn_id);
-    if (!active?.has(source)) return;
-    active.delete(source);
-    const activeTimers = playbackStartTimers.get(message.turn_id);
-    if (activeTimers?.has(message.frame_id)) {
-      window.clearTimeout(activeTimers.get(message.frame_id));
-      activeTimers.delete(message.frame_id);
-    }
-    if (active.size === 0) {
-      playbackSources.delete(message.turn_id);
-      playbackNextTime.delete(message.turn_id);
-      playbackStartTimers.delete(message.turn_id);
-      if (turnLlmFinal) {
-        schedulePlaybackCompletionCheck(420);
-      } else {
-        elements.ttsStatus.textContent = "正在合成下一句";
-      }
-    }
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "playback_ack", turn_id: message.turn_id, frame_id: message.frame_id }));
-    }
-  });
-  source.start(startAt);
-}
-
-function handleServerMessage(message) {
-  if (message.type === "ready") {
-    if (message.protocol_version !== BROWSER_PROTOCOL_VERSION) {
-      setError(`协议版本不兼容：浏览器需要 v${BROWSER_PROTOCOL_VERSION}。`);
-      socket?.close(1002, "protocol version mismatch");
-      return;
-    }
-    setConnection("正在监听", true);
-    if (elements.conversationTitle) {
-      elements.conversationTitle.textContent = `正在和 ${activePersona.name} 对话`;
-    }
-    elements.sampleRate.textContent = `${message.input.sample_rate.toLocaleString()} Hz`;
-    if (elements.orbTag) {
-      elements.orbTag.textContent = `采集 ${Math.round(message.input.sample_rate / 1000)} kHz → 16 kHz 推理`;
-    }
-    refreshInputControls();
-    elements.asrStatus.textContent = message.asr.enabled ? "ASR 在线" : "ASR 未启用";
-    elements.asrStatus.classList.toggle("enabled", message.asr.enabled);
-    elements.liveTranscript.textContent = message.asr.enabled
-      ? "请开始说话…"
-      : "使用 --asr-model-dir 启动服务后可查看实时转写。";
-    elements.llmStatus.textContent = message.llm.enabled ? "LLM 在线" : "LLM 未启用";
-    elements.llmStatus.classList.toggle("enabled", message.llm.enabled);
-    elements.ttsStatus.textContent = message.tts.enabled ? "TTS 在线" : "TTS 未启用";
-    elements.ttsStatus.classList.toggle("enabled", message.tts.enabled);
-    updateCapabilityStatuses({
-      knowledge: message.knowledge ? Boolean(message.knowledge.enabled) : undefined,
-      memory: message.memory ? Boolean(message.memory.enabled) : undefined,
-      tools: Array.isArray(message.tools) ? message.tools : undefined,
-      vadProfile: typeof message.vad_profile === "string" ? message.vad_profile : undefined,
-      mode: typeof message.mode === "string" ? message.mode : undefined,
-    });
-    elements.liveAssistant.textContent = message.llm.enabled
-      ? timeAwareGreeting(activePersona)
-      : "使用 --llm 启动服务后，回答会逐字出现在这里。";
-    if (capture && mute) capture.connect(mute).connect(context.destination);
-  } else if (message.type === "persona_updated" && message.persona) {
-    updatePersonaUi(message.persona, { resetGreeting: true });
-  } else if (message.type === "mode_updated") {
-    applyModeUi(message.mode, message.source_lang, message.target_lang);
-  } else if (message.type === "translation") {
-    if (activeMode !== "interpreter") applyModeUi("interpreter", message.source_lang, message.target_lang);
-    const isPre = Boolean(message.is_pre_translation);
-    const latency = Number.isFinite(message.latency_ms) ? `${Math.round(message.latency_ms)} ms` : "";
-    if (elements.liveTranslation) elements.liveTranslation.textContent = message.translated_text || "—";
-    if (elements.translationBadge) {
-      elements.translationBadge.textContent = isPre ? `预译中 ${latency}`.trim() : `已定稿 ${latency}`.trim();
-      elements.translationBadge.classList.toggle("is-pre", isPre);
-      elements.translationBadge.classList.toggle("is-final", !isPre);
-    }
-    appendSafeEvent(
-      isPre ? "event-backchannel" : "event-tool",
-      `UTT ${message.utterance_id}`,
-      isPre ? `预翻译 · ${message.target_lang}` : `定稿译文 · ${message.target_lang}`,
-      `${message.translated_text} (${latency || "cache"})`,
-    );
-  } else if (message.type === "level") {
-    elements.probability.textContent = message.probability.toFixed(3);
-    elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
-    elements.vadState.textContent = message.state;
-    elements.energy.textContent = `${message.energy_dbfs.toFixed(1)} dBFS`;
-  } else if (message.type === "vad_event") {
-    addEvent(message);
-    if (message.event === "speech_start" && screenStream) captureAndSendVisionFrame(true);
-  } else if (message.type === "screen_highlight") {
-    showScreenHighlight(message.x, message.y, message.label || "");
-  } else if (message.type === "vision_status") {
-    visionAttachedToLlm = Boolean(message.attached_to_llm);
-    if (elements.visionStatus) {
-      elements.visionStatus.textContent = message.sharing
-        ? `屏幕共享 · ${message.buffered_frames} 帧缓存`
-        : "视觉待机";
-      elements.visionStatus.classList.toggle("enabled", Boolean(message.sharing));
-    }
-    if (elements.visionBar && message.sharing) {
-      const kb = Math.round((Number(message.last_frame_bytes) || 0) / 1024);
-      const modeTag = visionAttachedToLlm ? "随提问送入 LLM" : "已缓存等待视觉 LLM";
-      elements.visionBar.hidden = false;
-      if (elements.visionStats) {
-        elements.visionStats.textContent = `缓存 ${message.buffered_frames} 帧 · ~${kb}KB · 已收 ${message.accepted_frames} / 去重 ${message.deduped_frames} · ${modeTag}`;
-      }
-    }
-  } else if (message.type === "transcript") {
-    if (message.is_final) {
-      turnLlmFinal = false;
-      turnHasAudio = false;
-      clearPlaybackFinishTimer();
-      const paragraph = document.createElement("p");
-      const timestamp = document.createElement("small");
-      timestamp.textContent = `${(message.at_ms / 1000).toFixed(2)}s`;
-      paragraph.append(timestamp, document.createTextNode(message.text || "（未识别到文字）"));
-      elements.transcriptList.prepend(paragraph);
-      elements.liveTranscript.textContent = message.text || "（未识别到文字）";
-      if (elements.conversationHistory) elements.conversationHistory.open = true;
-      setVoiceState("thinking", "正在理解");
-    } else {
-      elements.liveTranscript.textContent = message.text;
-    }
-  } else if (message.type === "assistant") {
-    turnLlmFinal = Boolean(message.is_final);
-    if (activeToolCalls.size > 0 && message.delta && !message.is_final) {
-      const latest = Array.from(activeToolCalls.values()).pop();
-      if (latest) {
-        setToolCard({
-          state: "running",
-          title: `正在调用 ${latest.name}`,
-          detail: latest.argsSummary,
-          filler: clipText(message.delta, 80),
-        });
-      }
-    }
-    elements.llmStatus.textContent = message.is_final ? "回答完成" : message.text ? "正在回答" : "正在思考";
-    elements.liveAssistant.textContent = message.text || "正在生成第一段文字…";
-    if (turnHasAudio || playbackSources.size > 0) {
-      setVoiceState("speaking", `${activePersona.name} 正在说`);
-    } else {
-      setVoiceState(message.text ? "speaking" : "thinking", message.text ? `${activePersona.name} 正在回答` : "正在思考");
-    }
-    if (message.is_final) {
-      const paragraph = document.createElement("p");
-      const timestamp = document.createElement("small");
-      timestamp.textContent = `TURN ${message.turn_id}`;
-      paragraph.append(timestamp, document.createTextNode(message.text || "（模型未返回文字）"));
-      elements.assistantList.prepend(paragraph);
-      elements.liveAssistant.textContent = message.text || "（模型未返回文字）";
-      if (elements.conversationHistory) elements.conversationHistory.open = true;
-      if (playbackSources.size === 0) {
-        if (elements.ttsStatus.classList.contains("enabled")) {
-          if (turnHasAudio || !message.text) {
-            schedulePlaybackCompletionCheck(420);
-          } else {
-            elements.ttsStatus.textContent = "正在合成首帧";
-            setVoiceState("thinking", `${activePersona.name} 正在合成语音`);
-            schedulePlaybackCompletionCheck(15000);
-          }
-        } else {
-          setVoiceState("listening", "继续听你说");
-        }
-      }
-    }
-  } else if (message.type === "assistant_cancelled") {
-    turnLlmFinal = true;
-    turnHasAudio = false;
-    cancelPlayback(message.turn_id);
-    if (activeToolCalls.size > 0) {
-      const names = Array.from(activeToolCalls.values()).map((entry) => entry.name).join(", ");
-      activeToolCalls.clear();
-      setToolCard({
-        state: "cancelled",
-        title: `工具调用已取消`,
-        detail: `因用户打断中止：${names}`,
-      });
-    }
-    bargeInTotal += 1;
-    if (elements.bargeInCount) {
-      elements.bargeInCount.textContent = `打断 ${bargeInTotal} 次`;
-      elements.bargeInCount.classList.add("active");
-    }
-    if (elements.heroBargeIn) {
-      elements.heroBargeIn.textContent = `${bargeInTotal} 次`;
-    }
-    elements.events.querySelector(".empty-event")?.remove();
-    const item = document.createElement("li");
-    item.className = "event-bargein";
-    item.innerHTML = `<time>TURN ${message.turn_id}</time><strong>用户打断 (Barge-in)</strong><span>已取消当前生成与播放</span>`;
-    elements.events.prepend(item);
-    elements.llmStatus.textContent = "已被新语音打断";
-    if (elements.ttsStatus.classList.contains("enabled")) elements.ttsStatus.textContent = "播放已打断";
-    elements.liveAssistant.textContent = "收到，你说，我听着呢。";
-    setVoiceState("listening", "你说，我听着呢");
-  } else if (message.type === "turn_decision") {
-    elements.events.querySelector(".empty-event")?.remove();
-    const item = document.createElement("li");
-    const isInterrupt = message.action === "interrupt";
-    const isBackchannel = message.action === "backchannel" || message.action === "ignore_echo";
-    item.className = isInterrupt ? "event-bargein" : isBackchannel ? "event-backchannel" : "event-start";
-    const turnLabel = message.turn_id != null ? `TURN ${message.turn_id}` : `${(message.decided_at_ms / 1000).toFixed(2)}s`;
-    const actionLabel = TURN_ACTION_LABELS[message.action] || message.action;
-    item.innerHTML = `<time>${turnLabel}</time><strong>Smart Turn · ${actionLabel}</strong><span>${message.reason} · ${message.engine}</span>`;
-    elements.events.prepend(item);
-
-    if (elements.heroTurnDecision) elements.heroTurnDecision.textContent = actionLabel;
-    if (elements.heroTurnReason) elements.heroTurnReason.textContent = `${message.reason} · ${message.engine}`;
-    if (elements.smartTurnText) elements.smartTurnText.textContent = `Smart Turn · ${actionLabel}`;
-    if (elements.smartTurnBadge) {
-      elements.smartTurnBadge.classList.toggle("decision-bargein", isInterrupt);
-      elements.smartTurnBadge.classList.toggle("decision-backchannel", isBackchannel);
-    }
-  } else if (message.type === "tool_call") {
-    const argsSummary = clipText(JSON.stringify(message.arguments || {}), 160);
-    activeToolCalls.set(message.call_id, { name: message.name, argsSummary });
-    setToolCard({
-      state: "running",
-      title: `正在调用 ${message.name}`,
-      detail: argsSummary,
-    });
-    appendSafeEvent("event-tool", `TURN ${message.turn_id}`, `工具调用 · ${message.name}`, argsSummary);
-  } else if (message.type === "tool_result") {
-    activeToolCalls.delete(message.call_id);
-    const outSummary = clipText(message.output || "", 160);
-    const isErr = Boolean(message.is_error);
-    setToolCard({
-      state: isErr ? "error" : "done",
-      title: `${message.name} ${isErr ? "执行失败" : "返回结果"}`,
-      detail: outSummary || "（空返回）",
-    });
-    appendSafeEvent(
-      isErr ? "event-bargein" : "event-tool-done",
-      `TURN ${message.turn_id}`,
-      `工具${isErr ? "失败" : "返回"} · ${message.name}`,
-      outSummary || "（空返回）",
-    );
-  } else if (message.type === "audio_frame") {
-    scheduleAudio(message);
-  } else if (message.type === "playback_state") {
-    const sentSec = (message.sent_ms / 1000).toFixed(2);
-    const playedSec = (message.played_ms / 1000).toFixed(2);
-    elements.sentAudio.textContent = `${sentSec} s`;
-    elements.playedAudio.textContent = `${playedSec} s`;
-    elements.playedText.textContent = message.played_text || "—";
-    if (elements.heroPlayout) elements.heroPlayout.textContent = `${playedSec} / ${sentSec} s`;
-    if (elements.playoutFill) {
-      const pct = message.sent_ms > 0 ? Math.min(100, Math.round((message.played_ms / message.sent_ms) * 100)) : 0;
-      elements.playoutFill.style.width = `${pct}%`;
-    }
-  } else if (message.type === "latency") {
-    const duration = message.durations_ms;
-    const format = (value) => {
-      if (!Number.isFinite(value)) return "—";
-      if (value < 1) return `${value.toFixed(3)} ms`;
-      if (value < 10) return `${value.toFixed(1)} ms`;
-      return `${Math.round(value)} ms`;
-    };
-    const asrMs = Number.isFinite(duration.asr_finalize_ms) ? Math.max(0, duration.asr_finalize_ms) : 0;
-    const llmMs = Number.isFinite(duration.llm_ttft_ms) ? Math.max(0, duration.llm_ttft_ms) : 0;
-    const hasSentence = Number.isFinite(duration.llm_first_sentence_ms) && Number.isFinite(duration.llm_ttft_ms);
-    const sentenceDelta = hasSentence
-      ? Math.max(0, duration.llm_first_sentence_ms - duration.llm_ttft_ms)
-      : 0;
-    const ttsMs = Number.isFinite(duration.tts_first_audio_ms) ? Math.max(0, duration.tts_first_audio_ms) : 0;
-    const playDelta =
-      Number.isFinite(duration.playback_start_ms) && Number.isFinite(duration.server_first_audio_ms)
-        ? Math.max(0, duration.playback_start_ms - duration.server_first_audio_ms)
-        : 0;
-
-    elements.asrLatency.textContent = format(duration.asr_finalize_ms);
-    elements.llmLatency.textContent = format(duration.llm_ttft_ms);
-    if (elements.sentenceLatency) {
-      elements.sentenceLatency.textContent = hasSentence ? format(sentenceDelta) : "—";
-    }
-    elements.ttsLatency.textContent = format(duration.tts_first_audio_ms);
-    elements.playbackLatency.textContent = format(
-      Number.isFinite(duration.playback_start_ms) ? playDelta : duration.playback_start_ms
-    );
-
-    const vals = [asrMs, llmMs, sentenceDelta, ttsMs, playDelta];
-    const stageSum = vals.reduce((acc, v) => acc + v, 0);
-    const outputLatencyMs =
-      context && Number.isFinite(context.outputLatency) && context.outputLatency > 0
-        ? context.outputLatency * 1000
-        : 0;
-    const rawE2eTotal = Number.isFinite(duration.playback_start_ms)
-      ? duration.playback_start_ms
-      : Number.isFinite(duration.server_first_audio_ms)
-        ? duration.server_first_audio_ms
-        : stageSum;
-    const e2eTotal = rawE2eTotal > 0 ? rawE2eTotal + outputLatencyMs : 0;
-    if (elements.outputLatency) {
-      elements.outputLatency.textContent = outputLatencyMs > 0 ? format(outputLatencyMs) : "0 ms";
-    }
-    if (e2eTotal > 0 && !message.interrupted) {
-      latencyHistory.push(e2eTotal);
-      const p50 = computePercentile(latencyHistory, 0.5);
-      const p95 = computePercentile(latencyHistory, 0.95);
-      if (elements.sessionPercentiles && p50 !== null && p95 !== null) {
-        elements.sessionPercentiles.textContent = `${format(p50)} / ${format(p95)}`;
-      }
-      if (elements.turnCountMetric) {
-        elements.turnCountMetric.textContent = String(latencyHistory.length);
-      }
-    }
-    if (elements.latencyTotal) {
-      elements.latencyTotal.textContent = e2eTotal > 0 ? `总计 ${format(e2eTotal)}` : "—";
-    }
-    if (elements.heroLatency && e2eTotal > 0) {
-      elements.heroLatency.textContent = format(e2eTotal);
-    }
-    const segs = [elements.segAsr, elements.segLlm, elements.segSentence, elements.segTts, elements.segPlay];
-    let offset = 0;
-    segs.forEach((seg, idx) => {
-      if (!seg) return;
-      const w = stageSum > 0 ? (vals[idx] / stageSum) * 100 : 0;
-      seg.setAttribute("x", offset.toFixed(2));
-      seg.setAttribute("width", w.toFixed(2));
-      offset += w;
-    });
-  } else if (message.type === "stopped") {
-    elements.duration.textContent = `${(message.audio_duration_ms / 1000).toFixed(2)} s`;
-    cleanup("已停止");
-  } else if (message.type === "error") {
-    setError(message.message);
-    if (message.stage === "llm") elements.llmStatus.textContent = "LLM 错误";
-  }
-}
+let handleServerMessage = () => {};
 
 function connectSession(sampleRate) {
   return new Promise((resolve, reject) => {
+    let settled = false;
     const protocol = location.protocol === "https:" ? "wss" : "ws";
     socket = new WebSocket(`${protocol}://${location.host}/ws/vad`);
     socket.addEventListener("open", () => {
@@ -1257,156 +676,102 @@ function connectSession(sampleRate) {
     socket.addEventListener("message", (event) => {
       const message = JSON.parse(event.data);
       handleServerMessage(message);
-      if (message.type === "ready") {
-        if (screenStream) captureAndSendVisionFrame(true);
+      if (message.type === "ready" && !settled) {
+        settled = true;
+        if (vision.isSharing()) vision.captureNow(true);
         resolve();
       }
     });
     socket.addEventListener("close", () => {
-      if (!stopping && (stream || context)) cleanup("连接已断开");
+      if (!settled) {
+        settled = true;
+        reject(new Error("本地语音服务在就绪前关闭了连接。"));
+      }
+      if (!stopping && audioCapture.hasActiveContext()) cleanup("连接已断开");
     });
     socket.addEventListener("error", () => {
       const error = new Error("无法连接本地语音服务。请确认服务仍在运行。");
       setError(error.message);
-      reject(error);
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
     });
   });
 }
 
-async function startListening() {
-  setError();
-  resetMetrics();
-  setConnection("请求麦克风权限");
-  setVoiceState("listening", "等待麦克风");
-  elements.inputMode.textContent = demoMode
-    ? "Mock 麦克风输入 · 仅验证交互链路，不代表真实识别效果"
-    : "麦克风模式 · 不保存原始音频";
-  elements.start.disabled = true;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-    context = new AudioContext();
-    await context.audioWorklet.addModule("/assets/audio-worklet.js");
-    await context.resume();
-    const source = context.createMediaStreamSource(stream);
-    capture = new AudioWorkletNode(context, "pcm-capture");
-    mute = context.createGain();
-    mute.gain.value = 0;
-    capture.port.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) consumePcm(event.data);
-      else if (event.data?.type === "stopped" && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "stop" }));
-    };
-    source.connect(capture);
-    await connectSession(context.sampleRate);
-  } catch (error) {
-    cleanup("未连接");
-    setError(error instanceof Error ? error.message : "无法启动麦克风");
-  }
-}
+const audioCapture = createAudioCapture({
+  elements,
+  onPcm: consumePcm,
+  onWorkletStopped: () => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "stop" }));
+  },
+  isSocketOpen: () => socket?.readyState === WebSocket.OPEN,
+  connectSession,
+  isDemoMode: () => demoMode,
+  resetMetrics,
+  refreshInputControls,
+  setConnection,
+  setVoiceState,
+  setError,
+  cleanup,
+});
 
-function monoSamples(audioBuffer) {
-  const output = new Float32Array(audioBuffer.length);
-  for (let channel = 0; channel < audioBuffer.numberOfChannels; channel += 1) {
-    const source = audioBuffer.getChannelData(channel);
-    for (let index = 0; index < source.length; index += 1) output[index] += source[index] / audioBuffer.numberOfChannels;
-  }
-  return output;
-}
-
-async function pumpAudio(samples, sampleRate, generation) {
-  const frameLength = Math.max(1, Math.round(sampleRate * 0.032));
-  const silenceFrames = Math.ceil(0.8 / 0.032);
-  for (let offset = 0; offset < samples.length + frameLength * silenceFrames; offset += frameLength) {
-    if (generation !== inputGeneration || socket?.readyState !== WebSocket.OPEN) {
-      audioPumping = false;
-      refreshInputControls();
-      return;
-    }
-    const pcm = new Int16Array(frameLength);
-    for (let index = 0; index < frameLength; index += 1) {
-      const sample = samples[offset + index] || 0;
-      pcm[index] = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
-    }
-    consumePcm(pcm.buffer);
-    await new Promise((resolve) => window.setTimeout(resolve, 32));
-  }
-  elements.inputMode.textContent = "测试音频已送入 · 等待本地回答";
-  setVoiceState("thinking", "正在理解测试音频");
-  audioPumping = false;
-  refreshInputControls();
-}
-
-async function startAudioTest(file, label) {
-  if (audioPumping) {
-    setError("上一段测试音频仍在输入，请稍后再试。");
-    return;
-  }
-  setError();
-  if (!fileSessionActive) resetMetrics();
-  setConnection(fileSessionActive ? "继续输入音频" : "正在读取音频", fileSessionActive);
-  setVoiceState("thinking", "准备测试音频");
-  elements.inputMode.textContent = `${label} · 真实 4 模型推理验证`;
-  audioPumping = true;
-  refreshInputControls();
-  try {
-    if (file.size > 20 * 1024 * 1024) throw new Error("请选择 20 MB 以内的音频文件。");
-    if (!context || context.state === "closed") context = new AudioContext();
-    if (context.state !== "running") await context.resume();
-    const decoded = await context.decodeAudioData(await file.arrayBuffer());
-    if (decoded.duration > 60) throw new Error("请选择 60 秒以内的音频文件。");
-    const generation = ++inputGeneration;
-    if (socket?.readyState !== WebSocket.OPEN) {
-      fileSessionActive = true;
-      await connectSession(decoded.sampleRate);
-    }
-    void pumpAudio(monoSamples(decoded), decoded.sampleRate, generation);
-  } catch (error) {
-    audioPumping = false;
-    if (!socket || socket.readyState !== WebSocket.OPEN) await cleanup("准备就绪");
-    else refreshInputControls();
-    setError(error instanceof Error ? error.message : "无法读取这段音频");
-  }
-}
-
-async function playSample() {
-  try {
-    const response = await fetch("/assets/sample-question.wav");
-    if (!response.ok) throw new Error("示例音频暂不可用。");
-    const blob = await response.blob();
-    await startAudioTest(new File([blob], "sample-question.wav", { type: "audio/wav" }), "内置示例问题");
-  } catch (error) {
-    setError(error instanceof Error ? error.message : "示例音频暂不可用。");
-  }
-}
+handleServerMessage = createServerHandlers({
+  protocolVersion: BROWSER_PROTOCOL_VERSION,
+  turnActionLabels: TURN_ACTION_LABELS,
+  elements,
+  audioCapture,
+  audioPlayer,
+  vision,
+  getSocket: () => socket,
+  getActivePersona: () => activePersona,
+  getActiveMode: () => activeMode,
+  getTurnHasAudio: () => turnHasAudio,
+  setTurnHasAudio: (value) => { turnHasAudio = value; },
+  setTurnLlmFinal: (value) => { turnLlmFinal = value; },
+  activeToolCalls,
+  incrementBargeIn: () => {
+    bargeInTotal += 1;
+    return bargeInTotal;
+  },
+  latencyHistory,
+  computePercentile,
+  formatLatencyMs,
+  clipText,
+  timeAwareGreeting,
+  setConnection,
+  setVoiceState,
+  setError,
+  setToolCard,
+  updatePersonaUi,
+  applyModeUi,
+  updateCapabilityStatuses,
+  refreshInputControls,
+  appendSafeEvent,
+  appendHistoryLine,
+  addEvent,
+  cleanup,
+});
 
 function stopListening() {
   if (!socket || stopping) return;
   stopping = true;
   elements.stop.disabled = true;
   setConnection("正在收尾");
-  if (capture) capture.port.postMessage({ type: "stop" });
-  else if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "stop" }));
+  if (!audioCapture.requestWorkletStop() && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "stop" }));
+  }
 }
 
 async function cleanup(label) {
-  inputGeneration += 1;
   turnLlmFinal = true;
   turnHasAudio = false;
-  cancelAllPlayback();
-  const wasSharing = Boolean(screenStream);
-  stopScreenShare({ notify: false });
-  stream?.getTracks().forEach((track) => track.stop());
-  capture?.disconnect();
-  if (context && context.state !== "closed") await context.close();
-  stream = undefined;
-  context = undefined;
-  capture = undefined;
-  mute = undefined;
+  audioPlayer.cancelAll();
+  const wasSharing = vision.stop({ notify: false });
+  await audioCapture.stopAll();
   socket = undefined;
   stopping = false;
-  fileSessionActive = false;
-  audioPumping = false;
   setConnection(label);
   setVoiceState("idle", "安静等待");
   if (elements.liveAssistant && label === "已停止") {
@@ -1425,12 +790,12 @@ async function cleanup(label) {
   refreshInputControls();
 }
 
-elements.start.addEventListener("click", startListening);
-elements.sample.addEventListener("click", playSample);
-elements.screenShare?.addEventListener("click", toggleScreenShare);
-elements.visionStop?.addEventListener("click", () => stopScreenShare({ notify: true }));
+elements.start.addEventListener("click", () => void audioCapture.startMic());
+elements.sample.addEventListener("click", () => void audioCapture.playSample());
+elements.screenShare?.addEventListener("click", () => vision.toggle());
+elements.visionStop?.addEventListener("click", () => vision.stop({ notify: true }));
 elements.visionDetailSelect?.addEventListener("change", (event) => {
-  sendVisionDetail(event.target.value);
+  vision.sendDetail(event.target.value);
 });
 elements.textTurnForm?.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1443,7 +808,7 @@ elements.quickPromptChips?.forEach((chip) => {
 });
 elements.audioInput.addEventListener("change", () => {
   const file = elements.audioInput.files?.[0];
-  if (file) void startAudioTest(file, `音频测试 · ${file.name}`);
+  if (file) void audioCapture.startAudioTest(file, `音频测试 · ${file.name}`);
   elements.audioInput.value = "";
 });
 elements.stop.addEventListener("click", stopListening);
@@ -1457,12 +822,15 @@ window.addEventListener("keydown", (event) => {
   }
 });
 elements.clear.addEventListener("click", () => {
-  elements.events.innerHTML = '<li class="empty-event">开始对话后，事件会出现在这里。</li>';
+  const emptyItem = document.createElement("li");
+  emptyItem.className = "empty-event";
+  emptyItem.textContent = "开始对话后，事件会出现在这里。";
+  elements.events.replaceChildren(emptyItem);
 });
 window.addEventListener("beforeunload", () => {
-  stopScreenShare({ notify: false });
-  cancelAllPlayback();
-  stream?.getTracks().forEach((track) => track.stop());
+  vision.stop({ notify: false });
+  audioPlayer.cancelAll();
+  audioCapture.stopTracksSync();
 });
 
 initUiTheme();
@@ -1474,4 +842,5 @@ void loadHealth();
 // Expose deterministic protocol handler and UI theme switcher for QA.
 window.__ovaHandleServerMessage = handleServerMessage;
 window.__ovaSetUiTheme = (theme) => applyUiTheme(theme, { persist: false });
-requestAnimationFrame(drawWaveform);
+document.addEventListener("visibilitychange", ensureWaveformLoop);
+ensureWaveformLoop();

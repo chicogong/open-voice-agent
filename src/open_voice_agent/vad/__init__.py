@@ -8,6 +8,7 @@ from open_voice_agent.vad.model_store import SILERO_VAD_SHA256, SILERO_VAD_VERSI
 from open_voice_agent.vad.policy import (
     AdaptiveVadConfig,
     AdaptiveVadPolicy,
+    DynamicSilenceConfig,
     VadEvent,
     VadEventType,
     VadState,
@@ -19,7 +20,7 @@ from open_voice_agent.vad.profiles import (
     VadProfile,
     get_vad_profile,
 )
-from open_voice_agent.vad.silero import SileroVadOnnx
+from open_voice_agent.vad.silero import SileroVadOnnx, clear_silero_session_cache, preload_silero_session
 
 __all__ = [
     "PCM_FRAME_BYTES",
@@ -30,6 +31,7 @@ __all__ = [
     "AdaptiveVadConfig",
     "AdaptiveVadPolicy",
     "COMPARISON_PROFILES",
+    "DynamicSilenceConfig",
     "EnergyPromotionConfig",
     "EnergyPromotionController",
     "HISTORICAL_DYNAMIC_PROFILE",
@@ -45,9 +47,11 @@ __all__ = [
     "VadSegment",
     "VadState",
     "VadValidationReport",
+    "clear_silero_session_cache",
     "compare_vad",
     "detect_frames",
     "ensure_silero_model",
     "get_vad_profile",
+    "preload_silero_session",
     "validate_wave",
 ]

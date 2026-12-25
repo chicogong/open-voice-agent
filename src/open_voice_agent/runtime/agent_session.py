@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -271,6 +273,8 @@ class AgentSession:
         self._conversation_history_turns = conversation_history_turns
         self._generation = 0
         self._active_turn_id: int | None = None
+        self._active_turn_interruptible = True
+        self._queued_transcripts: deque[tuple[str, Mapping[str, int] | None]] = deque(maxlen=16)
         self._task: asyncio.Task[None] | None = None
         self._closed = False
         self._ready_emitted = False
@@ -447,12 +451,22 @@ class AgentSession:
 
         return directive
 
+    @property
+    def is_turn_interruptible(self) -> bool:
+        return self._active_turn_interruptible
+
+    @property
+    def queued_transcripts(self) -> tuple[str, ...]:
+        return tuple(item[0] for item in self._queued_transcripts)
+
     async def start_turn(
         self,
         transcript: str,
         *,
         initial_milestones: Mapping[str, int] | None = None,
         round_id: str | None = None,
+        interruptible: bool = True,
+        queue_if_protected: bool = False,
     ) -> int:
         if self._closed:
             raise RuntimeError("session is closed")
@@ -466,6 +480,21 @@ class AgentSession:
 
         pending_turn_id = self._pending_utterance_turn_id if round_id is None else None
         if pending_turn_id is None:
+            if self.active_turn_id is not None and not self._active_turn_interruptible:
+                if queue_if_protected:
+                    self._queued_transcripts.append((prompt, initial_milestones))
+                    return self.active_turn_id
+                active_turn_id = self.active_turn_id
+                await self._emit(
+                    TurnPolicyRejectedEvent(
+                        session_id=self.session_id,
+                        action=TurnPolicyAction.TURN_REPLACEMENT,
+                        reason="active turn is marked non-interruptible",
+                        turn_id=active_turn_id,
+                        round_id=(self._round_id(active_turn_id) if active_turn_id is not None else None),
+                    )
+                )
+                raise RuntimeError("active turn is marked non-interruptible")
             if self.active_turn_id is not None and not self.turn_policy.allow_turn_replacement:
                 active_turn_id = self.active_turn_id
                 await self._emit(
@@ -496,6 +525,7 @@ class AgentSession:
         elif active.round_id != resolved_round_id:
             raise RuntimeError(f"active round does not match: {active.round_id}")
         self._active_turn_id = turn_id
+        self._active_turn_interruptible = interruptible
         try:
             await self._emit_turn_state(turn_id, resolved_round_id, RoundState.CREATED)
             self.controller.transition(
@@ -509,6 +539,7 @@ class AgentSession:
         except Exception as error:
             self.controller.fail(resolved_round_id, stage="transport", error=str(error))
             self._active_turn_id = None
+            self._active_turn_interruptible = True
             raise
         self._task = asyncio.create_task(
             self._run(turn_id, generation, resolved_round_id, prompt),
@@ -655,10 +686,8 @@ class AgentSession:
                 self._fail_asr(error)
                 raise SessionProviderError(ProviderStage.ASR, error) from error
             finally:
-                try:
+                with contextlib.suppress(Exception):
                     await async_stream.aclose()
-                except Exception:
-                    pass
             return self._finalize_utterance_transcript(transcript)
         return self.finish_utterance()
 
@@ -680,9 +709,17 @@ class AgentSession:
                 self._pending_utterance_turn_id = None
         return transcript
 
-    async def interrupt(self, *, reason: str = "user_speech") -> int | None:
+    async def interrupt(self, *, reason: str = "user_speech", force: bool = False) -> int | None:
         task = self._task
         turn_id = self._active_turn_id
+        if (
+            not force
+            and task is not None
+            and not task.done()
+            and turn_id is not None
+            and not self._active_turn_interruptible
+        ):
+            return None
         if task is None or task.done() or turn_id is None:
             turn_id = self._pending_utterance_turn_id
             if turn_id is None:
@@ -691,21 +728,15 @@ class AgentSession:
             stream = self._active_asr
             self._active_asr = None
             if stream is not None:
-                try:
+                with contextlib.suppress(Exception):
                     stream.reset()
-                except Exception:
-                    pass
             async_stream = self._active_async_asr
             self._active_async_asr = None
             if async_stream is not None:
-                try:
+                with contextlib.suppress(Exception):
                     await async_stream.reset()
-                except Exception:
-                    pass
-                try:
+                with contextlib.suppress(Exception):
                     await async_stream.aclose()
-                except Exception:
-                    pass
             round_id = self._round_id(turn_id)
             active = self.controller.active_round
             if active is not None and active.round_id == round_id:
@@ -722,20 +753,17 @@ class AgentSession:
         self.playback.interrupt(round_id)
         tts_stream = self._active_tts_stream
         if tts_stream is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await tts_stream.cancel()
-            except Exception:
-                pass
         tool_task = self._active_tool_task
         if tool_task is not None and not tool_task.done():
             tool_task.cancel()
         task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
         self._task = None
         self._active_turn_id = None
+        self._active_turn_interruptible = True
         self._reconcile_interrupted_history(turn_id, round_id)
         await self._mark_latency(turn_id, "turn_interrupted")
         await self._emit(TurnCancelledEvent(self.session_id, turn_id, round_id, reason))
@@ -759,15 +787,14 @@ class AgentSession:
         if self._closed:
             return
         self._closed = True
-        await self.interrupt(reason="session_closed")
+        self._queued_transcripts.clear()
+        await self.interrupt(reason="session_closed", force=True)
         if self._active_asr is not None:
             self._active_asr.finish()
             self._active_asr = None
         if self._active_async_asr is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await self._active_async_asr.aclose()
-            except Exception:
-                pass
             self._active_async_asr = None
         if self._background_tasks:
             pending = tuple(self._background_tasks)
@@ -792,6 +819,170 @@ class AgentSession:
         self.playback.require_sent(self._round_id(turn_id), frame_id)
         await self._mark_latency(turn_id, "playback_first_started")
 
+    def _spawn_tts_task(
+        self,
+        turn_id: int,
+        generation: int,
+        round_id: str,
+        *,
+        use_streaming_input_tts: bool,
+    ) -> tuple[asyncio.Queue[str | None] | None, asyncio.Task[None] | None]:
+        if self._tts is None:
+            return None, None
+        sentence_queue: asyncio.Queue[str | None] = asyncio.Queue()
+        tts_coro = (
+            self._run_tts_streaming_input(turn_id, generation, round_id, sentence_queue)
+            if use_streaming_input_tts
+            else self._run_tts(turn_id, generation, round_id, sentence_queue)
+        )
+        tts_task = asyncio.create_task(
+            tts_coro,
+            name=f"agent-session-tts:{turn_id}",
+        )
+        owner_task = asyncio.current_task()
+
+        def cancel_on_tts_failure(task: asyncio.Task[None]) -> None:
+            if self._provider_failure(task) is not None and owner_task is not None:
+                owner_task.cancel()
+
+        tts_task.add_done_callback(cancel_on_tts_failure)
+        return sentence_queue, tts_task
+
+    async def _run_tool_loop(
+        self,
+        *,
+        turn_id: int,
+        generation: int,
+        round_id: str,
+        history: tuple[ConversationTurn, ...],
+        llm_transcript: str,
+        sentence_queue: asyncio.Queue[str | None] | None,
+        emit_text_chunk: Callable[[str], Awaitable[bool]],
+        get_text: Callable[[], str],
+    ) -> bool:
+        assert isinstance(self._llm, ToolCallingLLMProvider)
+        tool_exchanges: list[ToolExchange] = []
+        for tool_round in range(self.turn_policy.max_tool_rounds + 1):
+            pending_calls: list[ToolCall] = []
+            length_capped = False
+            tool_stream = self._llm.stream_with_tools(
+                history,
+                llm_transcript,
+                self._tools,
+                tuple(tool_exchanges),
+            )
+            async for item in tool_stream:
+                if not self._accepts(generation, round_id, ProviderStage.LLM):
+                    return False
+                if isinstance(item, ToolCall):
+                    pending_calls.append(item)
+                else:
+                    should_continue = await emit_text_chunk(item)
+                    if not should_continue:
+                        length_capped = True
+                        break
+            if length_capped or not pending_calls or tool_round >= self.turn_policy.max_tool_rounds:
+                break
+            for call in pending_calls:
+                if not self._accepts(generation, round_id, ProviderStage.LLM):
+                    return False
+                await self._emit(
+                    ToolCallEvent(
+                        session_id=self.session_id,
+                        turn_id=turn_id,
+                        round_id=round_id,
+                        call_id=call.call_id,
+                        name=call.name,
+                        arguments=call.arguments,
+                    )
+                )
+
+                async def emit_filler(filler: str) -> None:
+                    if not self._accepts(generation, round_id, ProviderStage.LLM):
+                        return
+                    if sentence_queue is not None:
+                        await self._mark_latency(turn_id, "llm_first_sentence")
+                        await sentence_queue.put(filler)
+                    await self._emit(
+                        AssistantTextEvent(self.session_id, turn_id, round_id, filler, get_text(), False)
+                    )
+
+                result = await self._execute_tool(call, on_slow_tool=emit_filler)
+                if not self._accepts(generation, round_id, ProviderStage.LLM):
+                    return False
+                await self._emit(
+                    ToolResultEvent(
+                        session_id=self.session_id,
+                        turn_id=turn_id,
+                        round_id=round_id,
+                        call_id=result.call_id,
+                        name=result.name,
+                        output=result.output,
+                        is_error=result.is_error,
+                    )
+                )
+                tool_exchanges.append(ToolExchange(call=call, result=result))
+        return True
+
+    async def _run_direct_stream(
+        self,
+        *,
+        generation: int,
+        round_id: str,
+        history: tuple[ConversationTurn, ...],
+        llm_transcript: str,
+        emit_text_chunk: Callable[[str], Awaitable[bool]],
+    ) -> bool:
+        assert self._llm is not None
+        if isinstance(self._llm, ConversationalLLMProvider):
+            response_stream = self._llm.stream_conversation(history, llm_transcript)
+        else:
+            response_stream = self._llm.stream(self._contextual_prompt(history, llm_transcript))
+        async for chunk in response_stream:
+            if not self._accepts(generation, round_id, ProviderStage.LLM):
+                return False
+            should_continue = await emit_text_chunk(chunk)
+            if not should_continue:
+                break
+        return True
+
+    async def _cleanup_turn_tasks(
+        self,
+        generation: int,
+        tts_task: asyncio.Task[None] | None,
+    ) -> None:
+        self._tool_running = False
+        if self._active_tool_task is not None and not self._active_tool_task.done():
+            self._active_tool_task.cancel()
+            with contextlib.suppress(BaseException):
+                await self._active_tool_task
+        self._active_tool_task = None
+        if tts_task is not None:
+            if not tts_task.done():
+                tts_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, _ProviderExecutionError):
+                await tts_task
+        current = asyncio.current_task()
+        if generation == self._generation and self._task is current:
+            self._task = None
+            self._active_turn_id = None
+            self._active_turn_interruptible = True
+            if not self._closed and self._queued_transcripts:
+                queued = list(self._queued_transcripts)
+                self._queued_transcripts.clear()
+                merged_text = " ".join(item[0] for item in queued).strip()
+                milestones = queued[-1][1]
+                if merged_text:
+                    async def _dispatch_queued() -> None:
+                        if self._closed:
+                            return
+                        with contextlib.suppress(Exception):
+                            await self.start_turn(merged_text, initial_milestones=milestones)
+
+                    bg_task = asyncio.create_task(_dispatch_queued(), name="agent-session-queued-turn")
+                    self._background_tasks.add(bg_task)
+                    bg_task.add_done_callback(self._background_tasks.discard)
+
     async def _run(self, turn_id: int, generation: int, round_id: str, transcript: str) -> None:
         text = ""
         use_streaming_input_tts = (
@@ -800,26 +991,12 @@ class AgentSession:
             and self._tts.capabilities.streaming_input
         )
         sentence_buffer = SentenceBuffer(max_chars=self.turn_policy.tts_sentence_max_chars)
-        sentence_queue: asyncio.Queue[str | None] | None = None
-        tts_task: asyncio.Task[None] | None = None
-        if self._tts is not None:
-            sentence_queue = asyncio.Queue()
-            tts_coro = (
-                self._run_tts_streaming_input(turn_id, generation, round_id, sentence_queue)
-                if use_streaming_input_tts
-                else self._run_tts(turn_id, generation, round_id, sentence_queue)
-            )
-            tts_task = asyncio.create_task(
-                tts_coro,
-                name=f"agent-session-tts:{turn_id}",
-            )
-            owner_task = asyncio.current_task()
-
-            def cancel_on_tts_failure(task: asyncio.Task[None]) -> None:
-                if self._provider_failure(task) is not None and owner_task is not None:
-                    owner_task.cancel()
-
-            tts_task.add_done_callback(cancel_on_tts_failure)
+        sentence_queue, tts_task = self._spawn_tts_task(
+            turn_id,
+            generation,
+            round_id,
+            use_streaming_input_tts=use_streaming_input_tts,
+        )
         try:
             await self._mark_latency(turn_id, "llm_started")
             await self._emit(AssistantTextEvent(self.session_id, turn_id, round_id, "", "", False))
@@ -830,19 +1007,18 @@ class AgentSession:
             if not self._accepts(generation, round_id, ProviderStage.LLM):
                 return
             max_chars = self.turn_policy.max_response_chars
-            length_capped = False
 
             async def emit_text_chunk(raw_chunk: str) -> bool:
-                nonlocal text, length_capped
+                nonlocal text
                 chunk = raw_chunk
+                capped = False
                 if max_chars is not None:
                     remaining = max_chars - len(text)
                     if remaining <= 0:
-                        length_capped = True
                         return False
                     if len(chunk) > remaining:
                         chunk = chunk[:remaining]
-                        length_capped = True
+                        capped = True
                 text += chunk
                 self._response_text[turn_id] = text
                 if chunk:
@@ -857,82 +1033,28 @@ class AgentSession:
                         for sentence in sentence_buffer.push(chunk):
                             await self._mark_latency(turn_id, "llm_first_sentence")
                             await sentence_queue.put(sentence)
-                return not length_capped
+                return not capped
 
             if self._tools and isinstance(self._llm, ToolCallingLLMProvider):
-                tool_exchanges: list[ToolExchange] = []
-                for tool_round in range(self.turn_policy.max_tool_rounds + 1):
-                    pending_calls: list[ToolCall] = []
-                    tool_stream = self._llm.stream_with_tools(
-                        history,
-                        llm_transcript,
-                        self._tools,
-                        tuple(tool_exchanges),
-                    )
-                    async for item in tool_stream:
-                        if not self._accepts(generation, round_id, ProviderStage.LLM):
-                            return
-                        if isinstance(item, ToolCall):
-                            pending_calls.append(item)
-                        else:
-                            should_continue = await emit_text_chunk(item)
-                            if not should_continue:
-                                break
-                    if length_capped or not pending_calls:
-                        break
-                    if tool_round >= self.turn_policy.max_tool_rounds:
-                        break
-                    for call in pending_calls:
-                        if not self._accepts(generation, round_id, ProviderStage.LLM):
-                            return
-                        await self._emit(
-                            ToolCallEvent(
-                                session_id=self.session_id,
-                                turn_id=turn_id,
-                                round_id=round_id,
-                                call_id=call.call_id,
-                                name=call.name,
-                                arguments=call.arguments,
-                            )
-                        )
-                        async def emit_filler(filler: str) -> None:
-                            if not self._accepts(generation, round_id, ProviderStage.LLM):
-                                return
-                            if sentence_queue is not None:
-                                await self._mark_latency(turn_id, "llm_first_sentence")
-                                await sentence_queue.put(filler)
-                            await self._emit(
-                                AssistantTextEvent(self.session_id, turn_id, round_id, filler, text, False)
-                            )
-
-                        result = await self._execute_tool(call, on_slow_tool=emit_filler)
-                        if not self._accepts(generation, round_id, ProviderStage.LLM):
-                            return
-                        await self._emit(
-                            ToolResultEvent(
-                                session_id=self.session_id,
-                                turn_id=turn_id,
-                                round_id=round_id,
-                                call_id=result.call_id,
-                                name=result.name,
-                                output=result.output,
-                                is_error=result.is_error,
-                            )
-                        )
-                        tool_exchanges.append(ToolExchange(call=call, result=result))
+                accepted = await self._run_tool_loop(
+                    turn_id=turn_id,
+                    generation=generation,
+                    round_id=round_id,
+                    history=history,
+                    llm_transcript=llm_transcript,
+                    sentence_queue=sentence_queue,
+                    emit_text_chunk=emit_text_chunk,
+                    get_text=lambda: text,
+                )
             else:
-                if isinstance(self._llm, ConversationalLLMProvider):
-                    response_stream = self._llm.stream_conversation(history, llm_transcript)
-                else:
-                    response_stream = self._llm.stream(self._contextual_prompt(history, llm_transcript))
-                async for chunk in response_stream:
-                    if not self._accepts(generation, round_id, ProviderStage.LLM):
-                        return
-                    should_continue = await emit_text_chunk(chunk)
-                    if not should_continue:
-                        break
-
-            if not self._accepts(generation, round_id, ProviderStage.LLM):
+                accepted = await self._run_direct_stream(
+                    generation=generation,
+                    round_id=round_id,
+                    history=history,
+                    llm_transcript=llm_transcript,
+                    emit_text_chunk=emit_text_chunk,
+                )
+            if not accepted or not self._accepts(generation, round_id, ProviderStage.LLM):
                 return
             if sentence_queue is not None:
                 if not use_streaming_input_tts:
@@ -964,25 +1086,7 @@ class AgentSession:
         except Exception as error:
             await self._fail_turn(round_id, ProviderStage.LLM, error)
         finally:
-            self._tool_running = False
-            if self._active_tool_task is not None and not self._active_tool_task.done():
-                self._active_tool_task.cancel()
-                try:
-                    await self._active_tool_task
-                except BaseException:
-                    pass
-            self._active_tool_task = None
-            if tts_task is not None:
-                if not tts_task.done():
-                    tts_task.cancel()
-                try:
-                    await tts_task
-                except (asyncio.CancelledError, _ProviderExecutionError):
-                    pass
-            current = asyncio.current_task()
-            if generation == self._generation and self._task is current:
-                self._task = None
-                self._active_turn_id = None
+            await self._cleanup_turn_tasks(generation, tts_task)
 
     async def _augment_transcript(self, transcript: str) -> str:
         if self._knowledge is None and self._memory is None:
@@ -1032,10 +1136,8 @@ class AgentSession:
         memory = self._memory
 
         async def _record() -> None:
-            try:
+            with contextlib.suppress(Exception):
                 await memory.record_turn(user_text, assistant_text)
-            except Exception:
-                pass
 
         bg_task = asyncio.create_task(_record(), name="agent-session-memory-record")
         self._background_tasks.add(bg_task)
@@ -1085,10 +1187,8 @@ class AgentSession:
         except (TimeoutError, asyncio.TimeoutError):
             if not task.done():
                 task.cancel()
-                try:
+                with contextlib.suppress(BaseException):
                     await task
-                except BaseException:
-                    pass
             return ToolResult(
                 call_id=call.call_id,
                 name=call.name,
@@ -1109,10 +1209,8 @@ class AgentSession:
         finally:
             if filler_task is not None and not filler_task.done():
                 filler_task.cancel()
-                try:
+                with contextlib.suppress(BaseException):
                     await filler_task
-                except BaseException:
-                    pass
             self._tool_running = False
             if self._active_tool_task is task:
                 self._active_tool_task = None
@@ -1185,27 +1283,21 @@ class AgentSession:
             await feeder
         except asyncio.CancelledError:
             if stream is not None:
-                try:
+                with contextlib.suppress(Exception):
                     await stream.cancel()
-                except Exception:
-                    pass
             raise
         except Exception as error:
             raise _ProviderExecutionError(ProviderStage.TTS, error) from error
         finally:
             if feeder is not None and not feeder.done():
                 feeder.cancel()
-                try:
+                with contextlib.suppress(BaseException):
                     await feeder
-                except BaseException:
-                    pass
             if stream is not None:
                 if self._active_tts_stream is stream:
                     self._active_tts_stream = None
-                try:
+                with contextlib.suppress(Exception):
                     await stream.aclose()
-                except Exception:
-                    pass
 
     async def _deliver_tts_frame(
         self,

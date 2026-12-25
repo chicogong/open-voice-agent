@@ -108,7 +108,7 @@ def test_info_command_prints_version(monkeypatch, capsys) -> None:
 
     main()
 
-    assert "Open Voice Agent 0.3.0" in capsys.readouterr().out
+    assert "Open Voice Agent 0.4.0" in capsys.readouterr().out
 
 
 def test_demo_completes_fourth_round_without_cross_round_audio() -> None:
