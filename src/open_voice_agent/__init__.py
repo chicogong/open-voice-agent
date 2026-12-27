@@ -5,4 +5,4 @@ from .server import create_app
 from .session import VoiceSession
 
 __version__ = "2.0.0"
-__all__ = ["VoiceConfig", "VoiceSession", "create_app", "__version__"]
+__all__ = ["VoiceConfig", "VoiceSession", "__version__", "create_app"]

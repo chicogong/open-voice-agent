@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import aiohttp
@@ -13,13 +15,31 @@ from .config import VoiceConfig
 from .session import VoiceSession
 
 WEB_DIR = Path(__file__).parent / "web"
-CONFIG_KEY = web.AppKey("config", VoiceConfig)
+CONFIG_KEY: web.AppKey[VoiceConfig] = web.AppKey("config", VoiceConfig)
+HandlerFn = Callable[[web.Request], Awaitable[web.StreamResponse]]
+
+
+@web.middleware
+async def _no_cache_static(request: web.Request, handler: HandlerFn) -> web.StreamResponse:
+    resp = await handler(request)
+    if request.path == "/" or request.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def create_app(config: VoiceConfig | None = None) -> web.Application:
     cfg = config or VoiceConfig.from_env()
-    app = web.Application()
+    app = web.Application(middlewares=[_no_cache_static])
     app[CONFIG_KEY] = cfg
+    active_sessions: set[VoiceSession] = set()
+
+    async def on_shutdown(_target_app: web.Application) -> None:
+        for sess in list(active_sessions):
+            with contextlib.suppress(aiohttp.ClientError, OSError, RuntimeError):
+                await sess.close()
+        active_sessions.clear()
+
+    app.on_shutdown.append(on_shutdown)
 
     async def handle_index(_request: web.Request) -> web.FileResponse:
         return web.FileResponse(WEB_DIR / "index.html")
@@ -48,6 +68,7 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
                 await ws.send_bytes(payload)
 
         session = VoiceSession(cfg, send_json, send_bytes)
+        active_sessions.add(session)
         await session.start()
 
         try:
@@ -69,6 +90,7 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
                 elif msg.type is aiohttp.WSMsgType.ERROR:
                     break
         finally:
+            active_sessions.discard(session)
             await session.close()
 
         return ws

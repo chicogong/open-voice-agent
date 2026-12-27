@@ -487,6 +487,9 @@ function connectWs() {
 
   ws.onclose = () => {
     connDot.classList.remove("online");
+    flushPlayback();
+    setState("idle");
+    statusText.textContent = "连接已断开，正在重连...";
     setTimeout(connectWs, 1500);
   };
 

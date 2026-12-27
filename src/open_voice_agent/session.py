@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import struct
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal
+
+import aiohttp
 
 from .asr import StreamingAsr
 from .config import VoiceConfig
@@ -15,6 +18,8 @@ from .llm import SentenceChunker, StreamingLlm
 from .tts import StreamingTts
 from .vad import SileroVad
 
+logger = logging.getLogger(__name__)
+_UPSTREAM_ERRORS = (aiohttp.ClientError, OSError, TimeoutError, RuntimeError, ValueError)
 SessionState = Literal["idle", "listening", "thinking", "speaking"]
 SendJsonFn = Callable[[dict[str, Any]], Awaitable[None]]
 SendBytesFn = Callable[[bytes], Awaitable[None]]
@@ -144,13 +149,13 @@ class VoiceSession:
                     await self._set_state("listening")
                 try:
                     await self._asr.send_audio(ev.pcm)
-                except Exception as exc:
+                except _UPSTREAM_ERRORS as exc:
                     await self._send_json({"type": "error", "message": f"ASR 连接失败: {exc}"})
 
             elif ev.kind == "speech_chunk":
                 try:
                     await self._asr.send_audio(ev.pcm)
-                except Exception as exc:
+                except _UPSTREAM_ERRORS as exc:
                     await self._send_json({"type": "error", "message": f"ASR 发送失败: {exc}"})
 
             elif ev.kind == "speech_abort":
@@ -169,7 +174,7 @@ class VoiceSession:
                     transcript = (await self._asr.finish()).strip()
                     await self._asr.reset()
                     t_asr_done = time.perf_counter()
-                except Exception as exc:
+                except _UPSTREAM_ERRORS as exc:
                     await self._asr.reset()
                     await self._send_json({"type": "error", "message": f"ASR 识别失败: {exc}"})
                     if not self._has_active_turn():
@@ -292,7 +297,7 @@ class VoiceSession:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await producer
             raise
-        except Exception as exc:
+        except _UPSTREAM_ERRORS as exc:
             producer.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await producer

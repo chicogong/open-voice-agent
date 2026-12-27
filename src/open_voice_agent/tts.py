@@ -6,11 +6,13 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
 import aiohttp
 
+logger = logging.getLogger(__name__)
 
 
 class Pcm16Aligner:
@@ -28,7 +30,6 @@ class Pcm16Aligner:
         return data
 
     def flush(self) -> bytes:
-        # A leftover single byte is not a complete sample, so drop it.
         self._carry = b""
         return b""
 
@@ -58,17 +59,18 @@ class StreamingTts:
             session = await self._ensure_session()
             try:
                 self._idle_ws = await session.ws_connect(self._url, heartbeat=20.0)
-            except Exception:
+            except (aiohttp.ClientError, OSError, TimeoutError) as exc:
+                logger.debug("TTS warmup failed: %s", exc)
                 self._idle_ws = None
 
-    async def _take_ws(self) -> aiohttp.ClientWebSocketResponse:
+    async def _take_ws(self) -> tuple[aiohttp.ClientWebSocketResponse, bool]:
         async with self._warm_lock:
             ws = self._idle_ws
             self._idle_ws = None
         if ws is not None and not ws.closed:
-            return ws
+            return ws, True
         session = await self._ensure_session()
-        return await session.ws_connect(self._url, heartbeat=20.0)
+        return await session.ws_connect(self._url, heartbeat=20.0), False
 
     def _schedule_warmup(self) -> None:
         try:
@@ -84,38 +86,94 @@ class StreamingTts:
         text_chunks: AsyncIterator[str],
     ) -> AsyncIterator[bytes]:
         """Bi-directionally stream LLM clauses in and yield raw PCM16LE bytes out."""
-        ws = await self._take_ws()
+        ws, was_warm = await self._take_ws()
         aligner = Pcm16Aligner()
         cancelled = False
+        sent_texts: list[str] = []
+        yielded_any = False
 
-        async def _sender() -> None:
+        async def _send_clause(target_ws: aiohttp.ClientWebSocketResponse, text: str) -> None:
+            payload: dict[str, Any] = {
+                "action": "continue-task",
+                "task_id": task_id,
+                "text": text,
+            }
+            if self._voice:
+                payload["voice"] = self._voice
+            await target_ws.send_json(payload)
+
+        async def _sender(target_ws: aiohttp.ClientWebSocketResponse) -> None:
             sent_any = False
             async for chunk in text_chunks:
                 text = chunk.strip()
                 if not text:
                     continue
-                payload: dict[str, Any] = {
-                    "action": "continue-task",
-                    "task_id": task_id,
-                    "text": text,
-                }
-                if self._voice:
-                    payload["voice"] = self._voice
-                await ws.send_json(payload)
+                sent_texts.append(text)
+                await _send_clause(target_ws, text)
                 sent_any = True
             if sent_any:
-                await ws.send_json({"action": "finish-task", "task_id": task_id})
+                await target_ws.send_json({"action": "finish-task", "task_id": task_id})
             else:
-                await ws.close()
+                await target_ws.close()
 
-        sender_task = asyncio.create_task(_sender())
+        sender_task = asyncio.create_task(_sender(ws))
         try:
             async for msg in ws:
                 if msg.type is aiohttp.WSMsgType.BINARY:
                     if msg.data:
                         aligned = aligner.push(bytes(msg.data))
                         if aligned:
+                            yielded_any = True
                             yield aligned
+                elif msg.type is aiohttp.WSMsgType.TEXT:
+                    try:
+                        data = json.loads(msg.data)
+                    except json.JSONDecodeError:
+                        continue
+                    audio_b64 = data.get("audio")
+                    if isinstance(audio_b64, str) and audio_b64:
+                        aligned = aligner.push(base64.b64decode(audio_b64))
+                        if aligned:
+                            yielded_any = True
+                            yield aligned
+                    event = data.get("event")
+                    if event in {"task-finished", "task-failed", "task-cancelled"} or data.get("done"):
+                        break
+                elif msg.type in {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR}:
+                    break
+            await sender_task
+        except (aiohttp.ClientError, OSError, ConnectionError) as exc:
+            if not (was_warm and not yielded_any and sent_texts):
+                raise
+            # Pre-warmed socket timed out on server side; transparently reconnect once and replay sent clauses.
+            logger.debug("Pre-warmed TTS socket stale (%s), reconnecting fresh", exc)
+            if not sender_task.done():
+                sender_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, aiohttp.ClientError, OSError):
+                    await sender_task
+            if not ws.closed:
+                with contextlib.suppress(aiohttp.ClientError, OSError):
+                    await ws.close()
+
+            session = await self._ensure_session()
+            ws = await session.ws_connect(self._url, heartbeat=20.0)
+            aligner = Pcm16Aligner()
+
+            async def _replay_and_continue() -> None:
+                for prev in sent_texts:
+                    await _send_clause(ws, prev)
+                async for chunk in text_chunks:
+                    text = chunk.strip()
+                    if text:
+                        await _send_clause(ws, text)
+                await ws.send_json({"action": "finish-task", "task_id": task_id})
+
+            sender_task = asyncio.create_task(_replay_and_continue())
+            async for msg in ws:
+                if msg.type is aiohttp.WSMsgType.BINARY and msg.data:
+                    aligned = aligner.push(bytes(msg.data))
+                    if aligned:
+                        yield aligned
                 elif msg.type is aiohttp.WSMsgType.TEXT:
                     try:
                         data = json.loads(msg.data)
@@ -135,32 +193,31 @@ class StreamingTts:
         except asyncio.CancelledError:
             cancelled = True
             sender_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
+            with contextlib.suppress(asyncio.CancelledError, aiohttp.ClientError, OSError):
                 await sender_task
             if not ws.closed:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(aiohttp.ClientError, OSError):
                     await ws.send_json({"action": "cancel-task", "task_id": task_id})
             raise
         finally:
             if not sender_task.done():
                 sender_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
+                with contextlib.suppress(asyncio.CancelledError, aiohttp.ClientError, OSError):
                     await sender_task
             if not ws.closed:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(aiohttp.ClientError, OSError):
                     await ws.close()
             if not cancelled:
                 self._schedule_warmup()
-            _ = cancelled
 
     async def close(self) -> None:
         if self._warmup_task is not None and not self._warmup_task.done():
             self._warmup_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
+            with contextlib.suppress(asyncio.CancelledError, aiohttp.ClientError, OSError):
                 await self._warmup_task
         self._warmup_task = None
         if self._idle_ws is not None and not self._idle_ws.closed:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(aiohttp.ClientError, OSError):
                 await self._idle_ws.close()
         self._idle_ws = None
         if self._session is not None and not self._session.closed:

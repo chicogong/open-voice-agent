@@ -7,7 +7,6 @@ import struct
 from collections.abc import AsyncIterator
 
 import numpy as np
-from aiohttp.test_utils import TestClient, TestServer
 
 from open_voice_agent.config import VoiceConfig
 from open_voice_agent.llm import SentenceChunker, clean_for_speech

@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 import aiohttp
 
+logger = logging.getLogger(__name__)
 PartialCallback = Callable[[str], Awaitable[None]]
 
 
@@ -45,6 +47,7 @@ class StreamingAsr:
 
     async def _read_loop(self) -> None:
         assert self._ws is not None
+        got_final = False
         try:
             async for msg in self._ws:
                 if msg.type is not aiohttp.WSMsgType.TEXT:
@@ -68,11 +71,16 @@ class StreamingAsr:
                 elif mtype == "final":
                     final_text = text or self._last_partial
                     self._last_partial = final_text
+                    got_final = True
                     await self._final_queue.put(final_text)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except (aiohttp.ClientError, OSError, RuntimeError) as exc:
+            logger.debug("ASR read loop stopped: %s", exc)
+        finally:
+            # Unblock finish() immediately if the remote WS closes before sending final.
+            if not got_final:
+                self._final_queue.put_nowait(self._last_partial)
 
     async def send_audio(self, pcm_16k: bytes) -> None:
         if not pcm_16k:
@@ -85,7 +93,7 @@ class StreamingAsr:
     async def finish(self) -> str:
         """Signal end of utterance and return the finalized transcript immediately."""
         if self._ws is None or self._ws.closed:
-            return self._last_partial
+            return self._last_partial.strip()
 
         await self._ws.send_str(json.dumps({"type": "end", "utterance_id": self._utterance_id}))
         try:
@@ -103,20 +111,20 @@ class StreamingAsr:
                 self._final_queue.get_nowait()
 
         if self._ws is not None and not self._ws.closed:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(aiohttp.ClientError, OSError, RuntimeError):
                 await self._ws.send_str(json.dumps({"type": "reset", "utterance_id": self._utterance_id}))
 
     async def close(self) -> None:
         if self._reader is not None:
             self._reader.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
+            with contextlib.suppress(asyncio.CancelledError, aiohttp.ClientError, OSError):
                 await self._reader
             self._reader = None
         if self._ws is not None:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(aiohttp.ClientError, OSError):
                 await self._ws.close()
             self._ws = None
         if self._session is not None:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(aiohttp.ClientError, OSError):
                 await self._session.close()
             self._session = None
