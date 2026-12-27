@@ -2,6 +2,7 @@ const connDot = document.getElementById("connDot");
 const latencyPill = document.getElementById("latencyPill");
 const personaSelect = document.getElementById("personaSelect");
 const voiceSelect = document.getElementById("voiceSelect");
+const speedSelect = document.getElementById("speedSelect");
 const clearBtn = document.getElementById("clearBtn");
 const orbWrap = document.getElementById("orbWrap");
 const statusText = document.getElementById("statusText");
@@ -32,6 +33,9 @@ let micWorklet = null;
 let micActive = false;
 let micStarting = false;
 let visualLevel = 0;
+let playbackSpeed = 1.15;
+let playerPlaying = false;
+let serverState = "idle";
 
 let workletModulePromise = null;
 let playerNode = null;
@@ -92,7 +96,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
   constructor() {
     super();
     this.srcRate = 24000;
-    this.capacity = 24000 * 10;
+    this.capacity = 24000 * 120; // 120s buffer so fast-than-realtime TTS never overflows
     this.ring = new Float32Array(this.capacity);
     this.readPos = 0;
     this.writePos = 0;
@@ -103,7 +107,8 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.fadeSec = 0.006;
     this.dcPrevIn = 0;
     this.dcPrevOut = 0;
-    this.drainWaitSec = 0.16;
+    this.drainWaitSec = 0.9; // Survive inter-clause TTS gaps without false fade-outs
+    this.streamEnded = false;
     this.mode = "priming";
     this.gain = 0;
     this.lastOut = 0;
@@ -120,13 +125,50 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.envRms = 0.025;
     this.targetRms = 0.14;
     this.maxAgcGain = 8.0;
+    // Pitch-preserving WSOLA time-scale state (24 kHz)
+    this.speed = 1.15;
+    this.wsolaWin = 768; // 32 ms @ 24 kHz
+    this.wsolaHop = 384; // 16 ms (50% Hann overlap)
+    this.wsolaSearch = 64;
+    this.hann = new Float32Array(this.wsolaWin);
+    for (let i = 0; i < this.wsolaWin; i++) {
+      this.hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / this.wsolaWin));
+    }
+    this.tsmIn = new Float32Array(0);
+    this.tsmOverlap = new Float32Array(this.wsolaHop);
+    this.tsmPrimed = false;
+    this.silentRun = 0;
     this.port.onmessage = (ev) => this.onMessage(ev.data);
+  }
+
+  resetTsm() {
+    this.tsmIn = new Float32Array(0);
+    this.tsmOverlap.fill(0);
+    this.tsmPrimed = false;
+    this.silentRun = 0;
   }
 
   onMessage(msg) {
     if (!msg || !msg.type) return;
+    if (msg.type === "speed") {
+      const s = Number(msg.speed);
+      if (s >= 0.8 && s <= 1.6) {
+        this.speed = s;
+        this.resetTsm();
+      }
+      return;
+    }
+    if (msg.type === "audio_end") {
+      this.streamEnded = true;
+      if (this.tsmIn.length > 0) {
+        this.pushRaw(this.tsmIn);
+        this.resetTsm();
+      }
+      return;
+    }
     if (msg.type === "pcm") {
       if (msg.sampleRate) this.srcRate = msg.sampleRate;
+      this.streamEnded = false;
       const samples = msg.samples;
       if (samples && samples.length) {
         this.push(samples);
@@ -137,6 +179,8 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     if (msg.type === "flush") {
       this.dropLeft = this.available;
       this.tailLeft = 0;
+      this.streamEnded = false;
+      this.resetTsm();
       if (this.mode === "playing" && Math.abs(this.lastOut) > 0.00001) {
         this.mode = "flushing";
         this.flushTotal = Math.max(1, Math.round(sampleRate * this.fadeSec));
@@ -155,9 +199,10 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.frac = 0;
     this.lastOut = 0;
     this.flushLeft = 0;
+    this.streamEnded = false;
   }
 
-  push(samples) {
+  pushRaw(samples) {
     for (let i = 0; i < samples.length; i++) {
       if (this.available >= this.capacity) {
         this.readPos = (this.readPos + 1) % this.capacity;
@@ -171,6 +216,74 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
       this.writePos = (this.writePos + 1) % this.capacity;
       this.available++;
     }
+  }
+
+  push(samples) {
+    // 1. Compress excessive dead silence (>140ms) between clauses while keeping natural breath pauses.
+    const maxSilent = Math.round(this.srcRate * 0.14);
+    const trimmed = [];
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      if (Math.abs(s) < 0.003) {
+        this.silentRun++;
+        if (this.silentRun <= maxSilent) trimmed.push(s);
+      } else {
+        this.silentRun = 0;
+        trimmed.push(s);
+      }
+    }
+    if (!trimmed.length) return;
+    const clean = new Float32Array(trimmed);
+
+    if (Math.abs(this.speed - 1.0) < 0.02) {
+      this.pushRaw(clean);
+      return;
+    }
+
+    // 2. Pitch-preserving WSOLA time-scale modification (50% Hann overlap-add).
+    const combined = new Float32Array(this.tsmIn.length + clean.length);
+    combined.set(this.tsmIn, 0);
+    combined.set(clean, this.tsmIn.length);
+
+    const W = this.wsolaWin;
+    const Hs = this.wsolaHop;
+    const Ha = Math.max(1, Math.round(Hs * this.speed));
+    const maxSearch = this.wsolaSearch;
+    let pos = 0;
+
+    while (pos + W + maxSearch <= combined.length) {
+      let bestOffset = 0;
+      if (this.tsmPrimed) {
+        let bestCorr = -1e18;
+        const limit = Math.min(maxSearch, combined.length - (pos + W));
+        for (let off = 0; off <= limit; off += 2) {
+          let corr = 0;
+          for (let k = 0; k < Hs; k += 4) {
+            corr += this.tsmOverlap[k] * combined[pos + off + k];
+          }
+          if (corr > bestCorr) {
+            bestCorr = corr;
+            bestOffset = off;
+          }
+        }
+      }
+      const start = pos + bestOffset;
+      const outBlock = new Float32Array(Hs);
+      if (!this.tsmPrimed) {
+        for (let k = 0; k < Hs; k++) outBlock[k] = combined[start + k];
+        for (let k = 0; k < Hs; k++) this.tsmOverlap[k] = combined[start + Hs + k] * this.hann[Hs + k];
+        this.tsmPrimed = true;
+      } else {
+        for (let k = 0; k < Hs; k++) {
+          outBlock[k] = this.tsmOverlap[k] + combined[start + k] * this.hann[k];
+          this.tsmOverlap[k] = combined[start + Hs + k] * this.hann[Hs + k];
+        }
+      }
+      this.pushRaw(outBlock);
+      pos += Ha;
+    }
+
+    this.tsmIn = combined.slice(pos);
   }
 
   dropFront(count) {
@@ -284,7 +397,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
 
       if (this.mode === "priming") {
         const enough = this.available >= Math.max(2, Math.round(this.srcRate * this.jitterSec));
-        const drained = this.available > 0 && this.sinceWrite >= this.drainWaitSec;
+        const drained = this.available > 0 && (this.streamEnded || this.sinceWrite >= this.drainWaitSec);
         if (enough || drained) {
           this.mode = "playing";
           this.gain = 0;
@@ -294,7 +407,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
         }
       }
 
-      const endOfStream = this.sinceWrite >= this.drainWaitSec;
+      const endOfStream = this.streamEnded || this.sinceWrite >= this.drainWaitSec;
       const noMore = this.available <= 0 || (this.available === 1 && this.frac >= 0.999);
       if (noMore) {
         if (!endOfStream && this.available === 1 && this.frac < 0.999) {
@@ -364,11 +477,21 @@ function appendBubble(role, text, extraClass = "") {
   return el;
 }
 
-function setState(state) {
-  orbWrap.dataset.state = state;
+function renderUiState() {
+  const effective =
+    serverState === "idle" && playerPlaying ? "speaking" : serverState;
+  orbWrap.dataset.state = effective;
   statusText.textContent =
-    state === "idle" && !micActive ? "点击下方麦克风，直接开口说话" : STATE_LABELS[state] || "";
-  interruptBtn.classList.toggle("hidden", state !== "speaking" && state !== "thinking");
+    effective === "idle" && !micActive ? "点击下方麦克风，直接开口说话" : STATE_LABELS[effective] || "";
+  interruptBtn.classList.toggle(
+    "hidden",
+    effective !== "speaking" && effective !== "thinking" && !playerPlaying
+  );
+}
+
+function setState(state) {
+  serverState = state;
+  renderUiState();
 }
 
 function ensureAudioContext() {
@@ -420,9 +543,16 @@ async function ensurePlayer() {
           outputChannelCount: [1],
         });
         connectLimiter(ctx, playerNode);
+        playerNode.port.postMessage({ type: "speed", speed: playbackSpeed });
         playerNode.port.onmessage = (ev) => {
-          if (ev.data && typeof ev.data.level === "number") {
+          if (!ev.data) return;
+          if (typeof ev.data.level === "number") {
             visualLevel = Math.max(visualLevel, ev.data.level);
+          }
+          const nowPlaying = ev.data.mode === "playing" || (ev.data.buffered || 0) > 0;
+          if (nowPlaying !== playerPlaying) {
+            playerPlaying = nowPlaying;
+            renderUiState();
           }
         };
         const queued = pendingPcm;
@@ -444,7 +574,9 @@ async function ensurePlayer() {
 
 function flushPlayback() {
   pendingPcm = [];
+  playerPlaying = false;
   if (playerNode) playerNode.port.postMessage({ type: "flush" });
+  renderUiState();
   for (const src of fallbackSources) {
     try {
       const gain = src._gain;
@@ -594,6 +726,11 @@ function connectWs() {
         break;
       case "state":
         setState(msg.state);
+        break;
+      case "audio_end":
+        if (msg.turn_id > cancelledTurnId && playerNode) {
+          playerNode.port.postMessage({ type: "audio_end" });
+        }
         break;
       case "interrupt":
         cancelledTurnId = Math.max(cancelledTurnId, (msg.turn_id || 0) - 1);
@@ -771,6 +908,15 @@ if (voiceSelect) {
   voiceSelect.addEventListener("change", () => {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "config", voice: voiceSelect.value }));
+    }
+  });
+}
+
+if (speedSelect) {
+  speedSelect.addEventListener("change", () => {
+    playbackSpeed = Number(speedSelect.value) || 1.15;
+    if (playerNode) {
+      playerNode.port.postMessage({ type: "speed", speed: playbackSpeed });
     }
   });
 }

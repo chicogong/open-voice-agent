@@ -131,6 +131,7 @@ class VoiceSession:
         self._speech_active = False
         self._latest_asr_partial = ""
         self._welcomed = False
+        self._playback_until = 0.0
         self._history: list[dict[str, str]] = []
 
     @property
@@ -188,6 +189,7 @@ class VoiceSession:
     async def interrupt(self) -> None:
         """Immediately cancel active generation/TTS and advance turn_id so browser flushes audio."""
         self._turn_id += 1
+        self._playback_until = 0.0
         task = self._active_task
         self._active_task = None
         if task is not None and not task.done():
@@ -266,8 +268,10 @@ class VoiceSession:
                 if not sent_first_audio:
                     sent_first_audio = True
                     await self._set_state("speaking")
+                self._account_audio(pcm_chunk)
                 await self._send_bytes(header + pcm_chunk)
             if tid == self._turn_id:
+                await self._send_json({"type": "audio_end", "turn_id": tid})
                 self._history.append({"role": "assistant", "content": greeting})
                 await self._send_json({"type": "assistant_done", "turn_id": tid, "text": greeting})
         except asyncio.CancelledError:
@@ -281,6 +285,14 @@ class VoiceSession:
     def _has_active_turn(self) -> bool:
         return self._active_task is not None and not self._active_task.done()
 
+    def _is_ai_busy(self) -> bool:
+        return self._has_active_turn() or time.perf_counter() < self._playback_until
+
+    def _account_audio(self, pcm_bytes: bytes) -> None:
+        dur = len(pcm_bytes) / 2.0 / float(self.config.tts_sample_rate)
+        now = time.perf_counter()
+        self._playback_until = max(self._playback_until, now) + dur
+
     async def handle_audio(self, pcm_16k: bytes) -> None:
         """Process incoming 16 kHz PCM16LE mic frames through VAD -> Streaming ASR."""
         silence_override = self._resolve_silence_frames() if self._speech_active else None
@@ -288,7 +300,7 @@ class VoiceSession:
         for ev in events:
             # Instant barge-in while a turn is actively generating or speaking.
             # Check _has_active_turn() instead of _state so speech_start never masks frame 2..N.
-            if self._has_active_turn():
+            if self._is_ai_busy():
                 if ev.kind in {"speech_start", "speech_chunk"} and ev.prob >= self.config.vad_threshold:
                     self._barge_in_streak += 1
                     if self._barge_in_streak >= self.config.barge_in_frames:
@@ -355,7 +367,7 @@ class VoiceSession:
         await self._start_turn(cleaned, asr_ms=0.0, t_origin=time.perf_counter())
 
     async def _start_turn(self, user_text: str, *, asr_ms: float, t_origin: float) -> None:
-        if self._active_task is not None and not self._active_task.done():
+        if self._is_ai_busy():
             await self.interrupt()
 
         self._turn_id += 1
@@ -438,9 +450,12 @@ class VoiceSession:
                             "total_ms": total_ms,
                         }
                     )
+                self._account_audio(pcm_chunk)
                 await self._send_bytes(header + pcm_chunk)
 
             await producer
+            if tid == self._turn_id and sent_first_audio:
+                await self._send_json({"type": "audio_end", "turn_id": tid})
 
             reply_text = "".join(full_reply_parts).strip()
             if tid == self._turn_id and reply_text:

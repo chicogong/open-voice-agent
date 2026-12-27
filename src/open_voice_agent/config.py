@@ -57,7 +57,6 @@ PERSONA_PRESETS: dict[str, dict[str, str]] = {
 VOICE_PRESETS: list[dict[str, str]] = [
     {"id": "", "label": "默认音色"},
     {"id": "zh_ref_studio_vivian", "label": "Vivian 棚录"},
-    {"id": "zh_ref_studio_short", "label": "Vivian 极速"},
     {"id": "zh_ref_aishell", "label": "AISHELL 标准"},
 ]
 
@@ -104,7 +103,7 @@ class VoiceConfig:
     hold_silence_ms: int = 500
     min_speech_ms: int = 160
     pre_roll_ms: int = 256
-    barge_in_frames: int = 4
+    barge_in_frames: int = 2
 
     # Conversation
     persona: str = "assistant"
@@ -149,7 +148,7 @@ class VoiceConfig:
             silence_ms=silence_ms,
             fast_silence_ms=int(os.getenv("OVA_FAST_SILENCE_MS") or str(max(160, silence_ms - 100))),
             hold_silence_ms=int(os.getenv("OVA_HOLD_SILENCE_MS") or str(min(700, silence_ms + 180))),
-            barge_in_frames=int(os.getenv("OVA_BARGE_IN_FRAMES") or "4"),
+            barge_in_frames=int(os.getenv("OVA_BARGE_IN_FRAMES") or "2"),
             persona=persona if persona in PERSONA_PRESETS else "assistant",
             system_prompt=os.getenv("OVA_SYSTEM_PROMPT") or preset["prompt"],
             welcome_message=os.getenv("OVA_WELCOME_MESSAGE") or preset["welcome"],
