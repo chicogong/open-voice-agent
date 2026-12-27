@@ -1,4 +1,4 @@
-"""Streaming Silero VAD (ONNX v5) with pre-roll ring buffer and clean turn boundaries."""
+"""Streaming Silero VAD (ONNX v5) with pre-roll ring buffer and adaptive turn boundaries."""
 
 from __future__ import annotations
 
@@ -66,6 +66,9 @@ class SileroVad:
     def in_speech(self) -> bool:
         return self._in_speech
 
+    def set_silence_ms(self, silence_ms: int) -> None:
+        self.silence_frames = max(1, round(silence_ms / FRAME_MS))
+
     def reset(self) -> None:
         self._state = np.zeros((2, 1, 128), dtype=np.float32)
         self._context = np.zeros((1, CONTEXT_SAMPLES), dtype=np.float32)
@@ -90,10 +93,15 @@ class SileroVad:
         )
         return float(out[0][0])
 
-    def process(self, pcm_16k: bytes) -> list[VadEvent]:
+    def process(self, pcm_16k: bytes, *, silence_frames_override: int | None = None) -> list[VadEvent]:
         """Feed arbitrary-size 16 kHz PCM16LE bytes and emit 32ms VAD events."""
         self._buf.extend(pcm_16k)
         events: list[VadEvent] = []
+        target_silence = (
+            max(1, silence_frames_override)
+            if silence_frames_override is not None
+            else self.silence_frames
+        )
 
         while len(self._buf) >= FRAME_BYTES:
             frame = bytes(self._buf[:FRAME_BYTES])
@@ -120,7 +128,7 @@ class SileroVad:
                     events.append(VadEvent("speech_chunk", frame, prob))
                 else:
                     self._silent_frames += 1
-                    if self._silent_frames >= self.silence_frames:
+                    if self._silent_frames >= target_silence:
                         valid = self._speech_frames >= self.min_speech_frames
                         self._in_speech = False
                         self._speech_frames = 0

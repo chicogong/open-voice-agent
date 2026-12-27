@@ -51,6 +51,8 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
                 "version": "2.0.0",
                 "model": cfg.llm_model,
                 "tts_sample_rate": cfg.tts_sample_rate,
+                "tts_voice": cfg.tts_voice,
+                "persona": cfg.persona,
                 "vad_onnx": bool(cfg.vad_model_path and Path(cfg.vad_model_path).exists()),
             }
         )
@@ -91,6 +93,18 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
                         await session.interrupt()
                     elif mtype == "clear":
                         await session.clear_history()
+                    elif mtype == "welcome":
+                        await session.handle_welcome()
+                    elif mtype == "config":
+                        raw_silence = data.get("silence_ms")
+                        silence_val = int(raw_silence) if isinstance(raw_silence, (int, float)) else None
+                        voice_val = str(data["voice"]) if "voice" in data else None
+                        persona_val = str(data["persona"]) if "persona" in data else None
+                        await session.update_config(
+                            voice=voice_val,
+                            persona=persona_val,
+                            silence_ms=silence_val,
+                        )
                 elif msg.type is aiohttp.WSMsgType.ERROR:
                     break
         finally:

@@ -1,4 +1,4 @@
-"""Streaming OpenAI-compatible SSE LLM client with eager first-clause chunker."""
+"""Streaming OpenAI-compatible SSE LLM client with speech sanitizer and eager clause chunker."""
 
 from __future__ import annotations
 
@@ -11,12 +11,29 @@ import aiohttp
 _FIRST_CLAUSE_BREAK = frozenset("，。！？；：、,.!?;:\n")
 _SENTENCE_BREAK = frozenset("。！？.!?\n")
 _SOFT_BREAK = frozenset("，；：,;:")
-_MARKDOWN_RE = re.compile(r"[*#`_~]+")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
+_BRACKET_NOTE_RE = re.compile(
+    r"（[^）]{1,16}）|\([^)]{1,20}\)|【[^】]{1,16}】|\[[^\]]{1,20}\]"
+)
+_LIST_PREFIX_RE = re.compile(r"(?m)^\s*(?:[-•*]\s+|\d+[.)、]\s+)")
+_MARKDOWN_RE = re.compile(r"[*#`_~>]+")
+_EMOJI_RE = re.compile(
+    "[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0000FE0F\U0000200D]+"
+)
+_WHITESPACE_RE = re.compile(r"\s+")
 
 
 def clean_for_speech(text: str) -> str:
-    """Strip markdown syntax so TTS never reads formatting tokens aloud."""
-    return _MARKDOWN_RE.sub("", text).replace("\r", "").strip()
+    """Strip markdown, URLs, stage directions, list bullets, and emojis before TTS."""
+    out = _MD_LINK_RE.sub(r"\1", text)
+    out = _URL_RE.sub("", out)
+    out = _BRACKET_NOTE_RE.sub("", out)
+    out = _LIST_PREFIX_RE.sub("", out)
+    out = _MARKDOWN_RE.sub("", out)
+    out = _EMOJI_RE.sub("", out)
+    out = _WHITESPACE_RE.sub(" ", out.replace("\r", ""))
+    return out.strip()
 
 
 class SentenceChunker:
@@ -25,8 +42,8 @@ class SentenceChunker:
     def __init__(
         self,
         *,
-        first_min_chars: int = 4,
-        first_max_chars: int = 16,
+        first_min_chars: int = 2,
+        first_max_chars: int = 14,
         next_soft_chars: int = 24,
     ) -> None:
         self._first_min_chars = first_min_chars
@@ -72,19 +89,23 @@ class SentenceChunker:
             if not self._emitted_first:
                 if ch in _FIRST_CLAUSE_BREAK and i + 1 >= self._first_min_chars:
                     return i + 1
-                # No punctuation yet, but the opening clause is already long enough to speak.
-                if i + 1 >= self._first_max_chars and ch not in _FIRST_CLAUSE_BREAK:
-                    return i + 1
             else:
-                if ch in _SENTENCE_BREAK:
+                if ch in _SENTENCE_BREAK and i + 1 >= 4:
                     return i + 1
                 if ch in _SOFT_BREAK and i + 1 >= self._next_soft_chars:
                     return i + 1
+
+        if not self._emitted_first and len(self._buf) >= self._first_max_chars:
+            # Prefer snapping to a word boundary for English text so words are never chopped in half.
+            space_idx = self._buf.rfind(" ", self._first_min_chars, self._first_max_chars + 1)
+            if space_idx >= self._first_min_chars:
+                return space_idx + 1
+            return self._first_max_chars
         return None
 
 
 class StreamingLlm:
-    """Streams token deltas from any OpenAI-compatible /chat/completions endpoint."""
+    """Minimal aiohttp SSE client for any OpenAI-compatible /chat/completions endpoint."""
 
     def __init__(
         self,
@@ -94,27 +115,28 @@ class StreamingLlm:
         *,
         temperature: float = 0.4,
         max_tokens: int = 220,
+        timeout_s: float = 30.0,
     ) -> None:
-        self._endpoint = f"{base_url.rstrip('/')}/chat/completions"
+        self._endpoint = base_url.rstrip("/") + "/chat/completions"
         self._model = model
         self._api_key = api_key
         self._temperature = temperature
         self._max_tokens = max_tokens
+        self._timeout = aiohttp.ClientTimeout(total=timeout_s, sock_connect=5.0)
         self._session: aiohttp.ClientSession | None = None
 
     async def _ensure_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=30)
-            self._session = aiohttp.ClientSession(timeout=timeout)
+            self._session = aiohttp.ClientSession(timeout=self._timeout)
         return self._session
 
     async def stream_chat(self, messages: list[dict[str, str]]) -> AsyncIterator[str]:
-        """Yield incremental text deltas from SSE stream."""
+        """Yield incremental assistant text deltas as soon as they arrive over SSE."""
         session = await self._ensure_session()
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+
         payload = {
             "model": self._model,
             "messages": messages,
@@ -129,14 +151,14 @@ class StreamingLlm:
                 line = raw_line.decode("utf-8", errors="ignore").strip()
                 if not line or not line.startswith("data:"):
                     continue
-                body = line[5:].strip()
-                if body == "[DONE]":
-                    break
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    return
                 try:
-                    event = json.loads(body)
+                    obj = json.loads(data_str)
                 except json.JSONDecodeError:
                     continue
-                choices = event.get("choices")
+                choices = obj.get("choices")
                 if not choices:
                     continue
                 delta = choices[0].get("delta") or {}

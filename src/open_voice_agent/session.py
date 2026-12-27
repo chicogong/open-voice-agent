@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import struct
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -13,16 +14,71 @@ from typing import Any, Literal
 import aiohttp
 
 from .asr import StreamingAsr
-from .config import VoiceConfig
+from .config import PERSONA_PRESETS, VOICE_PRESETS, VoiceConfig
 from .llm import SentenceChunker, StreamingLlm
 from .tts import StreamingTts
-from .vad import SileroVad
+from .vad import FRAME_MS, SileroVad
 
 logger = logging.getLogger(__name__)
 _UPSTREAM_ERRORS = (aiohttp.ClientError, OSError, TimeoutError, RuntimeError, ValueError)
 SessionState = Literal["idle", "listening", "thinking", "speaking"]
 SendJsonFn = Callable[[dict[str, Any]], Awaitable[None]]
 SendBytesFn = Callable[[bytes], Awaitable[None]]
+
+_TERMINAL_PUNCT = frozenset("。！？.!?")
+_CONTINUATION_SUFFIXES = (
+    "，",
+    "、",
+    ",",
+    ";",
+    ":",
+    "就是",
+    "然后",
+    "但是",
+    "因为",
+    "如果",
+    "所以",
+    "那个",
+    "还有",
+    "不过",
+    "而且",
+    " and",
+    " but",
+    " so",
+    " because",
+    " or",
+)
+_PUNCT_STRIP_RE = re.compile(r"[\s，。！？；：、,.!?;:~～…—\-]+")
+_FILLER_NOISE = frozenset(
+    {
+        "嗯",
+        "啊",
+        "哦",
+        "呃",
+        "哎",
+        "呵",
+        "哈",
+        "额",
+        "唔",
+        "唉",
+        "诶",
+        "呀",
+        "um",
+        "uh",
+        "hmm",
+        "hm",
+        "ah",
+        "eh",
+    }
+)
+
+
+def is_noise_utterance(text: str) -> bool:
+    """Filter isolated single-syllable filler noise while keeping real short commands."""
+    core = _PUNCT_STRIP_RE.sub("", text).lower()
+    if not core:
+        return True
+    return core in _FILLER_NOISE
 
 
 class VoiceSession:
@@ -73,6 +129,8 @@ class VoiceSession:
         self._active_task: asyncio.Task[None] | None = None
         self._barge_in_streak = 0
         self._speech_active = False
+        self._latest_asr_partial = ""
+        self._welcomed = False
         self._history: list[dict[str, str]] = []
 
     @property
@@ -93,6 +151,13 @@ class VoiceSession:
                 "type": "ready",
                 "sample_rate": self.config.tts_sample_rate,
                 "model": self.config.llm_model,
+                "voice": self.config.tts_voice,
+                "persona": self.config.persona,
+                "silence_ms": self.config.silence_ms,
+                "voices": VOICE_PRESETS,
+                "personas": [
+                    {"id": pid, "label": info["label"]} for pid, info in PERSONA_PRESETS.items()
+                ],
             }
         )
         await self._set_state("idle")
@@ -103,9 +168,22 @@ class VoiceSession:
             await self._send_json({"type": "state", "state": state})
 
     async def _on_asr_partial(self, text: str) -> None:
+        self._latest_asr_partial = text.strip()
         await self._send_json(
             {"type": "transcript", "role": "user", "text": text, "final": False}
         )
+
+    def _resolve_silence_frames(self) -> int:
+        """Lightweight zero-latency semantic endpointing based on streaming ASR partial text."""
+        partial = self._latest_asr_partial
+        if not partial:
+            return self._vad.silence_frames
+        lowered = partial.lower()
+        if any(lowered.endswith(suffix) for suffix in _CONTINUATION_SUFFIXES):
+            return max(self._vad.silence_frames, round(self.config.hold_silence_ms / FRAME_MS))
+        if len(partial) >= 4 and partial[-1] in _TERMINAL_PUNCT:
+            return max(1, round(self.config.fast_silence_ms / FRAME_MS))
+        return self._vad.silence_frames
 
     async def interrupt(self) -> None:
         """Immediately cancel active generation/TTS and advance turn_id so browser flushes audio."""
@@ -123,14 +201,90 @@ class VoiceSession:
     async def clear_history(self) -> None:
         await self.interrupt()
         self._history.clear()
+        self._welcomed = False
         await self._send_json({"type": "cleared"})
+
+    async def update_config(
+        self,
+        *,
+        voice: str | None = None,
+        persona: str | None = None,
+        silence_ms: int | None = None,
+    ) -> None:
+        """Apply live session-level tuning (voice, persona, endpointing) without restarting."""
+        if voice is not None:
+            self.config.tts_voice = voice.strip()
+            setter = getattr(self._tts, "set_voice", None)
+            if callable(setter):
+                setter(self.config.tts_voice)
+
+        if persona is not None and persona in PERSONA_PRESETS and persona != self.config.persona:
+            preset = PERSONA_PRESETS[persona]
+            self.config.persona = persona
+            self.config.system_prompt = preset["prompt"]
+            self.config.welcome_message = preset["welcome"]
+            self._history.clear()
+            self._welcomed = False
+
+        if silence_ms is not None:
+            clamped = max(160, min(1000, int(silence_ms)))
+            self.config.silence_ms = clamped
+            self.config.fast_silence_ms = max(160, clamped - 100)
+            self.config.hold_silence_ms = min(700, clamped + 180)
+            self._vad.set_silence_ms(clamped)
+
+        await self._send_json(
+            {
+                "type": "config_updated",
+                "voice": self.config.tts_voice,
+                "persona": self.config.persona,
+                "silence_ms": self.config.silence_ms,
+            }
+        )
+
+    async def handle_welcome(self) -> None:
+        """Speak the active persona greeting once on mic start; immediately barge-in interruptible."""
+        greeting = self.config.welcome_message.strip()
+        if not greeting or self._welcomed or self._history or self._has_active_turn():
+            return
+        self._welcomed = True
+        self._turn_id += 1
+        tid = self._turn_id
+        self._active_task = asyncio.create_task(self._run_welcome(tid, greeting))
+
+    async def _run_welcome(self, tid: int, greeting: str) -> None:
+        async def _single_clause() -> AsyncIterator[str]:
+            yield greeting
+
+        header = struct.pack("<I", tid)
+        sent_first_audio = False
+        try:
+            await self._send_json({"type": "assistant_delta", "turn_id": tid, "delta": greeting})
+            async for pcm_chunk in self._tts.synthesize_stream(f"welcome-{tid}", _single_clause()):
+                if tid != self._turn_id:
+                    break
+                if not sent_first_audio:
+                    sent_first_audio = True
+                    await self._set_state("speaking")
+                await self._send_bytes(header + pcm_chunk)
+            if tid == self._turn_id:
+                self._history.append({"role": "assistant", "content": greeting})
+                await self._send_json({"type": "assistant_done", "turn_id": tid, "text": greeting})
+        except asyncio.CancelledError:
+            raise
+        except _UPSTREAM_ERRORS as exc:
+            logger.debug("Welcome greeting skipped due to TTS error: %s", exc)
+        finally:
+            if tid == self._turn_id:
+                await self._set_state("listening" if self._speech_active else "idle")
 
     def _has_active_turn(self) -> bool:
         return self._active_task is not None and not self._active_task.done()
 
     async def handle_audio(self, pcm_16k: bytes) -> None:
         """Process incoming 16 kHz PCM16LE mic frames through VAD -> Streaming ASR."""
-        events = self._vad.process(pcm_16k)
+        silence_override = self._resolve_silence_frames() if self._speech_active else None
+        events = self._vad.process(pcm_16k, silence_frames_override=silence_override)
         for ev in events:
             # Instant barge-in while a turn is actively generating or speaking.
             # Check _has_active_turn() instead of _state so speech_start never masks frame 2..N.
@@ -145,6 +299,7 @@ class VoiceSession:
 
             if ev.kind == "speech_start":
                 self._speech_active = True
+                self._latest_asr_partial = ""
                 if not self._has_active_turn():
                     await self._set_state("listening")
                 try:
@@ -161,6 +316,7 @@ class VoiceSession:
             elif ev.kind == "speech_abort":
                 self._speech_active = False
                 self._barge_in_streak = 0
+                self._latest_asr_partial = ""
                 await self._asr.reset()
                 if not self._has_active_turn():
                     await self._set_state("idle")
@@ -168,6 +324,7 @@ class VoiceSession:
             elif ev.kind == "speech_end":
                 self._speech_active = False
                 self._barge_in_streak = 0
+                self._latest_asr_partial = ""
                 try:
                     await self._asr.send_audio(ev.pcm)
                     t_speech_end = time.perf_counter()
@@ -181,7 +338,7 @@ class VoiceSession:
                         await self._set_state("idle")
                     continue
 
-                if not transcript:
+                if not transcript or is_noise_utterance(transcript):
                     if not self._has_active_turn():
                         await self._set_state("idle")
                     continue

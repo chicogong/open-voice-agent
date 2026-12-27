@@ -1,5 +1,7 @@
 const connDot = document.getElementById("connDot");
 const latencyPill = document.getElementById("latencyPill");
+const personaSelect = document.getElementById("personaSelect");
+const voiceSelect = document.getElementById("voiceSelect");
 const clearBtn = document.getElementById("clearBtn");
 const orbWrap = document.getElementById("orbWrap");
 const statusText = document.getElementById("statusText");
@@ -59,9 +61,16 @@ class Pcm16Downsampler extends AudioWorkletProcessor {
     while (pos < ch.length) {
       const idx = Math.floor(pos);
       const frac = pos - idx;
-      const s0 = ch[idx] || 0;
-      const s1 = idx + 1 < ch.length ? ch[idx + 1] : s0;
-      const s = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+      let raw;
+      if (this.ratio >= 2 && idx > 0 && idx + 1 < ch.length) {
+        // Lightweight 3-tap triangular anti-aliasing filter for 48k -> 16k decimation.
+        raw = 0.25 * ch[idx - 1] + 0.5 * ch[idx] + 0.25 * ch[idx + 1];
+      } else {
+        const s0 = ch[idx] || 0;
+        const s1 = idx + 1 < ch.length ? ch[idx + 1] : s0;
+        raw = s0 + (s1 - s0) * frac;
+      }
+      const s = Math.max(-1, Math.min(1, raw));
       this.buf.push(s < 0 ? s * 32768 : s * 32767);
       pos += this.ratio;
     }
@@ -89,8 +98,11 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.writePos = 0;
     this.available = 0;
     this.frac = 0;
-    this.jitterSec = 0.07;
+    this.jitterSec = 0.045;
+    this.maxJitterSec = 0.095;
     this.fadeSec = 0.006;
+    this.dcPrevIn = 0;
+    this.dcPrevOut = 0;
     this.drainWaitSec = 0.16;
     this.mode = "priming";
     this.gain = 0;
@@ -201,6 +213,14 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.tailFrom = this.lastOut;
   }
 
+  removeDc(x) {
+    // 1-pole DC blocker (~38 Hz @ 48 kHz) so AGC never amplifies DC offset or rumble.
+    const y = x - this.dcPrevIn + 0.995 * this.dcPrevOut;
+    this.dcPrevIn = x;
+    this.dcPrevOut = y;
+    return y;
+  }
+
   applyAgc(raw) {
     const abs = Math.abs(raw);
     // Update speech loudness envelope only on voiced samples (> -48 dBFS) to avoid noise pumping.
@@ -229,7 +249,10 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
       let y = 0;
 
       if (this.mode === "flushing") {
-        const shaped = this.available > 0 ? this.readInterpolated() : this.lastOut;
+        const shaped =
+          this.available > 0
+            ? this.applyAgc(this.removeDc(this.readInterpolated())) * Math.max(this.gain, 0.01)
+            : this.lastOut;
         const env = this.flushTotal > 0 ? this.flushLeft / this.flushTotal : 0;
         y = shaped * Math.max(0, env);
         this.flushLeft--;
@@ -277,7 +300,10 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
         if (!endOfStream && this.available === 1 && this.frac < 0.999) {
           // still have the held sample
         } else {
-          if (!endOfStream) this.underruns++;
+          if (!endOfStream) {
+            this.underruns++;
+            this.jitterSec = Math.min(this.maxJitterSec, this.jitterSec + 0.015);
+          }
           if (this.available > 0 && endOfStream) this.dropFront(this.available);
           if (Math.abs(this.lastOut) > 0.00001) {
             this.startTail();
@@ -297,7 +323,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
       }
 
       if (this.gain < 1) this.gain = Math.min(1, this.gain + fadeStep);
-      y = this.applyAgc(this.readInterpolated()) * this.gain;
+      y = this.applyAgc(this.removeDc(this.readInterpolated())) * this.gain;
       this.lastOut = y;
       out[i] = y;
       sum += y * y;
@@ -541,6 +567,30 @@ function connectWs() {
         assistantEls.clear();
         liveUserEl = null;
         flushPlayback();
+        if (personaSelect && Array.isArray(msg.personas)) {
+          personaSelect.replaceChildren();
+          for (const p of msg.personas) {
+            const opt = document.createElement("option");
+            opt.value = p.id;
+            opt.textContent = p.label;
+            personaSelect.appendChild(opt);
+          }
+          if (msg.persona) personaSelect.value = msg.persona;
+        }
+        if (voiceSelect && Array.isArray(msg.voices)) {
+          voiceSelect.replaceChildren();
+          for (const v of msg.voices) {
+            const opt = document.createElement("option");
+            opt.value = v.id;
+            opt.textContent = v.label;
+            voiceSelect.appendChild(opt);
+          }
+          voiceSelect.value = msg.voice || "";
+        }
+        break;
+      case "config_updated":
+        if (personaSelect && msg.persona) personaSelect.value = msg.persona;
+        if (voiceSelect && typeof msg.voice === "string") voiceSelect.value = msg.voice;
         break;
       case "state":
         setState(msg.state);
@@ -634,6 +684,9 @@ async function startMic() {
     micBtn.setAttribute("aria-pressed", "true");
     micLabel.textContent = "停止麦克风";
     setState("idle");
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "welcome" }));
+    }
   } finally {
     micStarting = false;
   }
@@ -704,3 +757,20 @@ function animateOrb() {
 
 connectWs();
 requestAnimationFrame(animateOrb);
+
+if (personaSelect) {
+  personaSelect.addEventListener("change", () => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      flushPlayback();
+      ws.send(JSON.stringify({ type: "config", persona: personaSelect.value }));
+    }
+  });
+}
+
+if (voiceSelect) {
+  voiceSelect.addEventListener("change", () => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "config", voice: voiceSelect.value }));
+    }
+  });
+}

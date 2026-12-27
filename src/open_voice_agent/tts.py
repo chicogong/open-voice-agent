@@ -46,6 +46,13 @@ class StreamingTts:
         self._warmup_task: asyncio.Task[None] | None = None
         self._warm_lock = asyncio.Lock()
 
+    @property
+    def voice(self) -> str:
+        return self._voice
+
+    def set_voice(self, voice: str) -> None:
+        self._voice = voice.strip()
+
     async def _ensure_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession()
@@ -88,7 +95,6 @@ class StreamingTts:
         """Bi-directionally stream LLM clauses in and yield raw PCM16LE bytes out."""
         ws, was_warm = await self._take_ws()
         aligner = Pcm16Aligner()
-        cancelled = False
         sent_texts: list[str] = []
         yielded_any = False
 
@@ -193,7 +199,6 @@ class StreamingTts:
                     break
             await sender_task
         except asyncio.CancelledError:
-            cancelled = True
             sender_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, aiohttp.ClientError, OSError):
                 await sender_task
@@ -209,8 +214,8 @@ class StreamingTts:
             if not ws.closed:
                 with contextlib.suppress(aiohttp.ClientError, OSError):
                     await ws.close()
-            if not cancelled:
-                self._schedule_warmup()
+            # Always pre-warm the next socket (including post-barge-in) so the next turn has zero handshake delay.
+            self._schedule_warmup()
 
     async def close(self) -> None:
         if self._warmup_task is not None and not self._warmup_task.done():

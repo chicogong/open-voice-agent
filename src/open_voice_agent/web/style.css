@@ -74,6 +74,27 @@ body {
   gap: 10px;
 }
 
+
+.pill-select {
+  appearance: none;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pill-select:hover,
+.pill-select:focus {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: var(--surface-2);
+}
+
 .latency-pill {
   font-size: 12px;
   font-variant-numeric: tabular-nums;

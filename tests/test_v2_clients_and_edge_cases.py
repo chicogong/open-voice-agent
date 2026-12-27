@@ -442,3 +442,130 @@ console.log(JSON.stringify({ quiet: runTone(0.018), loud: runTone(0.55) }));
     assert res["quiet"]["peak"] < 0.99, res
     # Already-loud TTS protected from clipping
     assert res["loud"]["peak"] <= 0.99, res
+
+
+def test_clean_for_speech_strips_stage_directions_urls_and_emojis() -> None:
+    from open_voice_agent.llm import clean_for_speech
+
+    raw = "（轻笑）好的，详见 [官方文档](https://example.com/docs) 和 https://foo.bar/baz 😊\n1. 第一点\n- 第二点【补充】"
+    cleaned = clean_for_speech(raw)
+    assert "轻笑" not in cleaned
+    assert "补充" not in cleaned
+    assert "https://" not in cleaned
+    assert "官方文档" in cleaned
+    assert "😊" not in cleaned
+    assert not cleaned.startswith("1.")
+
+
+def test_sentence_chunker_eager_two_char_and_english_word_snap() -> None:
+    from open_voice_agent.llm import SentenceChunker
+
+    chunker = SentenceChunker()
+    assert chunker.feed("好的，马上帮你查。") == ["好的，", "马上帮你查。"]
+
+    en = SentenceChunker()
+    out = en.feed("Hello world testing long sentence without punct")
+    assert out and out[0].endswith("world")
+
+
+def test_noise_filter_drops_fillers_keeps_commands() -> None:
+    from open_voice_agent.session import is_noise_utterance
+
+    for noise in ("", "  ", "嗯", "啊。", "呃...", "uh", "hmm!"):
+        assert is_noise_utterance(noise) is True
+    for valid in ("停", "好", "不对", "为什么", "stop", "yes"):
+        assert is_noise_utterance(valid) is False
+
+
+def test_session_semantic_endpointing_config_and_welcome() -> None:
+    asyncio.run(_run_session_semantic_endpointing_config_and_welcome())
+
+
+async def _run_session_semantic_endpointing_config_and_welcome() -> None:
+    from open_voice_agent.config import VoiceConfig
+    from open_voice_agent.session import VoiceSession
+
+    events: list[dict] = []
+    audio_out: list[bytes] = []
+
+    class StubTts:
+        def __init__(self) -> None:
+            self.voice = ""
+            self.calls: list[str] = []
+
+        def set_voice(self, voice: str) -> None:
+            self.voice = voice
+
+        async def warmup(self) -> None:
+            return None
+
+        async def synthesize_stream(self, task_id: str, text_chunks):
+            texts = [t async for t in text_chunks]
+            self.calls.append(f"{task_id}:{self.voice}:{''.join(texts)}")
+            yield b"\x00\x01" * 160
+
+        async def close(self) -> None:
+            return None
+
+    class StubAsr:
+        async def send_audio(self, pcm: bytes) -> None:
+            return None
+
+        async def finish(self) -> str:
+            return ""
+
+        async def reset(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    class StubLlm:
+        async def stream_chat(self, messages):
+            yield "收到。"
+
+        async def close(self) -> None:
+            return None
+
+    tts = StubTts()
+    cfg = VoiceConfig(silence_ms=320, fast_silence_ms=220, hold_silence_ms=500)
+    session = VoiceSession(
+        cfg,
+        lambda m: _append_async(events, m),
+        lambda b: _append_async(audio_out, b),
+        asr=StubAsr(),  # type: ignore[arg-type]
+        llm=StubLlm(),  # type: ignore[arg-type]
+        tts=tts,  # type: ignore[arg-type]
+    )
+    await session.start()
+
+    # Semantic endpointing thresholds
+    session._latest_asr_partial = "今天天气怎么样？"
+    assert session._resolve_silence_frames() == round(220 / 32)
+    session._latest_asr_partial = "我觉得这个方案因为"
+    assert session._resolve_silence_frames() == round(500 / 32)
+    session._latest_asr_partial = "正在说话"
+    assert session._resolve_silence_frames() == round(320 / 32)
+
+    # Live config update (voice + persona + silence_ms)
+    await session.update_config(voice="zh_ref_studio_vivian", persona="tech", silence_ms=280)
+    assert tts.voice == "zh_ref_studio_vivian"
+    assert session.config.persona == "tech"
+    assert session.config.silence_ms == 280
+
+    # Welcome greeting plays once and uses updated voice
+    await session.handle_welcome()
+    assert session._active_task is not None
+    await session._active_task
+    assert len(tts.calls) == 1
+    assert "zh_ref_studio_vivian" in tts.calls[0]
+    assert len(audio_out) == 1
+
+    # Second welcome call is a no-op
+    await session.handle_welcome()
+    assert len(tts.calls) == 1
+    await session.close()
+
+
+async def _append_async(target: list, item) -> None:
+    target.append(item)

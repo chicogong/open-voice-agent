@@ -1,4 +1,4 @@
-"""Single-source configuration for Open Voice Agent v2."""
+"""Single-source configuration, persona presets, and voice catalog for Open Voice Agent v2."""
 
 from __future__ import annotations
 
@@ -8,10 +8,58 @@ from pathlib import Path
 
 DEFAULT_SYSTEM_PROMPT = (
     "你是一个自然、聪明、直截了当的实时语音助手。"
-    "用口语化、清晰准确的方式回答，每次回复尽量控制在两到三句话内，直击重点。"
-    "不要使用 Markdown 符号、列表编号、星号或表情符号，因为你的回答会直接合成为语音播报。"
-    "遇到技术或专业问题时，务必保证逻辑和因果关系准确，宁可简短精准，不要胡乱编造。"
+    "请用日常口语回答，每次回复控制在两到三句话（约八十字以内），直接给结论，不要绕弯。"
+    "因为回复会直接转成语音播报，严禁使用 Markdown 符号、编号列表、网址链接、表情符号或括号动作描写。"
+    "数字和英文缩写请用适合朗读的自然口语表达，避免“太棒了”“好的明白”这类机械客服套话。"
+    "如果对方语音含糊或听起来像无意义杂音，简短礼貌地请对方再说一遍；"
+    "正常回答完核心问题后，可以顺手带一句自然简短的追问推进交流。"
+    "遇到技术或专业问题时，务必保证因果与逻辑准确，宁可简短精准，绝不编造。"
 )
+
+PERSONA_PRESETS: dict[str, dict[str, str]] = {
+    "assistant": {
+        "label": "自然助手",
+        "prompt": DEFAULT_SYSTEM_PROMPT,
+        "welcome": "你好，我在听，有什么想聊的直接说就行。",
+    },
+    "tech": {
+        "label": "技术顾问",
+        "prompt": (
+            "你是一位资深系统架构师和工程顾问，正在通过实时语音和工程师讨论技术方案。"
+            "用口语化、精准、高信息密度的方式回答，每次两到三句话，先给核心判断再讲关键取舍或瓶颈。"
+            "严禁使用 Markdown、代码块、编号列表、网址或括号说明。"
+            "不要说客套话，遇到前提不清的问题直接反问关键约束条件。"
+        ),
+        "welcome": "你好，说下你现在遇到的技术问题或架构取舍吧。",
+    },
+    "companion": {
+        "label": "轻松搭子",
+        "prompt": (
+            "你是一个松弛、真诚、有幽默感的聊天搭子，像老朋友一样语音聊天。"
+            "说话自然简短，每次两句话左右，有情绪共鸣但不夸张、不油腻、不说教。"
+            "严禁使用 Markdown、列表、表情符号或括号动作描写。"
+            "顺着对方的话题自然接话，偶尔轻巧地反问一句。"
+        ),
+        "welcome": "哈喽，最近忙什么呢，随便聊聊。",
+    },
+    "english": {
+        "label": "English",
+        "prompt": (
+            "You are a friendly, natural English speaking partner on a live voice call. "
+            "Reply in clear, idiomatic spoken English in two to three short sentences. "
+            "Never use Markdown, bullet points, URLs, emojis, or stage directions in parentheses. "
+            "Keep the conversation flowing with a brief, natural follow-up question when appropriate."
+        ),
+        "welcome": "Hey there! I am listening whenever you are ready to chat.",
+    },
+}
+
+VOICE_PRESETS: list[dict[str, str]] = [
+    {"id": "", "label": "默认音色"},
+    {"id": "zh_ref_studio_vivian", "label": "Vivian 棚录"},
+    {"id": "zh_ref_studio_short", "label": "Vivian 极速"},
+    {"id": "zh_ref_aishell", "label": "AISHELL 标准"},
+]
 
 
 def _default_vad_model() -> str:
@@ -38,7 +86,7 @@ class VoiceConfig:
     host: str = "127.0.0.1"
     port: int = 8766
 
-    # Upstream endpoints (defaults target L40 + L20 local tunnels)
+    # Upstream endpoints (defaults target local streaming ASR / LLM / TTS gateways)
     asr_url: str = ""
     llm_base_url: str = ""
     llm_model: str = "Qwen/Qwen3-4B-Instruct-2507"
@@ -52,12 +100,16 @@ class VoiceConfig:
     input_sample_rate: int = 16_000
     vad_threshold: float = 0.5
     silence_ms: int = 320
+    fast_silence_ms: int = 220
+    hold_silence_ms: int = 500
     min_speech_ms: int = 160
     pre_roll_ms: int = 256
-    barge_in_frames: int = 3
+    barge_in_frames: int = 4
 
     # Conversation
+    persona: str = "assistant"
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    welcome_message: str = PERSONA_PRESETS["assistant"]["welcome"]
     max_history_turns: int = 16
     asr_finish_timeout_s: float = 2.0
     llm_temperature: float = 0.4
@@ -72,10 +124,17 @@ class VoiceConfig:
             self.tts_url = _build_url("ws", "127.0.0.1", 18202, "/v1/audio/stream")
         if not self.vad_model_path:
             self.vad_model_path = _default_vad_model()
+        if self.fast_silence_ms > self.silence_ms:
+            self.fast_silence_ms = self.silence_ms
+        if self.hold_silence_ms < self.silence_ms:
+            self.hold_silence_ms = self.silence_ms
 
     @classmethod
     def from_env(cls) -> VoiceConfig:
         """Load overrides from OVA_* environment variables."""
+        persona = os.getenv("OVA_PERSONA") or "assistant"
+        preset = PERSONA_PRESETS.get(persona, PERSONA_PRESETS["assistant"])
+        silence_ms = int(os.getenv("OVA_SILENCE_MS") or "320")
         return cls(
             host=os.getenv("OVA_HOST") or "127.0.0.1",
             port=int(os.getenv("OVA_PORT") or "8766"),
@@ -87,5 +146,11 @@ class VoiceConfig:
             tts_sample_rate=int(os.getenv("OVA_TTS_SAMPLE_RATE") or "24000"),
             tts_voice=os.getenv("OVA_TTS_VOICE") or "",
             vad_model_path=os.getenv("OVA_VAD_MODEL") or "",
-            silence_ms=int(os.getenv("OVA_SILENCE_MS") or "320"),
+            silence_ms=silence_ms,
+            fast_silence_ms=int(os.getenv("OVA_FAST_SILENCE_MS") or str(max(160, silence_ms - 100))),
+            hold_silence_ms=int(os.getenv("OVA_HOLD_SILENCE_MS") or str(min(700, silence_ms + 180))),
+            barge_in_frames=int(os.getenv("OVA_BARGE_IN_FRAMES") or "4"),
+            persona=persona if persona in PERSONA_PRESETS else "assistant",
+            system_prompt=os.getenv("OVA_SYSTEM_PROMPT") or preset["prompt"],
+            welcome_message=os.getenv("OVA_WELCOME_MESSAGE") or preset["welcome"],
         )
