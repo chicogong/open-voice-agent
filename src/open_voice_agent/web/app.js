@@ -46,17 +46,24 @@ class Pcm16Downsampler extends AudioWorkletProcessor {
   constructor() {
     super();
     this.ratio = sampleRate / 16000;
+    this.phase = 0;
     this.buf = [];
     this.frameSize = 512;
   }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
     if (!ch) return true;
-    for (let i = 0; i < ch.length; i += this.ratio) {
-      const idx = Math.floor(i);
-      const s = Math.max(-1, Math.min(1, ch[idx] || 0));
+    let pos = this.phase;
+    while (pos < ch.length) {
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = ch[idx] || 0;
+      const s1 = idx + 1 < ch.length ? ch[idx + 1] : s0;
+      const s = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
       this.buf.push(s < 0 ? s * 32768 : s * 32767);
+      pos += this.ratio;
     }
+    this.phase = pos - ch.length;
     while (this.buf.length >= this.frameSize) {
       const slice = this.buf.splice(0, this.frameSize);
       const pcm = new Int16Array(slice);
@@ -94,6 +101,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.flushLeft = 0;
     this.flushTotal = 1;
     this.underruns = 0;
+    this.meterCounter = 0;
     this.port.onmessage = (ev) => this.onMessage(ev.data);
   }
 
@@ -271,13 +279,17 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
       sum += y * y;
     }
 
-    const rms = Math.sqrt(sum / out.length);
-    this.port.postMessage({
-      level: Math.min(1, rms * 3.2),
-      underruns: this.underruns,
-      mode: this.mode,
-      buffered: this.available,
-    });
+    this.meterCounter++;
+    if (this.meterCounter >= 16) {
+      this.meterCounter = 0;
+      const rms = Math.sqrt(sum / out.length);
+      this.port.postMessage({
+        level: Math.min(1, rms * 3.2),
+        underruns: this.underruns,
+        mode: this.mode,
+        buffered: this.available,
+      });
+    }
     return true;
   }
 }
@@ -493,6 +505,9 @@ function connectWs() {
     switch (msg.type) {
       case "ready":
         ttsSampleRate = msg.sample_rate || 24000;
+        activeTurnId = 0;
+        cancelledTurnId = 0;
+        flushPlayback();
         break;
       case "state":
         setState(msg.state);

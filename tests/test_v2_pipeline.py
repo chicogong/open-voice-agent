@@ -248,3 +248,78 @@ def test_pcm16_aligner_holds_odd_trailing_byte() -> None:
     leftover = Pcm16Aligner()
     assert leftover.push(b"\x07") == b""
     assert leftover.push(b"\x08\x09") == b"\x07\x08"
+
+
+def test_barge_in_multi_frame_streak_actually_cancels_active_turn() -> None:
+    """Regression: speech_start on frame 1 must not mask frame 2..N barge-in detection."""
+
+    async def _run() -> None:
+        events: list[dict] = []
+
+        async def send_json(payload: dict) -> None:
+            events.append(payload)
+
+        async def send_bytes(_payload: bytes) -> None:
+            pass
+
+        cfg = VoiceConfig(vad_model_path="", barge_in_frames=3)
+        session = VoiceSession(
+            cfg,
+            send_json,
+            send_bytes,
+            vad=SileroVad("", threshold=0.5, silence_ms=160, min_speech_ms=96),
+            asr=_FakeAsr("新问题"),  # type: ignore[arg-type]
+            llm=_FakeLlm(["第一句很长，", "第二句也很长。"], delay_s=0.2),  # type: ignore[arg-type]
+            tts=_FakeTts(delay_s=0.2),  # type: ignore[arg-type]
+        )
+        await session.start()
+        await session.handle_text("开始讲故事")
+        await asyncio.sleep(0.03)
+        events.clear()  # Ignore pre-turn interrupt from handle_text
+
+        # 2 frames is below barge_in_frames=3 -> must NOT interrupt yet
+        await session.handle_audio(_tone_pcm(2))
+        assert not any(e["type"] == "interrupt" for e in events)
+        assert session.state == "thinking"
+
+        # 3rd speech frame reaches threshold -> MUST interrupt and switch to listening
+        await session.handle_audio(_tone_pcm(1))
+        assert any(e["type"] == "interrupt" for e in events)
+        assert session.state == "listening"
+        await session.close()
+
+    asyncio.run(_run())
+
+
+def test_short_noise_burst_aborts_and_resets_asr_and_state() -> None:
+    """Regression: < min_speech_ms noise must emit speech_abort, reset ASR, and return to idle."""
+
+    async def _run() -> None:
+        events: list[dict] = []
+
+        async def send_json(payload: dict) -> None:
+            events.append(payload)
+
+        async def send_bytes(_payload: bytes) -> None:
+            pass
+
+        asr = _FakeAsr("不应该提交")
+        cfg = VoiceConfig(vad_model_path="", silence_ms=96, min_speech_ms=160)
+        session = VoiceSession(
+            cfg,
+            send_json,
+            send_bytes,
+            vad=SileroVad("", threshold=0.5, silence_ms=96, min_speech_ms=160),
+            asr=asr,  # type: ignore[arg-type]
+            llm=_FakeLlm(["不会触发"]),  # type: ignore[arg-type]
+            tts=_FakeTts(),  # type: ignore[arg-type]
+        )
+        await session.start()
+        # 2 frames (64ms < 160ms) followed by 4 silent frames (128ms >= 96ms)
+        await session.handle_audio(_tone_pcm(2) + _silence_pcm(4))
+        assert asr.resets == 1
+        assert session.state == "idle"
+        assert not any(e["type"] == "transcript" for e in events)
+        await session.close()
+
+    asyncio.run(_run())

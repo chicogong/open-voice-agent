@@ -42,6 +42,7 @@ class StreamingTts:
         self.sample_rate = sample_rate
         self._session: aiohttp.ClientSession | None = None
         self._idle_ws: aiohttp.ClientWebSocketResponse | None = None
+        self._warmup_task: asyncio.Task[None] | None = None
         self._warm_lock = asyncio.Lock()
 
     async def _ensure_session(self) -> aiohttp.ClientSession:
@@ -74,7 +75,8 @@ class StreamingTts:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        loop.create_task(self.warmup())
+        if self._warmup_task is None or self._warmup_task.done():
+            self._warmup_task = loop.create_task(self.warmup())
 
     async def synthesize_stream(
         self,
@@ -152,6 +154,11 @@ class StreamingTts:
             _ = cancelled
 
     async def close(self) -> None:
+        if self._warmup_task is not None and not self._warmup_task.done():
+            self._warmup_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._warmup_task
+        self._warmup_task = None
         if self._idle_ws is not None and not self._idle_ws.closed:
             with contextlib.suppress(Exception):
                 await self._idle_ws.close()

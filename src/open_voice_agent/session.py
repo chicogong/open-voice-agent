@@ -120,12 +120,16 @@ class VoiceSession:
         self._history.clear()
         await self._send_json({"type": "cleared"})
 
+    def _has_active_turn(self) -> bool:
+        return self._active_task is not None and not self._active_task.done()
+
     async def handle_audio(self, pcm_16k: bytes) -> None:
         """Process incoming 16 kHz PCM16LE mic frames through VAD -> Streaming ASR."""
         events = self._vad.process(pcm_16k)
         for ev in events:
-            # Instant barge-in while assistant is thinking or speaking
-            if self._state in {"thinking", "speaking"}:
+            # Instant barge-in while a turn is actively generating or speaking.
+            # Check _has_active_turn() instead of _state so speech_start never masks frame 2..N.
+            if self._has_active_turn():
                 if ev.kind in {"speech_start", "speech_chunk"} and ev.prob >= self.config.vad_threshold:
                     self._barge_in_streak += 1
                     if self._barge_in_streak >= self.config.barge_in_frames:
@@ -136,22 +140,44 @@ class VoiceSession:
 
             if ev.kind == "speech_start":
                 self._speech_active = True
-                await self._set_state("listening")
-                await self._asr.send_audio(ev.pcm)
+                if not self._has_active_turn():
+                    await self._set_state("listening")
+                try:
+                    await self._asr.send_audio(ev.pcm)
+                except Exception as exc:
+                    await self._send_json({"type": "error", "message": f"ASR 连接失败: {exc}"})
 
             elif ev.kind == "speech_chunk":
-                await self._asr.send_audio(ev.pcm)
+                try:
+                    await self._asr.send_audio(ev.pcm)
+                except Exception as exc:
+                    await self._send_json({"type": "error", "message": f"ASR 发送失败: {exc}"})
+
+            elif ev.kind == "speech_abort":
+                self._speech_active = False
+                self._barge_in_streak = 0
+                await self._asr.reset()
+                if not self._has_active_turn():
+                    await self._set_state("idle")
 
             elif ev.kind == "speech_end":
                 self._speech_active = False
-                await self._asr.send_audio(ev.pcm)
-                t_speech_end = time.perf_counter()
-                transcript = (await self._asr.finish()).strip()
-                await self._asr.reset()
-                t_asr_done = time.perf_counter()
+                self._barge_in_streak = 0
+                try:
+                    await self._asr.send_audio(ev.pcm)
+                    t_speech_end = time.perf_counter()
+                    transcript = (await self._asr.finish()).strip()
+                    await self._asr.reset()
+                    t_asr_done = time.perf_counter()
+                except Exception as exc:
+                    await self._asr.reset()
+                    await self._send_json({"type": "error", "message": f"ASR 识别失败: {exc}"})
+                    if not self._has_active_turn():
+                        await self._set_state("idle")
+                    continue
 
                 if not transcript:
-                    if self._active_task is None or self._active_task.done():
+                    if not self._has_active_turn():
                         await self._set_state("idle")
                     continue
 

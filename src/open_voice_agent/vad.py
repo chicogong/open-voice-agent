@@ -17,7 +17,7 @@ CONTEXT_SAMPLES = 64
 
 @dataclass(slots=True)
 class VadEvent:
-    kind: Literal["speech_start", "speech_chunk", "speech_end", "silence"]
+    kind: Literal["speech_start", "speech_chunk", "speech_end", "speech_abort", "silence"]
     pcm: bytes
     prob: float
 
@@ -128,7 +128,7 @@ class SileroVad:
                         if valid:
                             events.append(VadEvent("speech_end", frame, prob))
                         else:
-                            events.append(VadEvent("silence", b"", prob))
+                            events.append(VadEvent("speech_abort", b"", prob))
                     else:
                         events.append(VadEvent("speech_chunk", frame, prob))
 
