@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Open Voice</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="conn-dot" id="connDot" aria-hidden="true"></span>
+        <span class="brand-name">Open Voice</span>
+      </div>
+      <div class="topbar-actions">
+        <span class="latency-pill" id="latencyPill" title="首帧延迟（ASR / LLM / TTS）">-- ms</span>
+        <button class="ghost-btn" id="clearBtn" type="button">清空</button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <section class="orb-section" aria-live="polite">
+        <div class="orb-wrap" id="orbWrap" data-state="idle">
+          <div class="orb-halo"></div>
+          <div class="orb-core" id="orbCore"></div>
+        </div>
+        <p class="status-text" id="statusText">点击下方麦克风，直接开口说话</p>
+      </section>
+
+      <section class="chat-feed" id="chatFeed" aria-label="对话记录">
+        <div class="empty-hint" id="emptyHint">
+          支持实时流式语音、随时打断，也可以在下方直接输入文字。
+        </div>
+      </section>
+    </main>
+
+    <footer class="dock">
+      <div class="dock-inner">
+        <button class="mic-btn" id="micBtn" type="button" aria-pressed="false">
+          <span class="mic-dot"></span>
+          <span id="micLabel">开始对话</span>
+        </button>
+
+        <form class="text-form" id="textForm" autocomplete="off">
+          <input
+            id="textInput"
+            type="text"
+            placeholder="或者直接输入问题，回车发送..."
+            aria-label="输入消息"
+          />
+          <button class="send-btn" type="submit">发送</button>
+        </form>
+
+        <button class="interrupt-btn hidden" id="interruptBtn" type="button">打断</button>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

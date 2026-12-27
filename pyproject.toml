@@ -1,138 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "open-voice-agent"
-version = "0.4.0"
-description = "An open, provider-neutral runtime for natural realtime voice agents"
+version = "2.0.0"
+description = "Minimal, low-latency streaming voice agent (Silero VAD -> Streaming ASR -> Streaming LLM -> Streaming TTS)."
 readme = "README.md"
-license = { text = "MIT" }
-requires-python = ">=3.10"
-authors = [{ name = "chicogong" }]
-keywords = [
-    "voice-agent",
-    "realtime",
-    "vad",
-    "speech-to-text",
-    "text-to-speech",
-    "barge-in",
-]
-classifiers = [
-    "Development Status :: 3 - Alpha",
-    "License :: OSI Approved :: MIT License",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Typing :: Typed",
-]
-dependencies = []
-
-[project.urls]
-Homepage = "https://github.com/chicogong/open-voice-agent"
-Repository = "https://github.com/chicogong/open-voice-agent.git"
-Documentation = "https://github.com/chicogong/open-voice-agent/tree/main/docs"
-Issues = "https://github.com/chicogong/open-voice-agent/issues"
-
-[project.optional-dependencies]
-dev = [
-    "mypy>=1.15",
-    "pytest>=8.0",
-    "pytest-cov>=5.0",
-    "ruff>=0.11",
-]
-test = [
-    "aiohttp>=3.12",
+requires-python = ">=3.11"
+dependencies = [
+    "aiohttp>=3.10",
     "numpy>=1.26",
-    "soxr>=0.5.0",
-]
-vad = [
-    "numpy>=1.26",
-    "onnxruntime>=1.20",
-    "soxr>=0.5.0",
-]
-browser = [
-    "aiohttp>=3.12",
-    "numpy>=1.26",
-    "onnxruntime>=1.20",
-    "soxr>=0.5.0",
-]
-llm = [
-    "aiohttp>=3.12",
-]
-tts = [
-    "numpy>=1.26",
-    "sherpa-onnx>=1.13.4,<1.14",
-    "sherpa-onnx-core>=1.13.4,<1.14; sys_platform == 'darwin'",
-]
-e2e = [
-    "playwright>=1.54",
-]
-asr = [
-    "numpy>=1.26",
-    "sherpa-onnx>=1.13.4,<1.14",
-    "sherpa-onnx-core>=1.13.4,<1.14; sys_platform == 'darwin'",
-]
-ffvoice = [
-    "ffvoice>=0.8.3,<0.9",
-    "numpy>=1.26",
-]
-flow-tts = [
-    "flow-tts>=0.1.0,<0.2",
-]
-smart-turn = [
-    "numpy>=1.26",
-    "onnxruntime>=1.20",
-]
-streaming-tts = [
-    "aiohttp>=3.12",
+    "onnxruntime>=1.18",
 ]
 
 [project.scripts]
-ova = "open_voice_agent.cli:main"
+ova = "open_voice_agent.server:main"
 
-[build-system]
-requires = ["hatchling>=1.27"]
-build-backend = "hatchling.build"
+[tool.setuptools.packages.find]
+where = ["src"]
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/open_voice_agent"]
-core-metadata-version = "2.4"
-
-[tool.hatch.build.targets.sdist]
-core-metadata-version = "2.4"
+[tool.setuptools.package-data]
+open_voice_agent = ["web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-markers --strict-config"
-markers = [
-    "asr_model: tests that execute an optional local ASR model",
-    "e2e: tests that execute a real browser and local server",
-    "llm_model: tests that execute an optional local LLM",
-    "model: tests that execute an optional local model",
-    "tts_model: tests that execute an optional local TTS model",
-]
-
-[tool.coverage.run]
-branch = true
-source = ["open_voice_agent"]
-
-[tool.coverage.report]
-show_missing = true
-skip_covered = true
-fail_under = 90
-precision = 2
-
-[tool.ruff]
-line-length = 120
-target-version = "py310"
-
-[tool.ruff.lint]
-select = ["B", "E", "F", "I", "UP"]
-
-[tool.mypy]
-python_version = "3.10"
-strict = true
-packages = ["open_voice_agent"]
-
-[[tool.mypy.overrides]]
-module = ["onnxruntime", "sherpa_onnx", "turnpilot", "turnpilot.*"]
-ignore_missing_imports = true

@@ -1,1 +1,0 @@
-"""Packaged browser diagnostics assets."""

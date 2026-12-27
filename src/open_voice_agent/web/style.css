@@ -1,0 +1,346 @@
+:root {
+  --bg: #090b10;
+  --surface: #121622;
+  --surface-2: #181e2e;
+  --border: rgba(255, 255, 255, 0.08);
+  --text: #eef1f7;
+  --muted: #8a94a8;
+  --idle: #5b8cff;
+  --listening: #22d3a6;
+  --thinking: #8b6cff;
+  --speaking: #ff8c52;
+  --danger: #ff5c6c;
+  --radius: 16px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Inter", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+.topbar {
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.conn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: background 0.25s ease, box-shadow 0.25s ease;
+}
+
+.conn-dot.online {
+  background: var(--listening);
+  box-shadow: 0 0 10px rgba(34, 211, 166, 0.65);
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.latency-pill {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.ghost-btn {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.ghost-btn:hover {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 0 12px;
+  gap: 18px;
+}
+
+.orb-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.orb-wrap {
+  --orb-color: var(--idle);
+  --orb-scale: 1;
+  position: relative;
+  width: 112px;
+  height: 112px;
+  display: grid;
+  place-items: center;
+}
+
+.orb-wrap[data-state="listening"] {
+  --orb-color: var(--listening);
+}
+
+.orb-wrap[data-state="thinking"] {
+  --orb-color: var(--thinking);
+}
+
+.orb-wrap[data-state="speaking"] {
+  --orb-color: var(--speaking);
+}
+
+.orb-halo {
+  position: absolute;
+  inset: -12px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--orb-color) 0%, transparent 70%);
+  opacity: 0.26;
+  transform: scale(var(--orb-scale));
+  transition: background 0.35s ease;
+  pointer-events: none;
+}
+
+.orb-core {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, var(--orb-color) 52%, #0c1020 100%);
+  box-shadow: 0 0 36px -6px var(--orb-color);
+  transform: scale(var(--orb-scale));
+  transition: box-shadow 0.3s ease;
+}
+
+.orb-wrap[data-state="thinking"] .orb-core {
+  animation: pulse 1.3s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.82; transform: scale(0.96); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+
+.status-text {
+  font-size: 13px;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.chat-feed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 4px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.empty-hint {
+  margin: auto;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  max-width: 360px;
+  line-height: 1.6;
+}
+
+.bubble {
+  max-width: 82%;
+  padding: 11px 15px;
+  border-radius: var(--radius);
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bubble.user {
+  align-self: flex-end;
+  background: #23314d;
+  color: #f4f7ff;
+  border-bottom-right-radius: 4px;
+}
+
+.bubble.user.partial {
+  opacity: 0.72;
+  font-style: italic;
+}
+
+.bubble.assistant {
+  align-self: flex-start;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-bottom-left-radius: 4px;
+}
+
+.bubble.error {
+  align-self: center;
+  background: rgba(255, 92, 108, 0.14);
+  border: 1px solid rgba(255, 92, 108, 0.35);
+  color: #ffb3bc;
+  font-size: 13px;
+}
+
+.dock {
+  flex-shrink: 0;
+  padding: 12px 0 22px;
+  border-top: 1px solid var(--border);
+}
+
+.dock-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mic-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: none;
+  background: var(--text);
+  color: #0b0e15;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.mic-btn:active {
+  transform: scale(0.97);
+}
+
+.mic-btn.active {
+  background: var(--listening);
+  color: #041c15;
+}
+
+.mic-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.text-form {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 6px 4px 16px;
+  height: 44px;
+}
+
+.text-form:focus-within {
+  border-color: rgba(91, 140, 255, 0.55);
+}
+
+.text-form input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.text-form input::placeholder {
+  color: var(--muted);
+}
+
+.send-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: none;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.send-btn:hover {
+  background: #242d44;
+}
+
+.interrupt-btn {
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 92, 108, 0.45);
+  background: rgba(255, 92, 108, 0.15);
+  color: #ff8c97;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.interrupt-btn:hover {
+  background: rgba(255, 92, 108, 0.28);
+}
+
+.hidden {
+  display: none !important;
+}

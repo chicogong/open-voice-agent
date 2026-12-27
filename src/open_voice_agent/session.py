@@ -1,0 +1,282 @@
+"""Minimal, rock-solid streaming voice session: VAD -> ASR -> LLM -> TTS + instant barge-in."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import struct
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any, Literal
+
+from .asr import StreamingAsr
+from .config import VoiceConfig
+from .llm import SentenceChunker, StreamingLlm
+from .tts import StreamingTts
+from .vad import SileroVad
+
+SessionState = Literal["idle", "listening", "thinking", "speaking"]
+SendJsonFn = Callable[[dict[str, Any]], Awaitable[None]]
+SendBytesFn = Callable[[bytes], Awaitable[None]]
+
+
+class VoiceSession:
+    """Single-session streaming orchestrator with turn-id audio gating and instant barge-in."""
+
+    def __init__(
+        self,
+        config: VoiceConfig,
+        send_json: SendJsonFn,
+        send_bytes: SendBytesFn,
+        *,
+        vad: SileroVad | None = None,
+        asr: StreamingAsr | None = None,
+        llm: StreamingLlm | None = None,
+        tts: StreamingTts | None = None,
+    ) -> None:
+        self.config = config
+        self._send_json = send_json
+        self._send_bytes = send_bytes
+
+        self._vad = vad or SileroVad(
+            config.vad_model_path,
+            threshold=config.vad_threshold,
+            silence_ms=config.silence_ms,
+            min_speech_ms=config.min_speech_ms,
+            pre_roll_ms=config.pre_roll_ms,
+        )
+        self._asr = asr or StreamingAsr(
+            config.asr_url,
+            finish_timeout_s=config.asr_finish_timeout_s,
+            on_partial=self._on_asr_partial,
+        )
+        self._llm = llm or StreamingLlm(
+            config.llm_base_url,
+            config.llm_model,
+            config.llm_api_key,
+            temperature=config.llm_temperature,
+            max_tokens=config.llm_max_tokens,
+        )
+        self._tts = tts or StreamingTts(
+            config.tts_url,
+            voice=config.tts_voice,
+            sample_rate=config.tts_sample_rate,
+        )
+
+        self._state: SessionState = "idle"
+        self._turn_id = 0
+        self._active_task: asyncio.Task[None] | None = None
+        self._barge_in_streak = 0
+        self._speech_active = False
+        self._history: list[dict[str, str]] = []
+
+    @property
+    def state(self) -> SessionState:
+        return self._state
+
+    @property
+    def turn_id(self) -> int:
+        return self._turn_id
+
+    async def start(self) -> None:
+        await self._send_json(
+            {
+                "type": "ready",
+                "sample_rate": self.config.tts_sample_rate,
+                "model": self.config.llm_model,
+            }
+        )
+        await self._set_state("idle")
+
+    async def _set_state(self, state: SessionState) -> None:
+        if state != self._state:
+            self._state = state
+            await self._send_json({"type": "state", "state": state})
+
+    async def _on_asr_partial(self, text: str) -> None:
+        await self._send_json(
+            {"type": "transcript", "role": "user", "text": text, "final": False}
+        )
+
+    async def interrupt(self) -> None:
+        """Immediately cancel active generation/TTS and advance turn_id so browser flushes audio."""
+        self._turn_id += 1
+        task = self._active_task
+        self._active_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        await self._send_json({"type": "interrupt", "turn_id": self._turn_id})
+        if self._state in {"thinking", "speaking"}:
+            await self._set_state("listening" if self._speech_active else "idle")
+
+    async def clear_history(self) -> None:
+        await self.interrupt()
+        self._history.clear()
+        await self._send_json({"type": "cleared"})
+
+    async def handle_audio(self, pcm_16k: bytes) -> None:
+        """Process incoming 16 kHz PCM16LE mic frames through VAD -> Streaming ASR."""
+        events = self._vad.process(pcm_16k)
+        for ev in events:
+            # Instant barge-in while assistant is thinking or speaking
+            if self._state in {"thinking", "speaking"}:
+                if ev.kind in {"speech_start", "speech_chunk"} and ev.prob >= self.config.vad_threshold:
+                    self._barge_in_streak += 1
+                    if self._barge_in_streak >= self.config.barge_in_frames:
+                        self._barge_in_streak = 0
+                        await self.interrupt()
+                else:
+                    self._barge_in_streak = 0
+
+            if ev.kind == "speech_start":
+                self._speech_active = True
+                await self._set_state("listening")
+                await self._asr.send_audio(ev.pcm)
+
+            elif ev.kind == "speech_chunk":
+                await self._asr.send_audio(ev.pcm)
+
+            elif ev.kind == "speech_end":
+                self._speech_active = False
+                await self._asr.send_audio(ev.pcm)
+                t_speech_end = time.perf_counter()
+                transcript = (await self._asr.finish()).strip()
+                await self._asr.reset()
+                t_asr_done = time.perf_counter()
+
+                if not transcript:
+                    if self._active_task is None or self._active_task.done():
+                        await self._set_state("idle")
+                    continue
+
+                asr_ms = round((t_asr_done - t_speech_end) * 1000.0, 1)
+                await self._start_turn(transcript, asr_ms=asr_ms, t_origin=t_speech_end)
+
+    async def handle_text(self, text: str) -> None:
+        """Handle direct text input from the UI."""
+        cleaned = text.strip()
+        if not cleaned:
+            return
+        await self.interrupt()
+        await self._start_turn(cleaned, asr_ms=0.0, t_origin=time.perf_counter())
+
+    async def _start_turn(self, user_text: str, *, asr_ms: float, t_origin: float) -> None:
+        if self._active_task is not None and not self._active_task.done():
+            await self.interrupt()
+
+        self._turn_id += 1
+        tid = self._turn_id
+        await self._send_json(
+            {"type": "transcript", "role": "user", "text": user_text, "final": True, "turn_id": tid}
+        )
+        await self._set_state("thinking")
+
+        self._active_task = asyncio.create_task(
+            self._run_turn(tid, user_text, asr_ms=asr_ms, t_origin=t_origin)
+        )
+
+    async def _run_turn(self, tid: int, user_text: str, *, asr_ms: float, t_origin: float) -> None:
+        messages = [{"role": "system", "content": self.config.system_prompt}]
+        messages.extend(self._history[-(self.config.max_history_turns * 2) :])
+        messages.append({"role": "user", "content": user_text})
+
+        clause_queue: asyncio.Queue[str | None] = asyncio.Queue()
+        full_reply_parts: list[str] = []
+        t_llm_start = time.perf_counter()
+        t_llm_first: float | None = None
+        t_first_clause: float | None = None
+
+        async def _llm_producer() -> None:
+            nonlocal t_llm_first, t_first_clause
+            chunker = SentenceChunker()
+            try:
+                async for delta in self._llm.stream_chat(messages):
+                    if tid != self._turn_id:
+                        return
+                    if t_llm_first is None:
+                        t_llm_first = time.perf_counter()
+                    full_reply_parts.append(delta)
+                    await self._send_json(
+                        {"type": "assistant_delta", "turn_id": tid, "delta": delta}
+                    )
+                    for clause in chunker.feed(delta):
+                        if t_first_clause is None:
+                            t_first_clause = time.perf_counter()
+                        await clause_queue.put(clause)
+
+                tail = chunker.flush()
+                if tail and tid == self._turn_id:
+                    if t_first_clause is None:
+                        t_first_clause = time.perf_counter()
+                    await clause_queue.put(tail)
+            finally:
+                await clause_queue.put(None)
+
+        async def _clause_iter() -> AsyncIterator[str]:
+            while True:
+                item = await clause_queue.get()
+                if item is None:
+                    break
+                yield item
+
+        producer = asyncio.create_task(_llm_producer())
+        header = struct.pack("<I", tid)
+        sent_first_audio = False
+
+        try:
+            async for pcm_chunk in self._tts.synthesize_stream(f"turn-{tid}", _clause_iter()):
+                if tid != self._turn_id:
+                    break
+                if not sent_first_audio:
+                    sent_first_audio = True
+                    now = time.perf_counter()
+                    llm_ms = round(((t_llm_first or now) - t_llm_start) * 1000.0, 1)
+                    tts_ms = round((now - (t_first_clause or t_llm_start)) * 1000.0, 1)
+                    total_ms = round((now - t_origin) * 1000.0, 1)
+                    await self._set_state("speaking")
+                    await self._send_json(
+                        {
+                            "type": "latency",
+                            "turn_id": tid,
+                            "asr_ms": asr_ms,
+                            "llm_ms": llm_ms,
+                            "tts_ms": tts_ms,
+                            "total_ms": total_ms,
+                        }
+                    )
+                await self._send_bytes(header + pcm_chunk)
+
+            await producer
+
+            reply_text = "".join(full_reply_parts).strip()
+            if tid == self._turn_id and reply_text:
+                self._history.append({"role": "user", "content": user_text})
+                self._history.append({"role": "assistant", "content": reply_text})
+                await self._send_json(
+                    {"type": "assistant_done", "turn_id": tid, "text": reply_text}
+                )
+        except asyncio.CancelledError:
+            producer.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await producer
+            raise
+        except Exception as exc:
+            producer.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await producer
+            if tid == self._turn_id:
+                await self._send_json({"type": "error", "message": str(exc)})
+        finally:
+            if tid == self._turn_id:
+                await self._set_state("listening" if self._speech_active else "idle")
+
+    async def close(self) -> None:
+        if self._active_task is not None and not self._active_task.done():
+            self._active_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._active_task
+        await self._asr.close()
+        await self._llm.close()
+        await self._tts.close()

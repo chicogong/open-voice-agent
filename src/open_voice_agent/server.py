@@ -1,0 +1,101 @@
+"""Minimal aiohttp HTTP + WebSocket server for Open Voice Agent v2."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import aiohttp
+from aiohttp import web
+
+from .config import VoiceConfig
+from .session import VoiceSession
+
+WEB_DIR = Path(__file__).parent / "web"
+CONFIG_KEY = web.AppKey("config", VoiceConfig)
+
+
+def create_app(config: VoiceConfig | None = None) -> web.Application:
+    cfg = config or VoiceConfig.from_env()
+    app = web.Application()
+    app[CONFIG_KEY] = cfg
+
+    async def handle_index(_request: web.Request) -> web.FileResponse:
+        return web.FileResponse(WEB_DIR / "index.html")
+
+    async def handle_health(_request: web.Request) -> web.Response:
+        return web.json_response(
+            {
+                "status": "ok",
+                "version": "2.0.0",
+                "model": cfg.llm_model,
+                "tts_sample_rate": cfg.tts_sample_rate,
+                "vad_onnx": bool(cfg.vad_model_path and Path(cfg.vad_model_path).exists()),
+            }
+        )
+
+    async def handle_ws(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(max_msg_size=4 * 1024 * 1024, heartbeat=25.0)
+        await ws.prepare(request)
+
+        async def send_json(payload: dict) -> None:
+            if not ws.closed:
+                await ws.send_json(payload)
+
+        async def send_bytes(payload: bytes) -> None:
+            if not ws.closed:
+                await ws.send_bytes(payload)
+
+        session = VoiceSession(cfg, send_json, send_bytes)
+        await session.start()
+
+        try:
+            async for msg in ws:
+                if msg.type is aiohttp.WSMsgType.BINARY:
+                    await session.handle_audio(msg.data)
+                elif msg.type is aiohttp.WSMsgType.TEXT:
+                    try:
+                        data = json.loads(msg.data)
+                    except json.JSONDecodeError:
+                        continue
+                    mtype = data.get("type")
+                    if mtype == "text":
+                        await session.handle_text(str(data.get("text", "")))
+                    elif mtype == "interrupt":
+                        await session.interrupt()
+                    elif mtype == "clear":
+                        await session.clear_history()
+                elif msg.type is aiohttp.WSMsgType.ERROR:
+                    break
+        finally:
+            await session.close()
+
+        return ws
+
+    app.router.add_get("/", handle_index)
+    app.router.add_get("/health", handle_health)
+    app.router.add_get("/ws", handle_ws)
+    app.router.add_static("/static", WEB_DIR, show_index=False)
+    return app
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Open Voice Agent v2 — Minimal Streaming Server")
+    parser.add_argument("--host", default=None)
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--silence-ms", type=int, default=None)
+    args = parser.parse_args(argv)
+
+    cfg = VoiceConfig.from_env()
+    if args.host:
+        cfg.host = args.host
+    if args.port:
+        cfg.port = args.port
+    if args.model:
+        cfg.llm_model = args.model
+    if args.silence_ms is not None:
+        cfg.silence_ms = args.silence_ms
+
+    web.run_app(create_app(cfg), host=cfg.host, port=cfg.port, print=print)
