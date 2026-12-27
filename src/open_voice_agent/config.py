@@ -17,7 +17,8 @@ DEFAULT_SYSTEM_PROMPT = (
 def _default_vad_model() -> str:
     candidates = [
         Path.cwd() / ".models" / "silero_vad.onnx",
-        Path("/Users/haorangong/Github/voice/open-voice-agent/.models/silero_vad.onnx"),
+        Path(__file__).resolve().parents[2] / ".models" / "silero_vad.onnx",
+        Path.home() / ".cache" / "open-voice-agent" / "silero_vad.onnx",
     ]
     for path in candidates:
         if path.exists():

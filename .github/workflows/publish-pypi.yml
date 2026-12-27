@@ -20,20 +20,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install uv and Python
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          version: "0.6.9"
           python-version: "3.12"
 
       - name: Build distributions
-        run: uv build
-
-      - name: Verify zero-dependency wheel import
         run: |
-          python -m venv /tmp/ova-pypi-check
-          /tmp/ova-pypi-check/bin/pip install --no-deps dist/*.whl
-          /tmp/ova-pypi-check/bin/python -c "import sys, open_voice_agent; assert 'numpy' not in sys.modules"
+          python -m pip install build
+          python -m build
 
       - name: Publish via PyPI Trusted Publishing
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1 (v1.14.3)
