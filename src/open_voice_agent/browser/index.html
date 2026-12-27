@@ -15,7 +15,7 @@
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
           <span>
             <strong>Open Voice Agent</strong>
-            <small>ZERO-DEP VOICE RUNTIME · v0.4</small>
+            <small>ZERO-DEP VOICE RUNTIME · v0.5</small>
           </span>
         </a>
         <div class="bar-badges">
@@ -266,6 +266,31 @@
             <span id="vadProfileBadge" class="asr-status">VAD · responsive</span>
             <span id="bargeInCount" class="asr-status bargein-pill">打断 0 次</span>
           </div>
+          <section class="vad-tuning-card" aria-label="实时 VAD 与打断热调优">
+            <div class="vad-tuning-head">
+              <strong>实时 VAD &amp; 打断热调优</strong>
+              <span id="vadConfigStatus" class="vad-config-status">默认参数</span>
+            </div>
+            <div class="vad-tuning-grid">
+              <label class="vad-field">
+                <span>停顿判定 (ms)</span>
+                <input id="vadEndSilenceInput" type="number" min="160" max="2000" step="32" value="512">
+              </label>
+              <label class="vad-field">
+                <span>打断最小帧数</span>
+                <input id="vadMinBargeInInput" type="number" min="1" max="20" step="1" value="1">
+              </label>
+              <label class="vad-check">
+                <input id="vadDynamicSilenceInput" type="checkbox">
+                <span>动态静默窗口</span>
+              </label>
+              <label class="vad-check">
+                <input id="vadInterruptibleInput" type="checkbox" checked>
+                <span>允许打断当前回复</span>
+              </label>
+              <button id="applyVadConfigButton" type="button" class="text-button vad-apply-btn">应用热更新</button>
+            </div>
+          </section>
           <section class="latency-card" aria-label="端到端延迟拆解">
             <div class="latency-head">
               <strong>端到端延迟拆解</strong>

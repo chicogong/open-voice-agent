@@ -76,6 +76,24 @@ export function createServerHandlers({
       if (message.persona) updatePersonaUi(message.persona, { resetGreeting: true });
     },
 
+    vad_config_updated(message) {
+      const parts = [];
+      if (Number.isFinite(message.end_silence_ms)) parts.push(`静默 ${message.end_silence_ms}ms`);
+      if (Number.isFinite(message.min_barge_in_frames)) parts.push(`打断帧 ${message.min_barge_in_frames}`);
+      if (typeof message.dynamic_silence_enabled === "boolean") {
+        parts.push(message.dynamic_silence_enabled ? "动态静默开" : "动态静默关");
+      }
+      if (typeof message.interruptible === "boolean") {
+        parts.push(message.interruptible ? "可打断" : "不可打断");
+      }
+      const summary = parts.join(" · ") || "参数已同步";
+      if (elements.vadConfigStatus) {
+        elements.vadConfigStatus.textContent = summary;
+        elements.vadConfigStatus.classList.add("is-synced");
+      }
+      appendSafeEvent("event-tool-done", "VAD", "VAD 热更新已生效", summary);
+    },
+
     mode_updated(message) {
       applyModeUi(message.mode, message.source_lang, message.target_lang);
     },
@@ -270,13 +288,15 @@ export function createServerHandlers({
       const e2eTotal = rawE2eTotal > 0 ? rawE2eTotal + outputLatencyMs : 0;
       if (elements.outputLatency) elements.outputLatency.textContent = outputLatencyMs > 0 ? formatLatencyMs(outputLatencyMs) : "0 ms";
       if (e2eTotal > 0 && !message.interrupted) {
-        latencyHistory.push(e2eTotal);
-        const p50 = computePercentile(latencyHistory, 0.5);
-        const p95 = computePercentile(latencyHistory, 0.95);
+        const turnKey = message.turn_id ?? latencyHistory.size + 1;
+        latencyHistory.set(turnKey, e2eTotal);
+        const turnValues = Array.from(latencyHistory.values());
+        const p50 = computePercentile(turnValues, 0.5);
+        const p95 = computePercentile(turnValues, 0.95);
         if (elements.sessionPercentiles && p50 !== null && p95 !== null) {
           elements.sessionPercentiles.textContent = `${formatLatencyMs(p50)} / ${formatLatencyMs(p95)}`;
         }
-        if (elements.turnCountMetric) elements.turnCountMetric.textContent = String(latencyHistory.length);
+        if (elements.turnCountMetric) elements.turnCountMetric.textContent = String(turnValues.length);
       }
       if (elements.latencyTotal) elements.latencyTotal.textContent = e2eTotal > 0 ? `总计 ${formatLatencyMs(e2eTotal)}` : "—";
       if (elements.heroLatency && e2eTotal > 0) elements.heroLatency.textContent = formatLatencyMs(e2eTotal);

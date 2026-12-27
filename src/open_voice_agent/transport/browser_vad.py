@@ -20,7 +20,7 @@ from open_voice_agent.protocol import (
     VadFormat,
 )
 from open_voice_agent.runtime.turn_bridge import TurnDecisionEngine
-from open_voice_agent.vad import VadProcessor
+from open_voice_agent.vad import AudioDRC, VadProcessor
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.model import VadProbabilityModel
 from open_voice_agent.vad.policy import (
@@ -83,6 +83,7 @@ class BrowserVadSession:
         vad_profile: str = "responsive",
         policy_factory: Callable[[], VadEndpointPolicy] | None = None,
         mode: str | None = None,
+        drc_factory: Callable[[], AudioDRC] | None = None,
         clock: Clock = monotonic_ns,
     ) -> None:
         self._model_factory = model_factory
@@ -95,9 +96,11 @@ class BrowserVadSession:
         self._vad_profile = vad_profile
         self._policy_factory = policy_factory or get_vad_profile(vad_profile).build_policy
         self._mode = mode
+        self._drc_factory = drc_factory
         self._clock = clock
         self._normalizer: StreamingPcmNormalizer | None = None
         self._processor: VadProcessor | None = None
+        self._drc: AudioDRC | None = None
         self._speech_active = False
         self._processed_frames = 0
         self._last_reported_frame = 0
@@ -114,6 +117,7 @@ class BrowserVadSession:
         input_format = PcmInputFormat(message.sample_rate, message.channels, message.sample_width)
         self._normalizer = StreamingPcmNormalizer(input_format)
         self._processor = VadProcessor(self._model_factory(), policy=self._policy_factory())
+        self._drc = self._drc_factory() if self._drc_factory is not None else None
         return ReadyMessage(
             input=PcmFormat(message.sample_rate, message.channels, message.sample_width),
             vad=VadFormat(sample_rate=16_000, channels=1, frame_samples=512, frame_ms=32),
@@ -179,6 +183,8 @@ class BrowserVadSession:
         latest_probability = 0.0
         latest_energy = -120.0
         for frame in frames:
+            if self._drc is not None:
+                frame = self._drc.process_frame(frame)
             probability, event = self._processor.process(frame)
             latest_probability = probability
             latest_energy = frame.rms_dbfs

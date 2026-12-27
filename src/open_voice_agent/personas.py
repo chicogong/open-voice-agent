@@ -146,7 +146,7 @@ BUILTIN_PERSONAS: tuple[VoicePersona, ...] = (
         role="出行与工具助手",
         tagline="MCP 工具调用与慢工具垫话体验",
         greeting="你好，我是小途。查天气、查路线或调用工具都可以直接告诉我。",
-        sample_hint="参考 TRTC-AI 地图/工具场景，演示自动工具调用与慢工具垫话",
+        sample_hint="模拟出行地图与工具调用场景，演示自动工具调用与慢工具垫话",
         farewell="路上顺顺利利，需要查路线再叫小途。",
         system_prompt=(
             "你是小途，一个高效简洁的出行与工具语音助手。涉及天气、时间、位置或外部查询时优先调用工具，"

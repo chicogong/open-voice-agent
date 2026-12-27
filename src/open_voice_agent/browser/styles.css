@@ -1302,3 +1302,73 @@ body[data-ui-theme="companion"] .developer-lab[open], body[data-ui-theme="assist
   .developer-lab .metrics:not(.playback-metrics), .developer-lab .metrics.playback-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .developer-lab .metrics.playback-metrics > div:nth-last-child(2) { grid-column: auto; }
 }
+
+.vad-tuning-card {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel-recess);
+}
+.vad-tuning-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.vad-tuning-head strong {
+  font: 700 12px/1.2 var(--font-mono);
+  color: var(--ink);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.vad-config-status {
+  color: var(--muted);
+  font: 600 11px/1.2 var(--font-mono);
+}
+.vad-config-status.is-synced { color: var(--ready); }
+.vad-tuning-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.vad-field, .vad-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 11px/1.2 var(--font-mono);
+  color: var(--ink-soft);
+}
+.vad-field input[type="number"] {
+  width: 72px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 600 11.5px/1.2 var(--font-mono);
+}
+.vad-apply-btn {
+  margin-left: auto;
+  border-color: var(--ink);
+  color: var(--ink);
+}
+body[data-ui-theme="companion"] .vad-tuning-card {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+body[data-ui-theme="companion"] .vad-tuning-head strong { color: #f8fafc; }
+body[data-ui-theme="companion"] .vad-field, body[data-ui-theme="companion"] .vad-check { color: #cbd5e1; }
+body[data-ui-theme="companion"] .vad-field input[type="number"] {
+  background: rgba(15, 23, 42, 0.85);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #f8fafc;
+}
+body[data-ui-theme="companion"] .vad-apply-btn {
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.08);
+}

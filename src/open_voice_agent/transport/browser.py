@@ -30,6 +30,7 @@ from open_voice_agent.protocol import (
 from open_voice_agent.runtime.config import (
     TurnPolicy,
 )
+from open_voice_agent.runtime.latency import TurnLatencyLogger
 from open_voice_agent.runtime.provider_lifecycle import ProviderBinding, ProviderLifecycleManager
 from open_voice_agent.runtime.providers import (
     LLMProvider,
@@ -117,6 +118,8 @@ def create_browser_app(
     mode: str = "conversation",
     source_lang: str = "zh-CN",
     target_lang: str = "en-US",
+    enable_drc: bool = False,
+    latency_log_path: Path | None = None,
 ) -> Any:
     """Create an aiohttp app without importing aiohttp in base installations."""
     try:
@@ -208,6 +211,10 @@ def create_browser_app(
             payload["session_mode"] = mode
             payload["source_lang"] = source_lang
             payload["target_lang"] = target_lang
+        if enable_drc:
+            payload["drc"] = True
+        if latency_log_path is not None:
+            payload["latency_log"] = True
         return web.json_response(payload)
 
     async def personas(_: Any) -> Any:
@@ -234,6 +241,8 @@ def create_browser_app(
         mode=mode,
         source_lang=source_lang,
         target_lang=target_lang,
+        latency_logger=TurnLatencyLogger(latency_log_path) if latency_log_path is not None else None,
+        enable_drc=enable_drc,
     )
 
     async def websocket(request: Any) -> Any:
@@ -397,6 +406,8 @@ def run_browser_server(config: BrowserServerConfig) -> None:
             mode=config.mode,
             source_lang=config.source_lang,
             target_lang=config.target_lang,
+            enable_drc=config.enable_drc,
+            latency_log_path=config.latency_log_path,
         ),
         host=config.host,
         port=config.port,

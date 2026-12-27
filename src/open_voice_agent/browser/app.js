@@ -44,6 +44,9 @@ const elements = {
   heroLatency: $("heroLatency"), heroPlayout: $("heroPlayout"), playoutFill: $("playoutFill"),
   heroTurnDecision: $("heroTurnDecision"), heroTurnReason: $("heroTurnReason"),
   heroBargeIn: $("heroBargeIn"), orbTag: $("orbTag"), errors: $("errorMessage"),
+  vadEndSilenceInput: $("vadEndSilenceInput"), vadMinBargeInInput: $("vadMinBargeInInput"),
+  vadDynamicSilenceInput: $("vadDynamicSilenceInput"), vadInterruptibleInput: $("vadInterruptibleInput"),
+  applyVadConfigButton: $("applyVadConfigButton"), vadConfigStatus: $("vadConfigStatus"),
   events: $("eventList"), canvas: $("waveform"), demoNotice: $("demoNotice"),
 };
 
@@ -126,7 +129,7 @@ const FALLBACK_PERSONAS = [
     role: "出行与工具助手",
     tagline: "MCP 工具调用与慢工具垫话体验",
     greeting: "你好，我是小途。查天气、查路线或调用工具都可以直接告诉我。",
-    sample_hint: "参考 TRTC-AI 地图/工具场景，演示自动工具调用与慢工具垫话。",
+    sample_hint: "模拟出行地图与工具调用场景，演示自动工具调用与慢工具垫话。",
     tts_speaker: 33,
     tts_speed: 1.02,
     language: "zh",
@@ -148,7 +151,7 @@ const FALLBACK_PERSONAS = [
 const UI_THEME_KEY = "ova_ui_theme";
 const VALID_UI_THEMES = new Set(["companion", "assistant", "studio"]);
 const LEGACY_THEME_MAP = { minimal: "assistant", broadcast: "studio" };
-const latencyHistory = [];
+const latencyHistory = new Map();
 
 function resolveUiTheme(theme) {
   const mapped = LEGACY_THEME_MAP[theme] || theme;
@@ -306,6 +309,28 @@ function sendSetMode(mode) {
     socket.send(JSON.stringify({ type: "set_mode", mode: activeMode, source_lang: sourceLang, target_lang: targetLang }));
   }
   appendSafeEvent("event-start", "MODE", activeMode === "interpreter" ? "已切换同声传译" : "已切换对话模式", activeMode === "interpreter" ? `${sourceLang} → ${targetLang}` : "全双工可打断对话");
+}
+
+function sendUpdateVadConfig() {
+  const endSilenceMs = Number(elements.vadEndSilenceInput?.value || 512);
+  const minBargeInFrames = Number(elements.vadMinBargeInInput?.value || 1);
+  const dynamicSilenceOn = Boolean(elements.vadDynamicSilenceInput?.checked);
+  const interruptible = Boolean(elements.vadInterruptibleInput?.checked);
+  const payload = {
+    type: "update_vad_config",
+    end_silence_ms: Math.max(160, Math.min(2000, Math.round(endSilenceMs))),
+    min_barge_in_frames: Math.max(1, Math.min(20, Math.round(minBargeInFrames))),
+    interruptible,
+    dynamic_silence: dynamicSilenceOn
+      ? { points: [[1000, 1.0], [3000, 1.25]], min_silence_ms: 320, max_silence_ms: 1200 }
+      : null,
+  };
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify(payload));
+    if (elements.vadConfigStatus) elements.vadConfigStatus.textContent = "已发送热更新…";
+  } else {
+    if (elements.vadConfigStatus) elements.vadConfigStatus.textContent = "请先建立连接再热更新";
+  }
 }
 
 function sendManualInterrupt() {
@@ -813,6 +838,7 @@ elements.audioInput.addEventListener("change", () => {
 });
 elements.stop.addEventListener("click", stopListening);
 elements.interrupt?.addEventListener("click", sendManualInterrupt);
+elements.applyVadConfigButton?.addEventListener("click", sendUpdateVadConfig);
 elements.modeConversation?.addEventListener("click", () => sendSetMode("conversation"));
 elements.modeInterpreter?.addEventListener("click", () => sendSetMode("interpreter"));
 elements.langPairSelect?.addEventListener("change", () => sendSetMode(activeMode));

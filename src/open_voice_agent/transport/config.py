@@ -52,6 +52,8 @@ class BrowserServerConfig:
     mode: str = "conversation"
     source_lang: str = "zh-CN"
     target_lang: str = "en-US"
+    enable_drc: bool = False
+    latency_log_path: Path | None = None
 
     def __post_init__(self) -> None:
         if self.port <= 0 or self.port > 65535:

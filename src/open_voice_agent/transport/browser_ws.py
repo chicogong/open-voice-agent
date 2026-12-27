@@ -53,7 +53,9 @@ from open_voice_agent.runtime.config import (
     SessionEventPrivacy,
     TurnPolicy,
 )
-from open_voice_agent.runtime.events import SessionEvent
+from open_voice_agent.runtime.events import SessionEvent, TurnLatencyEvent
+from open_voice_agent.runtime.latency import TurnLatencyLogger
+from open_voice_agent.runtime.pending_text import PendingTextBuffer, PendingTextConfig, SemanticEagerness
 from open_voice_agent.runtime.playback import PlaybackInvariantError
 from open_voice_agent.runtime.provider_lifecycle import ProviderLifecycleManager
 from open_voice_agent.runtime.providers import (
@@ -73,6 +75,7 @@ from open_voice_agent.transport.browser_vad import (
     SpeechStartAction,
     TurnEngineFactory,
 )
+from open_voice_agent.vad.drc import AudioDRC
 from open_voice_agent.vad.frame import PcmFrame
 from open_voice_agent.vad.policy import DynamicSilenceConfig
 from open_voice_agent.vision import (
@@ -103,6 +106,8 @@ class BrowserWsContext:
     mode: str
     source_lang: str
     target_lang: str
+    latency_logger: TurnLatencyLogger | None = None
+    enable_drc: bool = False
 
 
 class BrowserWsSession:
@@ -115,6 +120,8 @@ class BrowserWsSession:
         "_deferred_barge_in_frames",
         "_min_barge_in_frames",
         "_frame_buffer",
+        "_pending_flush_task",
+        "_pending_text",
         "_pre_translate_task",
         "_send_lock",
         "_session_llm",
@@ -158,6 +165,7 @@ class BrowserWsSession:
             tool_names=tuple(t.name for t in ctx.active_tools),
             vad_profile=ctx.vad_profile,
             mode=ctx.mode,
+            drc_factory=AudioDRC if ctx.enable_drc else None,
         )
         self._active_mode = ctx.mode
         self._translator = (
@@ -175,6 +183,8 @@ class BrowserWsSession:
         self._text_turn_seq = count(1)
         self._deferred_barge_in_frames: list[PcmFrame] | None = None
         self._min_barge_in_frames = 1
+        self._pending_text = PendingTextBuffer(PendingTextConfig(eagerness=SemanticEagerness.AUTO))
+        self._pending_flush_task: asyncio.Task[None] | None = None
 
         socket_tools = list(ctx.active_tools)
         if self._vision_attached and not any(t.name == "highlight_screen_element" for t in socket_tools):
@@ -221,6 +231,8 @@ class BrowserWsSession:
         await self._send_json(message.as_dict())
 
     async def _emit_session(self, event: SessionEvent) -> None:
+        if isinstance(event, TurnLatencyEvent) and self._ctx.latency_logger is not None:
+            self._ctx.latency_logger.record(event)
         message = session_event_to_browser_message(event)
         if message is not None:
             await self._emit(message)
@@ -288,6 +300,50 @@ class BrowserWsSession:
         if clear_history and self._agent_session is not None:
             self._agent_session.clear_history()
         return persona
+
+    async def _cancel_pending_flush(self, *, clear_buffer: bool = False) -> None:
+        task = self._pending_flush_task
+        if task is not None and not task.done():
+            task.cancel()
+            with suppress(BaseException):
+                await task
+        self._pending_flush_task = None
+        if clear_buffer:
+            self._pending_text.clear()
+
+    def _schedule_pending_flush(
+        self,
+        *,
+        utterance_id: int,
+        at_ms: int,
+        delay_ms: int,
+        observed_ns: int,
+    ) -> None:
+        if self._pending_flush_task is not None and not self._pending_flush_task.done():
+            self._pending_flush_task.cancel()
+
+        async def _flush_after_timeout() -> None:
+            await asyncio.sleep(delay_ms / 1000.0)
+            merged = self._pending_text.flush()
+            if merged and self._agent_session is not None and self._session_llm is not None:
+                await self._emit(
+                    TranscriptMessage(
+                        utterance_id=utterance_id,
+                        text=merged,
+                        is_final=True,
+                        at_ms=at_ms,
+                    )
+                )
+                initial = {
+                    "speech_start": self._speech_start_ns or observed_ns,
+                    "speech_end": self._speech_end_ns or observed_ns,
+                    "asr_final": monotonic_ns(),
+                }
+                await self._agent_session.start_turn(merged, initial_milestones=initial)
+                self._speech_start_ns = None
+                self._speech_end_ns = None
+
+        self._pending_flush_task = asyncio.create_task(_flush_after_timeout())
 
     async def _cancel_pre_translate(self) -> None:
         task = self._pre_translate_task
@@ -398,6 +454,7 @@ class BrowserWsSession:
     # ── VAD action handlers ──────────────────────────────────────────────
 
     async def _handle_speech_start(self, action: SpeechStartAction) -> None:
+        await self._cancel_pending_flush(clear_buffer=False)
         self._speech_start_ns = action.observed_ns
         self._speech_end_ns = None
         agent = self._agent_session
@@ -437,6 +494,8 @@ class BrowserWsSession:
         if self._deferred_barge_in_frames is not None:
             self._deferred_barge_in_frames.append(action.frame)
             if agent.is_assistant_speaking:
+                if len(self._deferred_barge_in_frames) < self._min_barge_in_frames:
+                    return
                 directive = await agent.evaluate_turn(
                     now_ms=action.at_ms,
                     speech_active=True,
@@ -482,17 +541,62 @@ class BrowserWsSession:
                 )
         final_update = await agent.finish_utterance_async()
         if final_update is not None:
-            if self._ctx.turn_engine_factory is not None and final_update.text.strip():
-                await agent.evaluate_turn(
+            now_ns = monotonic_ns()
+            if (
+                self._ctx.turn_engine_factory is not None
+                and self._active_mode != "interpreter"
+                and final_update.text.strip()
+            ):
+                directive = await agent.evaluate_turn(
                     now_ms=action.at_ms + 600,
                     speech_active=False,
                     transcript=final_update.text,
                     is_final=True,
                 )
+                if directive.action is TurnAction.WAIT:
+                    merged = self._pending_text.push(
+                        final_update.text,
+                        now_ms=action.at_ms,
+                        action=TurnAction.WAIT,
+                    )
+                    if merged is None:
+                        await self._emit(
+                            TranscriptMessage(
+                                utterance_id=final_update.utterance_id,
+                                text=self._pending_text.pending_text or final_update.text,
+                                is_final=False,
+                                at_ms=action.at_ms,
+                            )
+                        )
+                        timeout_ms = self._pending_text.config.timeout_for(self._pending_text.pending_text)
+                        self._schedule_pending_flush(
+                            utterance_id=final_update.utterance_id,
+                            at_ms=action.at_ms,
+                            delay_ms=timeout_ms,
+                            observed_ns=now_ns,
+                        )
+                        return
+                    final_update = SessionTranscript(
+                        utterance_id=final_update.utterance_id,
+                        text=merged,
+                        is_final=True,
+                    )
+                else:
+                    merged = self._pending_text.push(
+                        final_update.text,
+                        now_ms=action.at_ms,
+                        action=TurnAction.COMMIT,
+                    )
+                    if merged:
+                        final_update = SessionTranscript(
+                            utterance_id=final_update.utterance_id,
+                            text=merged,
+                            is_final=True,
+                        )
             await self._emit_transcript(
                 final_update,
                 at_ms=action.at_ms,
-                observed_ns=monotonic_ns(),
+                observed_ns=now_ns,
             )
 
     async def _send_responses(self, responses: list[BrowserOutput]) -> None:
@@ -534,6 +638,7 @@ class BrowserWsSession:
             )
             return
         if isinstance(control, InterruptMessage):
+            await self._cancel_pending_flush(clear_buffer=True)
             await self._cancel_pre_translate()
             if self._agent_session is not None:
                 await self._agent_session.interrupt(reason="manual_interrupt")
@@ -703,9 +808,13 @@ class BrowserWsSession:
                     break
         finally:
             self._frame_buffer.clear()
+            await self._cancel_pending_flush(clear_buffer=True)
             await self._cancel_pre_translate()
             if self._agent_session is not None:
+                session_id = self._agent_session.session_id
                 await self._agent_session.close()
+                if self._ctx.latency_logger is not None:
+                    self._ctx.latency_logger.write_summary(session_id=session_id)
             if self._vad_session.started:
                 with suppress(ValueError):
                     self._vad_session.finish()

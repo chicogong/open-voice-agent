@@ -4,6 +4,17 @@ All notable changes to `open-voice-agent` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Structured JSONL Latency Logger (`TurnLatencyLogger`, `--latency-log`)**: Thread-safe per-turn milestone JSONL writer (`turn_latency`) plus automatic session-end P50 / P95 / Max `session_summary` on WebSocket close and `open_voice_agent.latency` structured logging.
+- **Audio Dynamic Range Compressor Wiring (`AudioDRC`, `--drc`)**: Soft-knee pre-VAD/ASR gain leveling wired into `BrowserVadSession`, exposed via `--drc` and `/health` (`drc`, `latency_log`).
+- **PendingTextBuffer & Live VAD Tuning End-to-End Wiring**: Wired `PendingTextBuffer` (`WAIT` -> `COMMIT` CJK-aware merge & eagerness timeout flush) and `min_barge_in_frames` enforcement into `BrowserWsSession`, paired with a live **VAD & Barge-in Tuning** panel (`update_vad_config` / `vad_config_updated`) inside `Developer Lab`.
+
+### Fixed
+
+- **Final Transcript Emission on PendingText Timeout Flush**: Emit `TranscriptMessage(is_final=True)` before `start_turn` when `PendingTextBuffer` flushes after timeout so browser transcript history records every completed turn.
+- **Per-Turn Latency Deduplication in Browser Console**: Track `latencyHistory` by `turn_id` (`Map`) instead of per-milestone array pushes so session turn count and P50 / P95 reflect completed turns accurately.
+
 ## [0.4.0] - 2026-12-24
 
 Spatial Voice Stage UI redesign, 1,991× static-asset hot-path caching, transport/runtime/ESM modularization, and production VAD & barge-in upgrades.

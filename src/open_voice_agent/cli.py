@@ -197,6 +197,8 @@ def main() -> None:
                 mode=args.mode,
                 source_lang=args.source_lang,
                 target_lang=args.target_lang,
+                enable_drc=args.drc,
+                latency_log_path=args.latency_log,
             )
         )
     elif args.command == "asr" and args.asr_command == "download":

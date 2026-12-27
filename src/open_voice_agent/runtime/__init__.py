@@ -40,6 +40,7 @@ from open_voice_agent.runtime.events import (
     TurnPolicyRejectedEvent,
     TurnStateEvent,
 )
+from open_voice_agent.runtime.latency import TurnLatencyLogger
 from open_voice_agent.runtime.pending_text import (
     PendingTextBuffer,
     PendingTextConfig,
@@ -201,6 +202,7 @@ __all__ = [
     "TurnPolicy",
     "TurnCancelledEvent",
     "TurnLatencyEvent",
+    "TurnLatencyLogger",
     "TurnPolicyAction",
     "TurnPolicyRejectedEvent",
     "TurnStateEvent",

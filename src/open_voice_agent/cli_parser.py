@@ -157,6 +157,16 @@ def build_parser() -> argparse.ArgumentParser:
         default="en-US",
         help="target language for interpreter mode (e.g. en-US, zh-CN, ja-JP)",
     )
+    browser_parser.add_argument(
+        "--drc",
+        action="store_true",
+        help="enable soft-knee AudioDRC dynamic range compression before VAD/ASR",
+    )
+    browser_parser.add_argument(
+        "--latency-log",
+        type=Path,
+        help="append structured per-turn latency records and session summaries to this JSONL file",
+    )
     asr_parser = subparsers.add_parser("asr", help="download and validate a streaming ASR model")
     asr_commands = asr_parser.add_subparsers(dest="asr_command", required=True)
     asr_download = asr_commands.add_parser("download", help="download the pinned X-ASR model")
