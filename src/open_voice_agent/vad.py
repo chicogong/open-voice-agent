@@ -1,4 +1,4 @@
-"""Streaming Silero VAD (ONNX v5) with pre-roll ring buffer and adaptive turn boundaries."""
+"""Streaming Silero VAD (ONNX v5) with zero-allocation frame buffer and pre-roll."""
 
 from __future__ import annotations
 
@@ -46,16 +46,11 @@ class SileroVad:
             opts = ort.SessionOptions()
             opts.intra_op_num_threads = 1
             opts.inter_op_num_threads = 1
-            self._session = ort.InferenceSession(
-                model_path,
-                sess_options=opts,
-                providers=["CPUExecutionProvider"],
-            )
+            self._session = ort.InferenceSession(model_path, sess_options=opts, providers=["CPUExecutionProvider"])
 
         self._state = np.zeros((2, 1, 128), dtype=np.float32)
-        self._context = np.zeros((1, CONTEXT_SAMPLES), dtype=np.float32)
+        self._x = np.zeros((1, CONTEXT_SAMPLES + FRAME_SAMPLES), dtype=np.float32)
         self._sr = np.array(16_000, dtype=np.int64)
-
         self._buf = bytearray()
         self._pre_roll: deque[bytes] = deque(maxlen=self.pre_roll_frames)
         self._in_speech = False
@@ -70,8 +65,8 @@ class SileroVad:
         self.silence_frames = max(1, round(silence_ms / FRAME_MS))
 
     def reset(self) -> None:
-        self._state = np.zeros((2, 1, 128), dtype=np.float32)
-        self._context = np.zeros((1, CONTEXT_SAMPLES), dtype=np.float32)
+        self._state.fill(0.0)
+        self._x.fill(0.0)
         self._buf.clear()
         self._pre_roll.clear()
         self._in_speech = False
@@ -79,65 +74,49 @@ class SileroVad:
         self._silent_frames = 0
 
     def _infer_prob(self, frame_pcm: bytes) -> float:
-        audio = np.frombuffer(frame_pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        audio = np.frombuffer(frame_pcm, dtype=np.int16)
         if self._session is None:
-            # Deterministic RMS energy fallback for offline unit tests
-            rms = float(np.sqrt(np.mean(audio * audio)))
-            return min(1.0, rms * 12.0)
+            norm = audio.astype(np.float32) * (1.0 / 32768.0)
+            return min(1.0, float(np.sqrt(np.mean(norm * norm))) * 12.0)
 
-        x = np.concatenate([self._context, audio.reshape(1, FRAME_SAMPLES)], axis=1)
-        self._context = x[:, -CONTEXT_SAMPLES:]
-        out, self._state = self._session.run(
-            None,
-            {"input": x, "state": self._state, "sr": self._sr},
-        )
+        # In-place shift: zero per-frame array concatenation overhead
+        self._x[0, :CONTEXT_SAMPLES] = self._x[0, FRAME_SAMPLES:]
+        np.multiply(audio, 1.0 / 32768.0, out=self._x[0, CONTEXT_SAMPLES:], casting="unsafe")
+        out, self._state = self._session.run(None, {"input": self._x, "state": self._state, "sr": self._sr})
         return float(out[0][0])
 
     def process(self, pcm_16k: bytes, *, silence_frames_override: int | None = None) -> list[VadEvent]:
         """Feed arbitrary-size 16 kHz PCM16LE bytes and emit 32ms VAD events."""
         self._buf.extend(pcm_16k)
         events: list[VadEvent] = []
-        target_silence = (
-            max(1, silence_frames_override)
-            if silence_frames_override is not None
-            else self.silence_frames
-        )
+        target_silence = max(1, silence_frames_override) if silence_frames_override is not None else self.silence_frames
 
         while len(self._buf) >= FRAME_BYTES:
             frame = bytes(self._buf[:FRAME_BYTES])
             del self._buf[:FRAME_BYTES]
-
             prob = self._infer_prob(frame)
             is_speech = prob >= self.threshold
 
             if not self._in_speech:
                 if is_speech:
-                    self._in_speech = True
-                    self._speech_frames = 1
-                    self._silent_frames = 0
+                    self._in_speech, self._speech_frames, self._silent_frames = True, 1, 0
                     prefix = b"".join(self._pre_roll) + frame
                     self._pre_roll.clear()
                     events.append(VadEvent("speech_start", prefix, prob))
                 else:
                     self._pre_roll.append(frame)
                     events.append(VadEvent("silence", b"", prob))
+            elif is_speech:
+                self._speech_frames += 1
+                self._silent_frames = 0
+                events.append(VadEvent("speech_chunk", frame, prob))
             else:
-                if is_speech:
-                    self._speech_frames += 1
-                    self._silent_frames = 0
-                    events.append(VadEvent("speech_chunk", frame, prob))
+                self._silent_frames += 1
+                if self._silent_frames >= target_silence:
+                    valid = self._speech_frames >= self.min_speech_frames
+                    self._in_speech = False
+                    self._speech_frames = self._silent_frames = 0
+                    events.append(VadEvent("speech_end", frame, prob) if valid else VadEvent("speech_abort", b"", prob))
                 else:
-                    self._silent_frames += 1
-                    if self._silent_frames >= target_silence:
-                        valid = self._speech_frames >= self.min_speech_frames
-                        self._in_speech = False
-                        self._speech_frames = 0
-                        self._silent_frames = 0
-                        if valid:
-                            events.append(VadEvent("speech_end", frame, prob))
-                        else:
-                            events.append(VadEvent("speech_abort", b"", prob))
-                    else:
-                        events.append(VadEvent("speech_chunk", frame, prob))
-
+                    events.append(VadEvent("speech_chunk", frame, prob))
         return events

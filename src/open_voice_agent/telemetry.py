@@ -1,12 +1,13 @@
-"""Structured session and per-round telemetry logger (TaskId / RoundId JSONL)."""
+"""High-speed structured session & round telemetry logger (TaskId / RoundId JSONL)."""
 
 from __future__ import annotations
 
 import datetime
 import json
+import os
 import secrets
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 
 def default_log_dir() -> Path:
@@ -14,8 +15,7 @@ def default_log_dir() -> Path:
 
 
 def generate_task_id() -> str:
-    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    return f"task_{stamp}_{secrets.token_hex(3)}"
+    return f"task_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
 
 
 def _utc_iso() -> str:
@@ -23,7 +23,7 @@ def _utc_iso() -> str:
 
 
 class SessionTelemetry:
-    """Append-only JSONL logger tracking every session (task_id) and turn (round_id)."""
+    """Line-buffered JSONL logger with symlinked latest.jsonl for zero-overhead AI inspection."""
 
     def __init__(
         self,
@@ -39,50 +39,41 @@ class SessionTelemetry:
         self.latest_path = self.log_dir / "latest.jsonl"
         self.latest_meta_path = self.log_dir / "latest_meta.json"
         self._rounds: list[dict[str, Any]] = []
-        self._barge_in_count = 0
-        self._error_count = 0
-        self._tool_call_count = 0
-        self._event_count = 0
-        self._init_latest_pointer()
+        self._barge_in_count = self._error_count = self._tool_call_count = self._event_count = 0
+        self._fh: TextIO | None = None
+        self._init_files()
         self.log_event("session_start", **(meta or {}))
 
-    def _init_latest_pointer(self) -> None:
-        self.log_path.touch(exist_ok=True)
+    def _init_files(self) -> None:
         try:
-            self.latest_path.write_text("", encoding="utf-8")
+            self._fh = self.log_path.open("a", encoding="utf-8", buffering=1)
+            tmp_link = self.log_dir / f".latest_{secrets.token_hex(3)}.tmp"
+            try:
+                tmp_link.symlink_to(self.log_path.name)
+                os.replace(tmp_link, self.latest_path)
+            except OSError:
+                tmp_link.unlink(missing_ok=True)
             self.latest_meta_path.write_text(
                 json.dumps(
-                    {
-                        "task_id": self.task_id,
-                        "log_path": str(self.log_path),
-                        "started_at": _utc_iso(),
-                    },
+                    {"task_id": self.task_id, "log_path": str(self.log_path), "started_at": _utc_iso()},
                     ensure_ascii=False,
-                    indent=2,
                 ),
                 encoding="utf-8",
             )
         except OSError:
-            pass
+            self._fh = None
 
-    def log_event(
-        self,
-        event: str,
-        *,
-        round_id: int | None = None,
-        **fields: Any,
-    ) -> dict[str, Any]:
-        """Append one structured JSONL record for the session and mirror to latest.jsonl."""
+    def log_event(self, event: str, *, round_id: int | None = None, **fields: Any) -> dict[str, Any]:
         record: dict[str, Any] = {
             "ts": _utc_iso(),
             "task_id": self.task_id,
             "round_id": round_id,
-            "round_tag": f"R{round_id:03d}" if round_id is not None and round_id > 0 else None,
+            "round_tag": f"R{round_id:03d}" if round_id and round_id > 0 else None,
             "event": event,
         }
-        for key, value in fields.items():
-            if value is not None:
-                record[key] = value
+        for k, v in fields.items():
+            if v is not None:
+                record[k] = v
 
         self._event_count += 1
         if event == "barge_in":
@@ -92,14 +83,11 @@ class SessionTelemetry:
         elif event == "tool_call":
             self._tool_call_count += 1
 
-        line = json.dumps(record, ensure_ascii=False) + "\n"
-        try:
-            with self.log_path.open("a", encoding="utf-8") as fh:
-                fh.write(line)
-            with self.latest_path.open("a", encoding="utf-8") as fh:
-                fh.write(line)
-        except OSError:
-            pass
+        if self._fh is not None and not self._fh.closed:
+            try:
+                self._fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
         return record
 
     def record_round_summary(
@@ -118,7 +106,6 @@ class SessionTelemetry:
         rss_mb: float = 0.0,
         error: str = "",
     ) -> dict[str, Any]:
-        """Write a single-line per-round summary ideal for AI and dashboard diagnostics."""
         summary: dict[str, Any] = {
             "round_id": round_id,
             "round_tag": f"R{round_id:03d}",
@@ -143,14 +130,7 @@ class SessionTelemetry:
         return summary
 
     def get_snapshot(self) -> dict[str, Any]:
-        """Return structured metrics and recent rounds for UI and AI self-optimization."""
-        e2e_vals = sorted(
-            float(r["e2e_ttfa_ms"])
-            for r in self._rounds
-            if r.get("status") == "ok" and float(r.get("e2e_ttfa_ms", 0)) > 0
-        )
-        p50 = round(e2e_vals[len(e2e_vals) // 2], 1) if e2e_vals else 0.0
-        avg = round(sum(e2e_vals) / len(e2e_vals), 1) if e2e_vals else 0.0
+        e2e = sorted(float(r["e2e_ttfa_ms"]) for r in self._rounds if r.get("status") == "ok" and r.get("e2e_ttfa_ms", 0) > 0)
         return {
             "task_id": self.task_id,
             "log_path": str(self.log_path),
@@ -158,8 +138,8 @@ class SessionTelemetry:
             "stats": {
                 "round_count": len(self._rounds),
                 "event_count": self._event_count,
-                "p50_e2e_ms": p50,
-                "avg_e2e_ms": avg,
+                "p50_e2e_ms": round(e2e[len(e2e) // 2], 1) if e2e else 0.0,
+                "avg_e2e_ms": round(sum(e2e) / len(e2e), 1) if e2e else 0.0,
                 "barge_in_count": self._barge_in_count,
                 "error_count": self._error_count,
                 "tool_call_count": self._tool_call_count,
@@ -167,34 +147,37 @@ class SessionTelemetry:
             "rounds": list(self._rounds[-30:]),
         }
 
+    def close(self) -> None:
+        if self._fh is not None and not self._fh.closed:
+            try:
+                self._fh.flush()
+                self._fh.close()
+            except OSError:
+                pass
+        self._fh = None
+
 
 def load_latest_log(log_dir: Path | None = None, *, limit: int = 80) -> dict[str, Any]:
-    """Read the latest JSONL session log from disk for AI assistants or admin inspection."""
     base = log_dir or default_log_dir()
-    latest = base / "latest.jsonl"
-    meta_path = base / "latest_meta.json"
+    latest, meta_path = base / "latest.jsonl", base / "latest_meta.json"
     meta: dict[str, Any] = {}
     if meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             meta = {}
-
     events: list[dict[str, Any]] = []
     rounds: list[dict[str, Any]] = []
     if latest.exists():
         try:
-            lines = latest.read_text(encoding="utf-8").splitlines()
-            for raw in lines[-max(1, limit) :]:
-                if not raw.strip():
-                    continue
-                obj = json.loads(raw)
-                events.append(obj)
-                if obj.get("event") == "round_summary":
-                    rounds.append(obj)
+            for raw in latest.read_text(encoding="utf-8").splitlines()[-max(1, limit) :]:
+                if raw.strip():
+                    obj = json.loads(raw)
+                    events.append(obj)
+                    if obj.get("event") == "round_summary":
+                        rounds.append(obj)
         except (OSError, json.JSONDecodeError):
             pass
-
     return {
         "task_id": meta.get("task_id", ""),
         "log_path": meta.get("log_path", str(latest)),
@@ -205,26 +188,16 @@ def load_latest_log(log_dir: Path | None = None, *, limit: int = 80) -> dict[str
 
 
 def list_session_logs(log_dir: Path | None = None, *, limit: int = 20) -> list[dict[str, Any]]:
-    """List recent session JSONL log files sorted newest-first."""
     base = log_dir or default_log_dir()
     if not base.exists():
         return []
-    files = sorted(
-        base.glob("session_*.jsonl"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    items: list[dict[str, Any]] = []
-    for path in files[:limit]:
-        stat = path.stat()
-        items.append(
-            {
-                "task_id": path.stem.removeprefix("session_"),
-                "path": str(path),
-                "size_bytes": stat.st_size,
-                "modified_at": datetime.datetime.fromtimestamp(
-                    stat.st_mtime, tz=datetime.UTC
-                ).isoformat(timespec="seconds"),
-            }
-        )
-    return items
+    files = sorted(base.glob("session_*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return [
+        {
+            "task_id": p.stem.removeprefix("session_"),
+            "path": str(p),
+            "size_bytes": p.stat().st_size,
+            "modified_at": datetime.datetime.fromtimestamp(p.stat().st_mtime, tz=datetime.UTC).isoformat(timespec="seconds"),
+        }
+        for p in files[:limit]
+    ]

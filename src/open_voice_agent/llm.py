@@ -13,23 +13,19 @@ import aiohttp
 _FIRST_CLAUSE_BREAK = frozenset("，。！？；：、,.!?;:\n")
 _SENTENCE_BREAK = frozenset("。！？.!?\n")
 _SOFT_BREAK = frozenset("，；：,;:")
-_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
-_URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
-_BRACKET_NOTE_RE = re.compile(
-    r"（[^）]{1,16}）|\([^)]{1,20}\)|【[^】]{1,16}】|\[[^\]]{1,20}\]"
+_CLEAN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\[([^\]]+)\]\([^)]+\)"), r"\1"),
+    (re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE), ""),
+    (re.compile(r"（[^）]{1,16}）|\([^)]{1,20}\)|【[^】]{1,16}】|\[[^\]]{1,20}\]"), ""),
+    (re.compile(r"(?m)^\s*(?:[-•*]\s+|\d+[.)、]\s+)"), ""),
+    (re.compile(r"[*#`_~>]+"), ""),
+    (re.compile("[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0000FE0F\U0000200D]+"), ""),
+    (re.compile(r"\s+"), " "),
 )
-_LIST_PREFIX_RE = re.compile(r"(?m)^\s*(?:[-•*]\s+|\d+[.)、]\s+)")
-_MARKDOWN_RE = re.compile(r"[*#`_~>]+")
-_EMOJI_RE = re.compile(
-    "[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0000FE0F\U0000200D]+"
-)
-_WHITESPACE_RE = re.compile(r"\s+")
 
 
 @dataclass(slots=True)
 class LlmChunk:
-    """Typed streaming output from an OpenAI-compatible chat completion."""
-
     kind: Literal["text", "tool_call"]
     text: str = ""
     tool_id: str = ""
@@ -38,81 +34,51 @@ class LlmChunk:
 
 
 def clean_for_speech(text: str) -> str:
-    """Strip markdown, URLs, stage directions, list bullets, and emojis before TTS."""
-    out = _MD_LINK_RE.sub(r"\1", text)
-    out = _URL_RE.sub("", out)
-    out = _BRACKET_NOTE_RE.sub("", out)
-    out = _LIST_PREFIX_RE.sub("", out)
-    out = _MARKDOWN_RE.sub("", out)
-    out = _EMOJI_RE.sub("", out)
-    out = _WHITESPACE_RE.sub(" ", out.replace("\r", ""))
+    out = text.replace("\r", "")
+    for pattern, repl in _CLEAN_PATTERNS:
+        out = pattern.sub(repl, out)
     return out.strip()
 
 
 class SentenceChunker:
     """Splits streaming LLM deltas into low-latency speakable clauses."""
 
-    def __init__(
-        self,
-        *,
-        first_min_chars: int = 2,
-        first_max_chars: int = 14,
-        next_soft_chars: int = 24,
-    ) -> None:
-        self._first_min_chars = first_min_chars
-        self._first_max_chars = first_max_chars
-        self._next_soft_chars = next_soft_chars
-        self._buf = ""
-        self._emitted_first = False
+    def __init__(self, *, first_min_chars: int = 2, first_max_chars: int = 14, next_soft_chars: int = 24) -> None:
+        self._first_min, self._first_max, self._next_soft = first_min_chars, first_max_chars, next_soft_chars
+        self._buf, self._emitted = "", False
 
     def feed(self, delta: str) -> list[str]:
         if not delta:
             return []
         self._buf += delta
         chunks: list[str] = []
-
-        while self._buf:
-            cut = self._find_cut_index()
-            if cut is None:
-                break
+        while self._buf and (cut := self._find_cut()) is not None:
             piece = clean_for_speech(self._buf[:cut])
             self._buf = self._buf[cut:]
             if piece:
                 chunks.append(piece)
-                self._emitted_first = True
-
+                self._emitted = True
         return chunks
 
     def flush(self) -> str:
-        piece = clean_for_speech(self._buf)
-        self._buf = ""
+        piece, self._buf = clean_for_speech(self._buf), ""
         if piece:
-            self._emitted_first = True
+            self._emitted = True
         return piece
 
-    def _find_cut_index(self) -> int | None:
-        for i, ch in enumerate(self._buf):
-            if (
-                ch == "."
-                and 0 < i < len(self._buf) - 1
-                and self._buf[i - 1].isdigit()
-                and self._buf[i + 1].isdigit()
-            ):
+    def _find_cut(self) -> int | None:
+        buf = self._buf
+        for i, ch in enumerate(buf):
+            if ch == "." and 0 < i < len(buf) - 1 and buf[i - 1].isdigit() and buf[i + 1].isdigit():
                 continue
-            if not self._emitted_first:
-                if ch in _FIRST_CLAUSE_BREAK and i + 1 >= self._first_min_chars:
+            if not self._emitted:
+                if ch in _FIRST_CLAUSE_BREAK and i + 1 >= self._first_min:
                     return i + 1
-            else:
-                if ch in _SENTENCE_BREAK and i + 1 >= 4:
-                    return i + 1
-                if ch in _SOFT_BREAK and i + 1 >= self._next_soft_chars:
-                    return i + 1
-
-        if not self._emitted_first and len(self._buf) >= self._first_max_chars:
-            space_idx = self._buf.rfind(" ", self._first_min_chars, self._first_max_chars + 1)
-            if space_idx >= self._first_min_chars:
-                return space_idx + 1
-            return self._first_max_chars
+            elif (ch in _SENTENCE_BREAK and i + 1 >= 4) or (ch in _SOFT_BREAK and i + 1 >= self._next_soft):
+                return i + 1
+        if not self._emitted and len(buf) >= self._first_max:
+            sp = buf.rfind(" ", self._first_min, self._first_max + 1)
+            return sp + 1 if sp >= self._first_min else self._first_max
         return None
 
 
@@ -120,20 +86,12 @@ class StreamingLlm:
     """Minimal aiohttp SSE client for any OpenAI-compatible /chat/completions endpoint."""
 
     def __init__(
-        self,
-        base_url: str,
-        model: str,
-        api_key: str = "local",
-        *,
-        temperature: float = 0.4,
-        max_tokens: int = 220,
-        timeout_s: float = 30.0,
+        self, base_url: str, model: str, api_key: str = "local",
+        *, temperature: float = 0.4, max_tokens: int = 220, timeout_s: float = 30.0,
     ) -> None:
         self._endpoint = base_url.rstrip("/") + "/chat/completions"
-        self._model = model
-        self._api_key = api_key
-        self._temperature = temperature
-        self._max_tokens = max_tokens
+        self._model, self._api_key = model, api_key
+        self._temperature, self._max_tokens = temperature, max_tokens
         self._timeout = aiohttp.ClientTimeout(total=timeout_s, sock_connect=5.0)
         self._session: aiohttp.ClientSession | None = None
 
@@ -143,99 +101,64 @@ class StreamingLlm:
         return self._session
 
     async def stream_chat(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
-        """Yield incremental assistant text deltas as soon as they arrive over SSE."""
         async for chunk in self.stream_chat_with_tools(messages, tools=None):
             if chunk.kind == "text" and chunk.text:
                 yield chunk.text
 
     async def stream_chat_with_tools(
-        self,
-        messages: list[dict[str, Any]],
-        *,
-        tools: list[dict[str, Any]] | None = None,
+        self, messages: list[dict[str, Any]], *, tools: list[dict[str, Any]] | None = None
     ) -> AsyncIterator[LlmChunk]:
-        """Yield incremental text deltas and assembled function tool calls over SSE."""
         session = await self._ensure_session()
-        headers = {"Content-Type": "application/json"}
-        if self._api_key:
-            headers["Authorization"] = f"Bearer {self._api_key}"
-
+        headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {self._api_key}"} if self._api_key else {})}
         payload: dict[str, Any] = {
-            "model": self._model,
-            "messages": messages,
-            "stream": True,
-            "temperature": self._temperature,
-            "max_tokens": self._max_tokens,
+            "model": self._model, "messages": messages, "stream": True,
+            "temperature": self._temperature, "max_tokens": self._max_tokens,
+            **({"tools": tools, "tool_choice": "auto"} if tools else {}),
         }
-        if tools:
-            payload["tools"] = tools
-            payload["tool_choice"] = "auto"
-
-        pending_tools: dict[int, dict[str, str]] = {}
+        pending: dict[int, dict[str, str]] = {}
 
         async with session.post(self._endpoint, json=payload, headers=headers) as resp:
             if tools and getattr(resp, "status", 200) == 400:
-                # Some local OpenAI-compatible servers reject `tools`; retry cleanly without tools.
-                async for fallback_chunk in self.stream_chat_with_tools(messages, tools=None):
-                    yield fallback_chunk
+                async for fallback in self.stream_chat_with_tools(messages, tools=None):
+                    yield fallback
                 return
             resp.raise_for_status()
             async for raw_line in resp.content:
                 line = raw_line.decode("utf-8", errors="ignore").strip()
-                if not line or not line.startswith("data:"):
+                if not line.startswith("data:"):
                     continue
                 data_str = line[5:].strip()
                 if data_str == "[DONE]":
                     break
                 try:
-                    obj = json.loads(data_str)
+                    choices = json.loads(data_str).get("choices")
                 except json.JSONDecodeError:
                     continue
-                choices = obj.get("choices")
                 if not choices:
                     continue
                 delta = choices[0].get("delta") or {}
-                content = delta.get("content")
-                if isinstance(content, str) and content:
-                    yield LlmChunk(kind="text", text=content)
+                if isinstance(delta.get("content"), str) and delta["content"]:
+                    yield LlmChunk(kind="text", text=delta["content"])
+                for td in delta.get("tool_calls") or ():
+                    if not isinstance(td, dict):
+                        continue
+                    e = pending.setdefault(int(td.get("index", 0)), {"id": "", "name": "", "arguments": ""})
+                    if isinstance(td.get("id"), str) and td["id"]:
+                        e["id"] = td["id"]
+                    fn = td.get("function") or {}
+                    e["name"] += fn.get("name") or ""
+                    e["arguments"] += fn.get("arguments") or ""
 
-                tool_deltas = delta.get("tool_calls")
-                if isinstance(tool_deltas, list):
-                    for td in tool_deltas:
-                        if not isinstance(td, dict):
-                            continue
-                        idx = int(td.get("index", 0))
-                        entry = pending_tools.setdefault(
-                            idx, {"id": "", "name": "", "arguments": ""}
-                        )
-                        if isinstance(td.get("id"), str) and td["id"]:
-                            entry["id"] = td["id"]
-                        fn = td.get("function") or {}
-                        if isinstance(fn.get("name"), str) and fn["name"]:
-                            entry["name"] += fn["name"]
-                        if isinstance(fn.get("arguments"), str) and fn["arguments"]:
-                            entry["arguments"] += fn["arguments"]
-
-        for idx in sorted(pending_tools):
-            entry = pending_tools[idx]
-            name = entry["name"].strip()
-            if not name:
+        for idx in sorted(pending):
+            e = pending[idx]
+            if not e["name"].strip():
                 continue
-            raw_args = entry["arguments"].strip()
-            parsed_args: dict[str, Any] = {}
-            if raw_args:
-                try:
-                    loaded = json.loads(raw_args)
-                    if isinstance(loaded, dict):
-                        parsed_args = loaded
-                except json.JSONDecodeError:
-                    parsed_args = {}
-            yield LlmChunk(
-                kind="tool_call",
-                tool_id=entry["id"] or f"call_{idx}",
-                tool_name=name,
-                tool_args=parsed_args,
-            )
+            try:
+                loaded = json.loads(e["arguments"]) if e["arguments"].strip() else {}
+                parsed = loaded if isinstance(loaded, dict) else {}
+            except json.JSONDecodeError:
+                parsed = {}
+            yield LlmChunk(kind="tool_call", tool_id=e["id"] or f"call_{idx}", tool_name=e["name"].strip(), tool_args=parsed)
 
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:
