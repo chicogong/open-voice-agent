@@ -1,9 +1,13 @@
+const ambientBg = document.getElementById("ambientBg");
 const connDot = document.getElementById("connDot");
+const modeBadge = document.getElementById("modeBadge");
+const roundBadge = document.getElementById("roundBadge");
 const latencyPill = document.getElementById("latencyPill");
 const personaSelect = document.getElementById("personaSelect");
 const voiceSelect = document.getElementById("voiceSelect");
 const speedSelect = document.getElementById("speedSelect");
 const clearBtn = document.getElementById("clearBtn");
+const consoleBtn = document.getElementById("consoleBtn");
 const orbWrap = document.getElementById("orbWrap");
 const statusText = document.getElementById("statusText");
 const chatFeed = document.getElementById("chatFeed");
@@ -13,6 +17,36 @@ const micLabel = document.getElementById("micLabel");
 const textForm = document.getElementById("textForm");
 const textInput = document.getElementById("textInput");
 const interruptBtn = document.getElementById("interruptBtn");
+
+// Admin drawer elements
+const drawerBackdrop = document.getElementById("drawerBackdrop");
+const adminDrawer = document.getElementById("adminDrawer");
+const closeDrawerBtn = document.getElementById("closeDrawerBtn");
+const drawerTaskId = document.getElementById("drawerTaskId");
+const aiOptimizeForm = document.getElementById("aiOptimizeForm");
+const aiGoalInput = document.getElementById("aiGoalInput");
+const aiResultBox = document.getElementById("aiResultBox");
+const hwChip = document.getElementById("hwChip");
+const hwTier = document.getElementById("hwTier");
+const hwRss = document.getElementById("hwRss");
+const cfgMode = document.getElementById("cfgMode");
+const servicePills = document.getElementById("servicePills");
+const cfgSilence = document.getElementById("cfgSilence");
+const cfgSilenceVal = document.getElementById("cfgSilenceVal");
+const cfgVad = document.getElementById("cfgVad");
+const cfgVadVal = document.getElementById("cfgVadVal");
+const cfgBarge = document.getElementById("cfgBarge");
+const cfgBargeVal = document.getElementById("cfgBargeVal");
+const cfgTools = document.getElementById("cfgTools");
+const cfgPrompt = document.getElementById("cfgPrompt");
+const applyCfgBtn = document.getElementById("applyCfgBtn");
+const saveCfgBtn = document.getElementById("saveCfgBtn");
+const saveToast = document.getElementById("saveToast");
+const refreshLogsBtn = document.getElementById("refreshLogsBtn");
+const logPathText = document.getElementById("logPathText");
+const copyLogPathBtn = document.getElementById("copyLogPathBtn");
+const logStatsStrip = document.getElementById("logStatsStrip");
+const roundsTableBody = document.getElementById("roundsTableBody");
 
 const STATE_LABELS = {
   idle: "随时在听，直接开口或输入文字",
@@ -25,6 +59,8 @@ let ws = null;
 let ttsSampleRate = 24000;
 let activeTurnId = 0;
 let cancelledTurnId = 0;
+let currentTaskId = "";
+let currentLogPath = "";
 
 let audioCtx = null;
 let micStream = null;
@@ -67,7 +103,6 @@ class Pcm16Downsampler extends AudioWorkletProcessor {
       const frac = pos - idx;
       let raw;
       if (this.ratio >= 2 && idx > 0 && idx + 1 < ch.length) {
-        // Lightweight 3-tap triangular anti-aliasing filter for 48k -> 16k decimation.
         raw = 0.25 * ch[idx - 1] + 0.5 * ch[idx] + 0.25 * ch[idx + 1];
       } else {
         const s0 = ch[idx] || 0;
@@ -96,7 +131,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
   constructor() {
     super();
     this.srcRate = 24000;
-    this.capacity = 24000 * 120; // 120s buffer so fast-than-realtime TTS never overflows
+    this.capacity = 24000 * 120;
     this.ring = new Float32Array(this.capacity);
     this.readPos = 0;
     this.writePos = 0;
@@ -107,7 +142,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.fadeSec = 0.006;
     this.dcPrevIn = 0;
     this.dcPrevOut = 0;
-    this.drainWaitSec = 0.9; // Survive inter-clause TTS gaps without false fade-outs
+    this.drainWaitSec = 0.9;
     this.streamEnded = false;
     this.mode = "priming";
     this.gain = 0;
@@ -125,10 +160,9 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.envRms = 0.025;
     this.targetRms = 0.14;
     this.maxAgcGain = 8.0;
-    // Pitch-preserving WSOLA time-scale state (24 kHz)
     this.speed = 1.15;
-    this.wsolaWin = 768; // 32 ms @ 24 kHz
-    this.wsolaHop = 384; // 16 ms (50% Hann overlap)
+    this.wsolaWin = 768;
+    this.wsolaHop = 384;
     this.wsolaSearch = 64;
     this.hann = new Float32Array(this.wsolaWin);
     for (let i = 0; i < this.wsolaWin; i++) {
@@ -219,7 +253,6 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
   }
 
   push(samples) {
-    // 1. Compress excessive dead silence (>140ms) between clauses while keeping natural breath pauses.
     const maxSilent = Math.round(this.srcRate * 0.14);
     const trimmed = [];
     for (let i = 0; i < samples.length; i++) {
@@ -240,7 +273,6 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
       return;
     }
 
-    // 2. Pitch-preserving WSOLA time-scale modification (50% Hann overlap-add).
     const combined = new Float32Array(this.tsmIn.length + clean.length);
     combined.set(this.tsmIn, 0);
     combined.set(clean, this.tsmIn.length);
@@ -314,7 +346,6 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
       this.consumeOneSourceSample();
     }
     if (this.frac >= 1 && this.available === 1) {
-      // Hold the last sample until the next packet or the end-of-stream drain.
       this.frac = 0.999;
     }
     return y;
@@ -327,7 +358,6 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
   }
 
   removeDc(x) {
-    // 1-pole DC blocker (~38 Hz @ 48 kHz) so AGC never amplifies DC offset or rumble.
     const y = x - this.dcPrevIn + 0.995 * this.dcPrevOut;
     this.dcPrevIn = x;
     this.dcPrevOut = y;
@@ -336,7 +366,6 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
 
   applyAgc(raw) {
     const abs = Math.abs(raw);
-    // Update speech loudness envelope only on voiced samples (> -48 dBFS) to avoid noise pumping.
     if (abs > 0.004) {
       const alpha = abs > this.envRms ? 0.004 : 0.0005;
       this.envRms += (abs - this.envRms) * alpha;
@@ -345,7 +374,6 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     const rate = desired < this.agcGain ? 0.012 : 0.0004;
     this.agcGain += (desired - this.agcGain) * rate;
     let y = raw * this.agcGain;
-    // Soft knee saturation above 0.85 so peaks never hard-clip.
     if (y > 0.85) y = 0.85 + 0.14 * Math.tanh((y - 0.85) / 0.14);
     else if (y < -0.85) y = -0.85 + 0.14 * Math.tanh((y + 0.85) / 0.14);
     return y;
@@ -411,7 +439,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
       const noMore = this.available <= 0 || (this.available === 1 && this.frac >= 0.999);
       if (noMore) {
         if (!endOfStream && this.available === 1 && this.frac < 0.999) {
-          // still have the held sample
+          // hold last sample
         } else {
           if (!endOfStream) {
             this.underruns++;
@@ -477,10 +505,19 @@ function appendBubble(role, text, extraClass = "") {
   return el;
 }
 
+function updateRoundBadge(roundId) {
+  if (!roundBadge) return;
+  const tag = "R" + String(roundId || 0).padStart(3, "0");
+  roundBadge.textContent = tag;
+  if (currentTaskId) {
+    roundBadge.title = "TaskId: " + currentTaskId + " · 点击查看轮次日志";
+  }
+}
+
 function renderUiState() {
-  const effective =
-    serverState === "idle" && playerPlaying ? "speaking" : serverState;
+  const effective = serverState === "idle" && playerPlaying ? "speaking" : serverState;
   orbWrap.dataset.state = effective;
+  if (ambientBg) ambientBg.dataset.state = effective;
   statusText.textContent =
     effective === "idle" && !micActive ? "点击下方麦克风，直接开口说话" : STATE_LABELS[effective] || "";
   interruptBtn.classList.toggle(
@@ -492,6 +529,24 @@ function renderUiState() {
 function setState(state) {
   serverState = state;
   renderUiState();
+}
+
+function setPlaybackSpeed(spd) {
+  const val = Number(spd) || 1.15;
+  playbackSpeed = val;
+  if (speedSelect) {
+    const str = String(val);
+    if (![...speedSelect.options].some((o) => o.value === str)) {
+      const opt = document.createElement("option");
+      opt.value = str;
+      opt.textContent = str + "x";
+      speedSelect.appendChild(opt);
+    }
+    speedSelect.value = str;
+  }
+  if (playerNode) {
+    playerNode.port.postMessage({ type: "speed", speed: playbackSpeed });
+  }
 }
 
 function ensureAudioContext() {
@@ -662,6 +717,191 @@ function playPcmFrame(arrayBuffer) {
   enqueuePcm(samples);
 }
 
+// --- Admin Console & Telemetry Logic ---
+function openDrawer() {
+  if (!adminDrawer || !drawerBackdrop) return;
+  adminDrawer.classList.add("open");
+  adminDrawer.setAttribute("aria-hidden", "false");
+  drawerBackdrop.classList.remove("hidden");
+  refreshAdminConsole();
+}
+
+function closeDrawer() {
+  if (!adminDrawer || !drawerBackdrop) return;
+  adminDrawer.classList.remove("open");
+  adminDrawer.setAttribute("aria-hidden", "true");
+  drawerBackdrop.classList.add("hidden");
+}
+
+function renderServicePills(ports, models) {
+  if (!servicePills) return;
+  servicePills.replaceChildren();
+  const entries = [
+    ["Remote ASR", Boolean(ports && ports.remote_asr)],
+    ["Remote LLM", Boolean(ports && ports.remote_llm)],
+    ["Remote TTS", Boolean(ports && ports.remote_tts)],
+    ["Ollama", Boolean(ports && ports.ollama)],
+    ["x-asr ONNX", Boolean(models && models.x_asr)],
+    ["Kokoro ONNX", Boolean(models && models.kokoro)],
+    ["Silero VAD", Boolean(models && models.silero_vad)],
+  ];
+  for (const [label, up] of entries) {
+    const span = document.createElement("span");
+    span.className = "svc-pill" + (up ? " up" : "");
+    span.textContent = (up ? "● " : "○ ") + label;
+    servicePills.appendChild(span);
+  }
+}
+
+function renderLogsTable(data) {
+  if (!data) return;
+  if (data.task_id) {
+    currentTaskId = data.task_id;
+    if (drawerTaskId) drawerTaskId.textContent = "TaskId: " + data.task_id;
+  }
+  if (data.latest_path || data.log_path) {
+    currentLogPath = data.latest_path || data.log_path;
+    if (logPathText) logPathText.textContent = currentLogPath;
+  }
+  const stats = data.stats || {};
+  if (logStatsStrip) {
+    logStatsStrip.innerHTML =
+      "<span>轮次 <strong>" + (stats.round_count || (data.rounds ? data.rounds.length : 0)) + "</strong></span>" +
+      "<span>中位首音 <strong>" + (stats.p50_e2e_ms ? Math.round(stats.p50_e2e_ms) + " ms" : "-- ms") + "</strong></span>" +
+      "<span>打断 <strong>" + (stats.barge_in_count || 0) + "</strong></span>" +
+      "<span>工具 <strong>" + (stats.tool_call_count || 0) + "</strong></span>";
+  }
+  if (!roundsTableBody) return;
+  const rounds = Array.isArray(data.rounds) ? data.rounds : [];
+  roundsTableBody.replaceChildren();
+  if (!rounds.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.className = "empty-cell";
+    td.textContent = "暂无轮次记录，发一句语音或文字即可自动记录";
+    tr.appendChild(td);
+    roundsTableBody.appendChild(tr);
+    return;
+  }
+  for (const r of [...rounds].reverse()) {
+    const tr = document.createElement("tr");
+    const st = r.status || "ok";
+    const statusLabel = st === "ok" ? "正常" : st === "interrupted" ? "打断" : "异常";
+    const cells = [
+      r.round_tag || ("R" + String(r.round_id || 0).padStart(3, "0")),
+      Math.round(r.asr_ms || 0) + "ms",
+      Math.round(r.llm_ttft_ms || 0) + "ms",
+      Math.round(r.tts_ttfa_ms || 0) + "ms",
+      Math.round(r.e2e_ttfa_ms || 0) + "ms",
+      statusLabel,
+    ];
+    cells.forEach((val, idx) => {
+      const td = document.createElement("td");
+      td.textContent = val;
+      if (idx === 5) td.className = "status-" + st;
+      tr.appendChild(td);
+    });
+    tr.title = (r.user_text || "") + " -> " + (r.assistant_text || "");
+    roundsTableBody.appendChild(tr);
+  }
+}
+
+async function refreshAdminConsole() {
+  try {
+    const [hwRes, cfgRes, logRes] = await Promise.all([
+      fetch("/api/hardware").then((r) => r.json()),
+      fetch("/api/config").then((r) => r.json()),
+      fetch("/api/logs/latest").then((r) => r.json()),
+    ]);
+    if (hwRes && hwRes.hardware) {
+      const h = hwRes.hardware;
+      if (hwChip) hwChip.textContent = h.chip || (h.os_name + "/" + h.arch);
+      if (hwTier) hwTier.textContent = h.ram_gb + " GB · " + String(h.tier || "").toUpperCase();
+      if (hwRss) hwRss.textContent = hwRes.rss_mb + " MB";
+      if (modeBadge) modeBadge.textContent = hwRes.active_mode + " · " + String(h.tier || "").toUpperCase() + " · " + hwRes.rss_mb + "MB";
+      if (cfgMode && Array.isArray(hwRes.supported_modes)) {
+        cfgMode.replaceChildren();
+        for (const m of hwRes.supported_modes) {
+          const opt = document.createElement("option");
+          opt.value = m;
+          opt.textContent = m;
+          cfgMode.appendChild(opt);
+        }
+        cfgMode.value = hwRes.requested_mode || "auto";
+      }
+      renderServicePills(hwRes.ports, hwRes.local_models);
+    }
+    if (cfgRes && cfgRes.config) {
+      const c = cfgRes.config;
+      if (cfgSilence) {
+        cfgSilence.value = String(c.silence_ms || 320);
+        cfgSilenceVal.textContent = (c.silence_ms || 320) + " ms";
+      }
+      if (cfgVad) {
+        cfgVad.value = String(c.vad_threshold || 0.5);
+        cfgVadVal.textContent = Number(c.vad_threshold || 0.5).toFixed(2);
+      }
+      if (cfgBarge) {
+        const bf = c.barge_in_frames || 2;
+        cfgBarge.value = String(bf);
+        cfgBargeVal.textContent = bf + " 帧 (" + bf * 32 + "ms)";
+      }
+      if (cfgTools) cfgTools.checked = Boolean(c.enable_tools);
+      if (cfgPrompt) cfgPrompt.value = c.system_prompt || "";
+    }
+    renderLogsTable(logRes);
+  } catch (err) {
+    // ignore transient refresh failure
+  }
+}
+
+async function submitConfig(persist) {
+  const payload = {
+    mode: cfgMode ? cfgMode.value : "auto",
+    silence_ms: cfgSilence ? Number(cfgSilence.value) : 320,
+    vad_threshold: cfgVad ? Number(cfgVad.value) : 0.5,
+    barge_in_frames: cfgBarge ? Number(cfgBarge.value) : 2,
+    enable_tools: cfgTools ? cfgTools.checked : true,
+    system_prompt: cfgPrompt ? cfgPrompt.value : "",
+    persist: Boolean(persist),
+  };
+  const res = await fetch("/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).then((r) => r.json());
+  if (saveToast) {
+    saveToast.textContent = persist ? "已保存到本地配置" : "已实时生效";
+    setTimeout(() => { saveToast.textContent = ""; }, 2200);
+  }
+  if (res && res.config && res.config.playback_speed) {
+    setPlaybackSpeed(res.config.playback_speed);
+  }
+  refreshAdminConsole();
+}
+
+async function runAiOptimize(goal) {
+  if (!aiResultBox) return;
+  aiResultBox.classList.remove("hidden");
+  aiResultBox.textContent = "AI 正在分析设备与轮次数据...";
+  try {
+    const res = await fetch("/api/ai-optimize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ goal: goal || "", apply: true }),
+    }).then((r) => r.json());
+    const reasons = Array.isArray(res.reasons) ? res.reasons.join("\n") : "已完成配置优化。";
+    aiResultBox.textContent = "【" + (res.preset || "AI 优化") + "】\n" + reasons;
+    if (res.patch && res.patch.playback_speed) {
+      setPlaybackSpeed(res.patch.playback_speed);
+    }
+    refreshAdminConsole();
+  } catch (err) {
+    aiResultBox.textContent = "优化请求失败，请检查服务连接。";
+  }
+}
+
 function connectWs() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(proto + "//" + location.host + "/ws");
@@ -699,6 +939,13 @@ function connectWs() {
         assistantEls.clear();
         liveUserEl = null;
         flushPlayback();
+        currentTaskId = msg.task_id || "";
+        currentLogPath = msg.log_path || "";
+        updateRoundBadge(0);
+        if (modeBadge && msg.mode) {
+          modeBadge.textContent = msg.mode + " · " + String(msg.tier || "").toUpperCase() + " · " + (msg.rss_mb || "--") + "MB";
+        }
+        if (msg.playback_speed) setPlaybackSpeed(msg.playback_speed);
         if (personaSelect && Array.isArray(msg.personas)) {
           personaSelect.replaceChildren();
           for (const p of msg.personas) {
@@ -723,6 +970,7 @@ function connectWs() {
       case "config_updated":
         if (personaSelect && msg.persona) personaSelect.value = msg.persona;
         if (voiceSelect && typeof msg.voice === "string") voiceSelect.value = msg.voice;
+        if (msg.playback_speed) setPlaybackSpeed(msg.playback_speed);
         break;
       case "state":
         setState(msg.state);
@@ -738,6 +986,7 @@ function connectWs() {
         break;
       case "transcript":
         if (msg.role === "user") {
+          if (msg.round_id) updateRoundBadge(msg.round_id);
           if (!liveUserEl) {
             liveUserEl = appendBubble("user", msg.text, msg.final ? "" : "partial");
           } else {
@@ -748,9 +997,16 @@ function connectWs() {
           scrollToBottom();
         }
         break;
+      case "tool_event":
+        appendBubble(
+          "tool",
+          "⚙ 工具 " + (msg.name || "tool") + " (" + Math.round(msg.elapsed_ms || 0) + "ms)：" + (msg.result || "")
+        );
+        break;
       case "assistant_delta": {
         const tid = msg.turn_id;
         if (tid <= cancelledTurnId) break;
+        if (msg.round_id) updateRoundBadge(msg.round_id);
         let el = assistantEls.get(tid);
         if (!el) {
           el = appendBubble("assistant", "");
@@ -766,11 +1022,15 @@ function connectWs() {
         if (el && msg.text) el.textContent = msg.text;
         assistantEls.delete(msg.turn_id);
         scrollToBottom();
+        if (adminDrawer && adminDrawer.classList.contains("open")) {
+          fetch("/api/logs/latest").then((r) => r.json()).then(renderLogsTable).catch(() => {});
+        }
         break;
       }
       case "latency":
         latencyPill.textContent = Math.round(msg.total_ms) + " ms";
         latencyPill.title = "ASR " + msg.asr_ms + "ms · LLM " + msg.llm_ms + "ms · TTS " + msg.tts_ms + "ms";
+        if (msg.round_id) updateRoundBadge(msg.round_id);
         break;
       case "cleared":
         chatFeed.replaceChildren();
@@ -830,18 +1090,9 @@ async function startMic() {
 }
 
 function stopMic() {
-  if (micSource) {
-    micSource.disconnect();
-    micSource = null;
-  }
-  if (micWorklet) {
-    micWorklet.disconnect();
-    micWorklet = null;
-  }
-  if (micStream) {
-    micStream.getTracks().forEach((t) => t.stop());
-    micStream = null;
-  }
+  if (micSource) { micSource.disconnect(); micSource = null; }
+  if (micWorklet) { micWorklet.disconnect(); micWorklet = null; }
+  if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
   micActive = false;
   micBtn.classList.remove("active");
   micBtn.setAttribute("aria-pressed", "false");
@@ -885,6 +1136,62 @@ clearBtn.addEventListener("click", () => {
   }
 });
 
+if (consoleBtn) consoleBtn.addEventListener("click", openDrawer);
+if (roundBadge) roundBadge.addEventListener("click", openDrawer);
+if (closeDrawerBtn) closeDrawerBtn.addEventListener("click", closeDrawer);
+if (drawerBackdrop) drawerBackdrop.addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && adminDrawer && adminDrawer.classList.contains("open")) {
+    closeDrawer();
+  }
+});
+
+if (cfgSilence) {
+  cfgSilence.addEventListener("input", () => {
+    cfgSilenceVal.textContent = cfgSilence.value + " ms";
+  });
+}
+if (cfgVad) {
+  cfgVad.addEventListener("input", () => {
+    cfgVadVal.textContent = Number(cfgVad.value).toFixed(2);
+  });
+}
+if (cfgBarge) {
+  cfgBarge.addEventListener("input", () => {
+    const bf = Number(cfgBarge.value);
+    cfgBargeVal.textContent = bf + " 帧 (" + bf * 32 + "ms)";
+  });
+}
+if (applyCfgBtn) applyCfgBtn.addEventListener("click", () => submitConfig(false));
+if (saveCfgBtn) saveCfgBtn.addEventListener("click", () => submitConfig(true));
+if (refreshLogsBtn) {
+  refreshLogsBtn.addEventListener("click", () => {
+    fetch("/api/logs/latest").then((r) => r.json()).then(renderLogsTable).catch(() => {});
+  });
+}
+if (copyLogPathBtn) {
+  copyLogPathBtn.addEventListener("click", () => {
+    if (currentLogPath && navigator.clipboard) {
+      navigator.clipboard.writeText(currentLogPath);
+      copyLogPathBtn.textContent = "已复制";
+      setTimeout(() => { copyLogPathBtn.textContent = "复制"; }, 1400);
+    }
+  });
+}
+if (aiOptimizeForm) {
+  aiOptimizeForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    runAiOptimize(aiGoalInput ? aiGoalInput.value : "");
+  });
+}
+document.querySelectorAll("[data-ai-goal]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const goal = btn.getAttribute("data-ai-goal") || "";
+    if (aiGoalInput) aiGoalInput.value = goal;
+    runAiOptimize(goal);
+  });
+});
+
 function animateOrb() {
   visualLevel *= 0.86;
   const scale = 1 + visualLevel * 0.24;
@@ -914,9 +1221,6 @@ if (voiceSelect) {
 
 if (speedSelect) {
   speedSelect.addEventListener("change", () => {
-    playbackSpeed = Number(speedSelect.value) || 1.15;
-    if (playerNode) {
-      playerNode.port.postMessage({ type: "speed", speed: playbackSpeed });
-    }
+    setPlaybackSpeed(speedSelect.value);
   });
 }

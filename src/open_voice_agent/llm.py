@@ -1,10 +1,12 @@
-"""Streaming OpenAI-compatible SSE LLM client with speech sanitizer and eager clause chunker."""
+"""Streaming OpenAI-compatible SSE LLM client with speech sanitizer, chunker, and tool calling."""
 
 from __future__ import annotations
 
 import json
 import re
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 import aiohttp
 
@@ -22,6 +24,17 @@ _EMOJI_RE = re.compile(
     "[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0000FE0F\U0000200D]+"
 )
 _WHITESPACE_RE = re.compile(r"\s+")
+
+
+@dataclass(slots=True)
+class LlmChunk:
+    """Typed streaming output from an OpenAI-compatible chat completion."""
+
+    kind: Literal["text", "tool_call"]
+    text: str = ""
+    tool_id: str = ""
+    tool_name: str = ""
+    tool_args: dict[str, Any] = field(default_factory=dict)
 
 
 def clean_for_speech(text: str) -> str:
@@ -96,7 +109,6 @@ class SentenceChunker:
                     return i + 1
 
         if not self._emitted_first and len(self._buf) >= self._first_max_chars:
-            # Prefer snapping to a word boundary for English text so words are never chopped in half.
             space_idx = self._buf.rfind(" ", self._first_min_chars, self._first_max_chars + 1)
             if space_idx >= self._first_min_chars:
                 return space_idx + 1
@@ -130,22 +142,43 @@ class StreamingLlm:
             self._session = aiohttp.ClientSession(timeout=self._timeout)
         return self._session
 
-    async def stream_chat(self, messages: list[dict[str, str]]) -> AsyncIterator[str]:
+    async def stream_chat(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
         """Yield incremental assistant text deltas as soon as they arrive over SSE."""
+        async for chunk in self.stream_chat_with_tools(messages, tools=None):
+            if chunk.kind == "text" and chunk.text:
+                yield chunk.text
+
+    async def stream_chat_with_tools(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> AsyncIterator[LlmChunk]:
+        """Yield incremental text deltas and assembled function tool calls over SSE."""
         session = await self._ensure_session()
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": self._model,
             "messages": messages,
             "stream": True,
             "temperature": self._temperature,
             "max_tokens": self._max_tokens,
         }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+
+        pending_tools: dict[int, dict[str, str]] = {}
 
         async with session.post(self._endpoint, json=payload, headers=headers) as resp:
+            if tools and getattr(resp, "status", 200) == 400:
+                # Some local OpenAI-compatible servers reject `tools`; retry cleanly without tools.
+                async for fallback_chunk in self.stream_chat_with_tools(messages, tools=None):
+                    yield fallback_chunk
+                return
             resp.raise_for_status()
             async for raw_line in resp.content:
                 line = raw_line.decode("utf-8", errors="ignore").strip()
@@ -153,7 +186,7 @@ class StreamingLlm:
                     continue
                 data_str = line[5:].strip()
                 if data_str == "[DONE]":
-                    return
+                    break
                 try:
                     obj = json.loads(data_str)
                 except json.JSONDecodeError:
@@ -164,7 +197,45 @@ class StreamingLlm:
                 delta = choices[0].get("delta") or {}
                 content = delta.get("content")
                 if isinstance(content, str) and content:
-                    yield content
+                    yield LlmChunk(kind="text", text=content)
+
+                tool_deltas = delta.get("tool_calls")
+                if isinstance(tool_deltas, list):
+                    for td in tool_deltas:
+                        if not isinstance(td, dict):
+                            continue
+                        idx = int(td.get("index", 0))
+                        entry = pending_tools.setdefault(
+                            idx, {"id": "", "name": "", "arguments": ""}
+                        )
+                        if isinstance(td.get("id"), str) and td["id"]:
+                            entry["id"] = td["id"]
+                        fn = td.get("function") or {}
+                        if isinstance(fn.get("name"), str) and fn["name"]:
+                            entry["name"] += fn["name"]
+                        if isinstance(fn.get("arguments"), str) and fn["arguments"]:
+                            entry["arguments"] += fn["arguments"]
+
+        for idx in sorted(pending_tools):
+            entry = pending_tools[idx]
+            name = entry["name"].strip()
+            if not name:
+                continue
+            raw_args = entry["arguments"].strip()
+            parsed_args: dict[str, Any] = {}
+            if raw_args:
+                try:
+                    loaded = json.loads(raw_args)
+                    if isinstance(loaded, dict):
+                        parsed_args = loaded
+                except json.JSONDecodeError:
+                    parsed_args = {}
+            yield LlmChunk(
+                kind="tool_call",
+                tool_id=entry["id"] or f"call_{idx}",
+                tool_name=name,
+                tool_args=parsed_args,
+            )
 
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:

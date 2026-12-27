@@ -3,28 +3,39 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Open Voice</title>
+  <title>Open Voice Studio</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
+  <div class="ambient-bg" id="ambientBg" data-state="idle" aria-hidden="true"></div>
+
   <div class="app">
     <header class="topbar">
       <div class="brand">
         <span class="conn-dot" id="connDot" aria-hidden="true"></span>
         <span class="brand-name">Open Voice</span>
+        <span class="meta-badge" id="modeBadge" title="当前运行模式 · 硬件档位 · 进程内存">--</span>
+        <button class="round-badge" id="roundBadge" type="button" title="点击查看 TaskId / RoundId 轮次日志">R000</button>
       </div>
       <div class="topbar-actions">
         <select class="pill-select" id="personaSelect" aria-label="对话风格" title="切换对话风格"></select>
         <select class="pill-select" id="voiceSelect" aria-label="合成音色" title="切换合成音色"></select>
-        <select class="pill-select" id="speedSelect" aria-label="播报语速" title="切换播报语速"><option value="1.0">1.0x</option><option value="1.15" selected>1.15x</option><option value="1.3">1.3x</option></select>
+        <select class="pill-select" id="speedSelect" aria-label="播报语速" title="切换播报语速">
+          <option value="1.0">1.0x</option>
+          <option value="1.15" selected>1.15x</option>
+          <option value="1.25">1.25x</option>
+          <option value="1.35">1.35x</option>
+        </select>
         <span class="latency-pill" id="latencyPill" title="首帧延迟（ASR / LLM / TTS）">-- ms</span>
         <button class="ghost-btn" id="clearBtn" type="button">清空</button>
+        <button class="console-btn" id="consoleBtn" type="button">控制台</button>
       </div>
     </header>
 
     <main class="stage">
       <section class="orb-section" aria-live="polite">
         <div class="orb-wrap" id="orbWrap" data-state="idle">
+          <div class="orb-ring"></div>
           <div class="orb-halo"></div>
           <div class="orb-core" id="orbCore"></div>
         </div>
@@ -33,7 +44,7 @@
 
       <section class="chat-feed" id="chatFeed" aria-label="对话记录">
         <div class="empty-hint" id="emptyHint">
-          支持实时流式语音、随时打断，也可以在下方直接输入文字。
+          支持实时流式语音、随时打断、内置本地工具（时间 / 计算 / 备忘 / 倒计时），也可点击右上角「控制台」一键 AI 调优。
         </div>
       </section>
     </main>
@@ -49,7 +60,7 @@
           <input
             id="textInput"
             type="text"
-            placeholder="或者直接输入问题，回车发送..."
+            placeholder="直接输入问题，或试试“现在几点”“记个备忘”..."
             aria-label="输入消息"
           />
           <button class="send-btn" type="submit">发送</button>
@@ -59,6 +70,137 @@
       </div>
     </footer>
   </div>
+
+  <!-- Slide-Over Admin & AI Config Console -->
+  <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+  <aside class="admin-drawer" id="adminDrawer" aria-label="后台配置与 AI 调优控制台" aria-hidden="true">
+    <div class="drawer-header">
+      <div>
+        <h2>后台配置与智能调优</h2>
+        <p class="drawer-sub" id="drawerTaskId">TaskId: --</p>
+      </div>
+      <button class="icon-close" id="closeDrawerBtn" type="button" aria-label="关闭控制台">✕</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- 1. AI Quick Config & Optimizer -->
+      <section class="panel-card ai-card">
+        <div class="panel-title">
+          <span class="spark">✦</span> AI 助手快速配置与诊断优化
+        </div>
+        <form class="ai-form" id="aiOptimizeForm">
+          <input
+            id="aiGoalInput"
+            type="text"
+            placeholder="输入需求，如：极速低延迟 / 防误打断 / 纯本地省内存 / 技术顾问"
+          />
+          <button class="primary-sm-btn" type="submit">AI 应用</button>
+        </form>
+        <div class="preset-chips">
+          <button class="chip-btn" type="button" data-ai-goal="极速低延迟">⚡ 极速低延迟</button>
+          <button class="chip-btn" type="button" data-ai-goal="稳重防误打断">🛡 防误打断</button>
+          <button class="chip-btn" type="button" data-ai-goal="纯本地省内存">💻 纯本地模式</button>
+          <button class="chip-btn" type="button" data-ai-goal="自动诊断优化">✨ AI 诊断优化</button>
+        </div>
+        <div class="ai-result hidden" id="aiResultBox"></div>
+      </section>
+
+      <!-- 2. Hardware & Multi-Mode Status -->
+      <section class="panel-card">
+        <div class="panel-title">硬件自适应与多模式状态</div>
+        <div class="hw-grid">
+          <div class="hw-metric">
+            <span class="hw-label">设备芯片</span>
+            <strong id="hwChip">--</strong>
+          </div>
+          <div class="hw-metric">
+            <span class="hw-label">内存 / 档位</span>
+            <strong id="hwTier">--</strong>
+          </div>
+          <div class="hw-metric">
+            <span class="hw-label">服务 RSS 占用</span>
+            <strong id="hwRss">-- MB</strong>
+          </div>
+          <div class="hw-metric">
+            <span class="hw-label">运行模式</span>
+            <select class="field-select" id="cfgMode"></select>
+          </div>
+        </div>
+        <div class="service-pills" id="servicePills"></div>
+      </section>
+
+      <!-- 3. Live Voice Pipeline Tuning -->
+      <section class="panel-card">
+        <div class="panel-title">实时流水线参数</div>
+        <div class="control-row">
+          <label for="cfgSilence">停顿判定 (EOU Silence)</label>
+          <span class="control-val" id="cfgSilenceVal">320 ms</span>
+        </div>
+        <input id="cfgSilence" type="range" min="160" max="800" step="20" value="320" />
+
+        <div class="control-row">
+          <label for="cfgVad">VAD 灵敏度阈值</label>
+          <span class="control-val" id="cfgVadVal">0.50</span>
+        </div>
+        <input id="cfgVad" type="range" min="0.25" max="0.85" step="0.05" value="0.50" />
+
+        <div class="control-row">
+          <label for="cfgBarge">打断防抖帧数 (32ms/帧)</label>
+          <span class="control-val" id="cfgBargeVal">2 帧 (64ms)</span>
+        </div>
+        <input id="cfgBarge" type="range" min="1" max="5" step="1" value="2" />
+
+        <label class="toggle-row">
+          <input id="cfgTools" type="checkbox" checked />
+          <span>启用本地工具箱（时间 · 计算 · 备忘 · 倒计时 · 硬件状态）</span>
+        </label>
+
+        <label class="field-label" for="cfgPrompt">系统提示词 (System Prompt)</label>
+        <textarea id="cfgPrompt" rows="3"></textarea>
+
+        <div class="panel-actions">
+          <button class="secondary-sm-btn" id="applyCfgBtn" type="button">立即生效</button>
+          <button class="primary-sm-btn" id="saveCfgBtn" type="button">保存配置</button>
+          <span class="save-toast" id="saveToast"></span>
+        </div>
+      </section>
+
+      <!-- 4. TRTC-Style Round Telemetry & JSONL Logs -->
+      <section class="panel-card">
+        <div class="panel-title-row">
+          <div class="panel-title">轮次追踪日志 (TaskId / RoundId)</div>
+          <button class="ghost-btn" id="refreshLogsBtn" type="button">刷新</button>
+        </div>
+        <div class="log-path-bar">
+          <code id="logPathText">~/.open-voice-agent/logs/latest.jsonl</code>
+          <button class="copy-btn" id="copyLogPathBtn" type="button">复制</button>
+        </div>
+        <div class="stats-strip" id="logStatsStrip">
+          <span>轮次 <strong>0</strong></span>
+          <span>中位首音 <strong>-- ms</strong></span>
+          <span>打断 <strong>0</strong></span>
+          <span>工具 <strong>0</strong></span>
+        </div>
+        <div class="rounds-table-wrap">
+          <table class="rounds-table">
+            <thead>
+              <tr>
+                <th>轮次</th>
+                <th>ASR</th>
+                <th>LLM</th>
+                <th>TTS</th>
+                <th>总延迟</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="roundsTableBody">
+              <tr><td colspan="6" class="empty-cell">暂无轮次记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </aside>
 
   <script type="module" src="/static/app.js"></script>
 </body>
