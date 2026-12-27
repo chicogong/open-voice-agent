@@ -23,16 +23,21 @@ let ttsSampleRate = 24000;
 let activeTurnId = 0;
 let cancelledTurnId = 0;
 
-// Audio capture & playback state
 let audioCtx = null;
 let micStream = null;
 let micWorklet = null;
 let micActive = false;
-let nextPlayTime = 0;
-let playingSources = [];
 let visualLevel = 0;
 
-// Active message DOM nodes
+let workletModulePromise = null;
+let playerNode = null;
+let playerReady = null;
+let playerFailed = false;
+let pendingPcm = [];
+let fallbackGain = null;
+let fallbackSources = [];
+let fallbackNextTime = 0;
+
 let liveUserEl = null;
 const assistantEls = new Map();
 
@@ -45,7 +50,7 @@ class Pcm16Downsampler extends AudioWorkletProcessor {
     this.frameSize = 512;
   }
   process(inputs) {
-    const ch = inputs[0]?.[0];
+    const ch = inputs[0] && inputs[0][0];
     if (!ch) return true;
     for (let i = 0; i < ch.length; i += this.ratio) {
       const idx = Math.floor(i);
@@ -64,6 +69,219 @@ class Pcm16Downsampler extends AudioWorkletProcessor {
   }
 }
 registerProcessor("pcm16-downsampler", Pcm16Downsampler);
+
+class PcmStreamPlayer extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.srcRate = 24000;
+    this.capacity = 24000 * 10;
+    this.ring = new Float32Array(this.capacity);
+    this.readPos = 0;
+    this.writePos = 0;
+    this.available = 0;
+    this.frac = 0;
+    this.jitterSec = 0.07;
+    this.fadeSec = 0.006;
+    this.drainWaitSec = 0.16;
+    this.mode = "priming";
+    this.gain = 0;
+    this.lastOut = 0;
+    this.tailLeft = 0;
+    this.tailTotal = 1;
+    this.tailFrom = 0;
+    this.sinceWrite = 0;
+    this.dropLeft = 0;
+    this.flushLeft = 0;
+    this.flushTotal = 1;
+    this.underruns = 0;
+    this.port.onmessage = (ev) => this.onMessage(ev.data);
+  }
+
+  onMessage(msg) {
+    if (!msg || !msg.type) return;
+    if (msg.type === "pcm") {
+      if (msg.sampleRate) this.srcRate = msg.sampleRate;
+      const samples = msg.samples;
+      if (samples && samples.length) {
+        this.push(samples);
+        this.sinceWrite = 0;
+      }
+      return;
+    }
+    if (msg.type === "flush") {
+      this.dropLeft = this.available;
+      this.tailLeft = 0;
+      if (this.mode === "playing" && Math.abs(this.lastOut) > 0.00001) {
+        this.mode = "flushing";
+        this.flushTotal = Math.max(1, Math.round(sampleRate * this.fadeSec));
+        this.flushLeft = this.flushTotal;
+      } else {
+        this.finishFlush();
+      }
+    }
+  }
+
+  finishFlush() {
+    this.dropFront(this.dropLeft);
+    this.dropLeft = 0;
+    this.mode = "priming";
+    this.gain = 0;
+    this.frac = 0;
+    this.lastOut = 0;
+    this.flushLeft = 0;
+  }
+
+  push(samples) {
+    for (let i = 0; i < samples.length; i++) {
+      if (this.available >= this.capacity) {
+        this.readPos = (this.readPos + 1) % this.capacity;
+        this.available--;
+        if (this.dropLeft > 0) this.dropLeft--;
+      }
+      let v = samples[i];
+      if (v > 1) v = 1;
+      else if (v < -1) v = -1;
+      this.ring[this.writePos] = v;
+      this.writePos = (this.writePos + 1) % this.capacity;
+      this.available++;
+    }
+  }
+
+  dropFront(count) {
+    const n = Math.min(Math.max(0, count), this.available);
+    this.readPos = (this.readPos + n) % this.capacity;
+    this.available -= n;
+    this.frac = 0;
+  }
+
+  sampleAt(offset) {
+    return this.ring[(this.readPos + offset) % this.capacity];
+  }
+
+  consumeOneSourceSample() {
+    if (this.available <= 0) return;
+    this.readPos = (this.readPos + 1) % this.capacity;
+    this.available--;
+    if (this.dropLeft > 0) this.dropLeft--;
+  }
+
+  readInterpolated() {
+    const s0 = this.available > 0 ? this.sampleAt(0) : 0;
+    const s1 = this.available > 1 ? this.sampleAt(1) : s0;
+    const y = s0 + (s1 - s0) * this.frac;
+    this.frac += this.srcRate / sampleRate;
+    while (this.frac >= 1 && this.available > 1) {
+      this.frac -= 1;
+      this.consumeOneSourceSample();
+    }
+    if (this.frac >= 1 && this.available === 1) {
+      // Hold the last sample until the next packet or the end-of-stream drain.
+      this.frac = 0.999;
+    }
+    return y;
+  }
+
+  startTail() {
+    this.tailTotal = Math.max(1, Math.round(sampleRate * this.fadeSec));
+    this.tailLeft = this.tailTotal;
+    this.tailFrom = this.lastOut;
+  }
+
+  process(_inputs, outputs) {
+    const out = outputs[0][0];
+    if (!out) return true;
+    this.sinceWrite += out.length / sampleRate;
+    let sum = 0;
+    const fadeStep = 1 / Math.max(1, Math.round(sampleRate * this.fadeSec));
+
+    for (let i = 0; i < out.length; i++) {
+      let y = 0;
+
+      if (this.mode === "flushing") {
+        const shaped = this.available > 0 ? this.readInterpolated() : this.lastOut;
+        const env = this.flushTotal > 0 ? this.flushLeft / this.flushTotal : 0;
+        y = shaped * Math.max(0, env);
+        this.flushLeft--;
+        if (this.flushLeft <= 0) {
+          this.finishFlush();
+          y = 0;
+        }
+        this.lastOut = y;
+        out[i] = y;
+        sum += y * y;
+        continue;
+      }
+
+      if (this.tailLeft > 0) {
+        this.tailLeft--;
+        y = this.tailFrom * (this.tailLeft / this.tailTotal);
+        if (this.tailLeft === 0) {
+          this.mode = "priming";
+          this.gain = 0;
+          this.lastOut = 0;
+          y = 0;
+        } else {
+          this.lastOut = y;
+        }
+        out[i] = y;
+        sum += y * y;
+        continue;
+      }
+
+      if (this.mode === "priming") {
+        const enough = this.available >= Math.max(2, Math.round(this.srcRate * this.jitterSec));
+        const drained = this.available > 0 && this.sinceWrite >= this.drainWaitSec;
+        if (enough || drained) {
+          this.mode = "playing";
+          this.gain = 0;
+        } else {
+          out[i] = 0;
+          continue;
+        }
+      }
+
+      const endOfStream = this.sinceWrite >= this.drainWaitSec;
+      const noMore = this.available <= 0 || (this.available === 1 && this.frac >= 0.999);
+      if (noMore) {
+        if (!endOfStream && this.available === 1 && this.frac < 0.999) {
+          // still have the held sample
+        } else {
+          if (this.available > 0 && endOfStream) this.dropFront(this.available);
+          if (Math.abs(this.lastOut) > 0.00001) {
+            this.startTail();
+            this.tailLeft--;
+            y = this.tailFrom * (this.tailLeft / this.tailTotal);
+            this.lastOut = y;
+          } else {
+            this.mode = "priming";
+            this.gain = 0;
+            y = 0;
+            this.lastOut = 0;
+          }
+          out[i] = y;
+          sum += y * y;
+          continue;
+        }
+      }
+
+      if (this.gain < 1) this.gain = Math.min(1, this.gain + fadeStep);
+      y = this.readInterpolated() * this.gain;
+      this.lastOut = y;
+      out[i] = y;
+      sum += y * y;
+    }
+
+    const rms = Math.sqrt(sum / out.length);
+    this.port.postMessage({
+      level: Math.min(1, rms * 3.2),
+      underruns: this.underruns,
+      mode: this.mode,
+      buffered: this.available,
+    });
+    return true;
+  }
+}
+registerProcessor("pcm-stream-player", PcmStreamPlayer);
 `;
 
 function hideEmptyHint() {
@@ -77,7 +295,7 @@ function scrollToBottom() {
 function appendBubble(role, text, extraClass = "") {
   hideEmptyHint();
   const el = document.createElement("div");
-  el.className = `bubble ${role}${extraClass ? " " + extraClass : ""}`;
+  el.className = "bubble " + role + (extraClass ? " " + extraClass : "");
   el.textContent = text;
   chatFeed.appendChild(el);
   scrollToBottom();
@@ -102,16 +320,126 @@ function ensureAudioContext() {
   return audioCtx;
 }
 
+function ensureWorkletModule(ctx) {
+  if (!workletModulePromise) {
+    const blob = new Blob([WORKLET_CODE], { type: "application/javascript" });
+    const modUrl = URL.createObjectURL(blob);
+    workletModulePromise = ctx.audioWorklet.addModule(modUrl).finally(() => URL.revokeObjectURL(modUrl));
+  }
+  return workletModulePromise;
+}
+
+function connectLimiter(ctx, node) {
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -2;
+  limiter.knee.value = 4;
+  limiter.ratio.value = 16;
+  limiter.attack.value = 0.002;
+  limiter.release.value = 0.08;
+  node.connect(limiter);
+  limiter.connect(ctx.destination);
+  return limiter;
+}
+
+async function ensurePlayer() {
+  const ctx = ensureAudioContext();
+  if (playerNode || playerFailed) return;
+  if (!ctx.audioWorklet) {
+    playerFailed = true;
+    return;
+  }
+  if (!playerReady) {
+    playerReady = (async () => {
+      try {
+        await ensureWorkletModule(ctx);
+        playerNode = new AudioWorkletNode(ctx, "pcm-stream-player", {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+        });
+        connectLimiter(ctx, playerNode);
+        playerNode.port.onmessage = (ev) => {
+          if (ev.data && typeof ev.data.level === "number") {
+            visualLevel = Math.max(visualLevel, ev.data.level);
+          }
+        };
+        const queued = pendingPcm;
+        pendingPcm = [];
+        for (const samples of queued) {
+          playerNode.port.postMessage({ type: "pcm", samples: samples, sampleRate: ttsSampleRate }, [samples.buffer]);
+        }
+      } catch (err) {
+        playerFailed = true;
+        playerNode = null;
+      }
+    })();
+  }
+  await playerReady;
+}
+
 function flushPlayback() {
-  for (const src of playingSources) {
+  pendingPcm = [];
+  if (playerNode) playerNode.port.postMessage({ type: "flush" });
+  for (const src of fallbackSources) {
     try {
-      src.stop();
-    } catch {
+      const gain = src._gain;
+      if (gain && audioCtx) {
+        const now = audioCtx.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(gain.gain.value, now);
+        gain.gain.linearRampToValueAtTime(0, now + 0.006);
+        src.stop(now + 0.008);
+      } else {
+        src.stop();
+      }
+    } catch (err) {
       // already stopped
     }
   }
-  playingSources = [];
-  nextPlayTime = 0;
+  fallbackSources = [];
+  fallbackNextTime = 0;
+}
+
+function enqueuePcm(samples) {
+  if (playerNode) {
+    playerNode.port.postMessage({ type: "pcm", samples: samples, sampleRate: ttsSampleRate }, [samples.buffer]);
+    return;
+  }
+  if (playerFailed) {
+    playFallback(samples);
+    return;
+  }
+  pendingPcm.push(samples);
+  ensurePlayer();
+}
+
+function playFallback(samples) {
+  const ctx = ensureAudioContext();
+  if (!fallbackGain) {
+    fallbackGain = ctx.createGain();
+    connectLimiter(ctx, fallbackGain);
+  }
+  const audioBuf = ctx.createBuffer(1, samples.length, ttsSampleRate);
+  audioBuf.getChannelData(0).set(samples);
+  const src = ctx.createBufferSource();
+  const gain = ctx.createGain();
+  src.buffer = audioBuf;
+  src.connect(gain);
+  gain.connect(fallbackGain);
+  const now = ctx.currentTime;
+  const startAt = Math.max(now + 0.07, fallbackNextTime);
+  const fade = Math.min(0.006, audioBuf.duration / 3);
+  gain.gain.setValueAtTime(0, startAt);
+  gain.gain.linearRampToValueAtTime(1, startAt + fade);
+  gain.gain.setValueAtTime(1, Math.max(startAt + fade, startAt + audioBuf.duration - fade));
+  gain.gain.linearRampToValueAtTime(0, startAt + audioBuf.duration);
+  src.start(startAt);
+  fallbackNextTime = startAt + audioBuf.duration;
+  src._gain = gain;
+  fallbackSources.push(src);
+  src.onended = () => {
+    fallbackSources = fallbackSources.filter((s) => s !== src);
+  };
 }
 
 function playPcmFrame(arrayBuffer) {
@@ -121,38 +449,24 @@ function playPcmFrame(arrayBuffer) {
   if (turnId <= cancelledTurnId) return;
   activeTurnId = Math.max(activeTurnId, turnId);
 
-  const pcm16 = new Int16Array(arrayBuffer, 4);
-  if (pcm16.length === 0) return;
-
-  const ctx = ensureAudioContext();
-  const audioBuf = ctx.createBuffer(1, pcm16.length, ttsSampleRate);
-  const ch = audioBuf.getChannelData(0);
+  const byteLen = arrayBuffer.byteLength - 4;
+  const evenBytes = byteLen - (byteLen % 2);
+  if (evenBytes < 2) return;
+  const pcm16 = new Int16Array(arrayBuffer.slice(4, 4 + evenBytes));
+  const samples = new Float32Array(pcm16.length);
   let sum = 0;
   for (let i = 0; i < pcm16.length; i++) {
     const f = pcm16[i] / 32768;
-    ch[i] = f;
+    samples[i] = f;
     sum += f * f;
   }
   visualLevel = Math.max(visualLevel, Math.min(1, Math.sqrt(sum / pcm16.length) * 3.2));
-
-  const src = ctx.createBufferSource();
-  src.buffer = audioBuf;
-  src.connect(ctx.destination);
-
-  const now = ctx.currentTime;
-  const startAt = Math.max(now + 0.015, nextPlayTime);
-  src.start(startAt);
-  nextPlayTime = startAt + audioBuf.duration;
-
-  playingSources.push(src);
-  src.onended = () => {
-    playingSources = playingSources.filter((s) => s !== src);
-  };
+  enqueuePcm(samples);
 }
 
 function connectWs() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  ws = new WebSocket(`${proto}//${location.host}/ws`);
+  ws = new WebSocket(proto + "//" + location.host + "/ws");
   ws.binaryType = "arraybuffer";
 
   ws.onopen = () => {
@@ -172,7 +486,7 @@ function connectWs() {
     let msg;
     try {
       msg = JSON.parse(ev.data);
-    } catch {
+    } catch (err) {
       return;
     }
 
@@ -195,9 +509,7 @@ function connectWs() {
             liveUserEl.textContent = msg.text;
             liveUserEl.classList.toggle("partial", !msg.final);
           }
-          if (msg.final) {
-            liveUserEl = null;
-          }
+          if (msg.final) liveUserEl = null;
           scrollToBottom();
         }
         break;
@@ -219,8 +531,8 @@ function connectWs() {
         break;
       }
       case "latency":
-        latencyPill.textContent = `${Math.round(msg.total_ms)} ms`;
-        latencyPill.title = `ASR ${msg.asr_ms}ms · LLM ${msg.llm_ms}ms · TTS ${msg.tts_ms}ms`;
+        latencyPill.textContent = Math.round(msg.total_ms) + " ms";
+        latencyPill.title = "ASR " + msg.asr_ms + "ms · LLM " + msg.llm_ms + "ms · TTS " + msg.tts_ms + "ms";
         break;
       case "cleared":
         chatFeed.replaceChildren();
@@ -233,7 +545,7 @@ function connectWs() {
         latencyPill.textContent = "-- ms";
         break;
       case "error":
-        appendBubble("error", `服务错误：${msg.message || "未知异常"}`);
+        appendBubble("error", "服务错误：" + (msg.message || "未知异常"));
         break;
     }
   };
@@ -250,19 +562,16 @@ async function startMic() {
     },
   });
 
-  const blob = new Blob([WORKLET_CODE], { type: "application/javascript" });
-  const modUrl = URL.createObjectURL(blob);
-  await ctx.audioWorklet.addModule(modUrl);
-  URL.revokeObjectURL(modUrl);
+  await ensureWorkletModule(ctx);
+  await ensurePlayer();
 
   const source = ctx.createMediaStreamSource(micStream);
   micWorklet = new AudioWorkletNode(ctx, "pcm16-downsampler");
   micWorklet.port.onmessage = (ev) => {
-    const { pcm, rms } = ev.data;
+    const pcm = ev.data.pcm;
+    const rms = ev.data.rms;
     visualLevel = Math.max(visualLevel, Math.min(1, rms * 5.0));
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(pcm);
-    }
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(pcm);
   };
   source.connect(micWorklet);
 
@@ -296,7 +605,7 @@ micBtn.addEventListener("click", async () => {
     try {
       await startMic();
     } catch (err) {
-      appendBubble("error", `无法开启麦克风：${err.message || err}`);
+      appendBubble("error", "无法开启麦克风：" + (err.message || err));
     }
   }
 });
@@ -306,7 +615,8 @@ textForm.addEventListener("submit", (ev) => {
   const text = textInput.value.trim();
   if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
   ensureAudioContext();
-  ws.send(JSON.stringify({ type: "text", text }));
+  ensurePlayer();
+  ws.send(JSON.stringify({ type: "text", text: text }));
   textInput.value = "";
 });
 

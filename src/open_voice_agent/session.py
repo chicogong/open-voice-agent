@@ -79,6 +79,10 @@ class VoiceSession:
         return self._turn_id
 
     async def start(self) -> None:
+        warmup = getattr(self._tts, "warmup", None)
+        if callable(warmup):
+            with contextlib.suppress(Exception):
+                await warmup()
         await self._send_json(
             {
                 "type": "ready",

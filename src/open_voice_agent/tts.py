@@ -12,6 +12,27 @@ from typing import Any
 import aiohttp
 
 
+
+class Pcm16Aligner:
+    """Keep PCM16LE output even-sized. An odd trailing byte is held for the next chunk."""
+
+    def __init__(self) -> None:
+        self._carry = b""
+
+    def push(self, chunk: bytes) -> bytes:
+        data = self._carry + chunk
+        if len(data) % 2:
+            self._carry = data[-1:]
+            return data[:-1]
+        self._carry = b""
+        return data
+
+    def flush(self) -> bytes:
+        # A leftover single byte is not a complete sample, so drop it.
+        self._carry = b""
+        return b""
+
+
 class StreamingTts:
     """Streams text clauses to CosyVoice3 over WebSocket and yields 24 kHz PCM16LE chunks."""
 
@@ -20,11 +41,40 @@ class StreamingTts:
         self._voice = voice
         self.sample_rate = sample_rate
         self._session: aiohttp.ClientSession | None = None
+        self._idle_ws: aiohttp.ClientWebSocketResponse | None = None
+        self._warm_lock = asyncio.Lock()
 
     async def _ensure_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession()
         return self._session
+
+    async def warmup(self) -> None:
+        """Open the TTS websocket ahead of the next turn so the handshake is not on the critical path."""
+        async with self._warm_lock:
+            if self._idle_ws is not None and not self._idle_ws.closed:
+                return
+            session = await self._ensure_session()
+            try:
+                self._idle_ws = await session.ws_connect(self._url, heartbeat=20.0)
+            except Exception:
+                self._idle_ws = None
+
+    async def _take_ws(self) -> aiohttp.ClientWebSocketResponse:
+        async with self._warm_lock:
+            ws = self._idle_ws
+            self._idle_ws = None
+        if ws is not None and not ws.closed:
+            return ws
+        session = await self._ensure_session()
+        return await session.ws_connect(self._url, heartbeat=20.0)
+
+    def _schedule_warmup(self) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(self.warmup())
 
     async def synthesize_stream(
         self,
@@ -32,8 +82,8 @@ class StreamingTts:
         text_chunks: AsyncIterator[str],
     ) -> AsyncIterator[bytes]:
         """Bi-directionally stream LLM clauses in and yield raw PCM16LE bytes out."""
-        session = await self._ensure_session()
-        ws = await session.ws_connect(self._url, heartbeat=20.0)
+        ws = await self._take_ws()
+        aligner = Pcm16Aligner()
         cancelled = False
 
         async def _sender() -> None:
@@ -61,7 +111,9 @@ class StreamingTts:
             async for msg in ws:
                 if msg.type is aiohttp.WSMsgType.BINARY:
                     if msg.data:
-                        yield bytes(msg.data)
+                        aligned = aligner.push(bytes(msg.data))
+                        if aligned:
+                            yield aligned
                 elif msg.type is aiohttp.WSMsgType.TEXT:
                     try:
                         data = json.loads(msg.data)
@@ -69,7 +121,9 @@ class StreamingTts:
                         continue
                     audio_b64 = data.get("audio")
                     if isinstance(audio_b64, str) and audio_b64:
-                        yield base64.b64decode(audio_b64)
+                        aligned = aligner.push(base64.b64decode(audio_b64))
+                        if aligned:
+                            yield aligned
                     event = data.get("event")
                     if event in {"task-finished", "task-failed", "task-cancelled"} or data.get("done"):
                         break
@@ -93,9 +147,15 @@ class StreamingTts:
             if not ws.closed:
                 with contextlib.suppress(Exception):
                     await ws.close()
+            if not cancelled:
+                self._schedule_warmup()
             _ = cancelled
 
     async def close(self) -> None:
+        if self._idle_ws is not None and not self._idle_ws.closed:
+            with contextlib.suppress(Exception):
+                await self._idle_ws.close()
+        self._idle_ws = None
         if self._session is not None and not self._session.closed:
             await self._session.close()
         self._session = None

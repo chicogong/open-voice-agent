@@ -210,3 +210,41 @@ def test_server_app_routes_and_health_handler() -> None:
         assert body["version"] == "2.0.0"
 
     asyncio.run(_run())
+
+def test_sentence_chunker_first_clause_cuts_on_enumeration_comma() -> None:
+    chunker = SentenceChunker()
+    out = []
+    for delta in ["我是一个能帮你解答问题", "、提供信息和完成任务的语音助手。"]:
+        out.extend(chunker.feed(delta))
+    tail = chunker.flush()
+    if tail:
+        out.append(tail)
+    assert out[0] == "我是一个能帮你解答问题、"
+    assert "提供信息" in "".join(out[1:])
+
+
+def test_sentence_chunker_first_clause_emits_before_long_unpunctuated_text() -> None:
+    chunker = SentenceChunker(first_max_chars=16)
+    text = "我是一个能够帮助你解答问题并且提供信息的语音助手"
+    out = chunker.feed(text)
+    assert out, "first clause should be emitted once it reaches first_max_chars"
+    assert len(out[0]) == 16
+    rest = chunker.flush()
+    assert out[0] + rest == text
+
+
+def test_pcm16_aligner_holds_odd_trailing_byte() -> None:
+    from open_voice_agent.tts import Pcm16Aligner
+
+    aligner = Pcm16Aligner()
+    first = aligner.push(b"\x01\x02\x03")
+    assert first == b"\x01\x02"
+    assert len(first) % 2 == 0
+    second = aligner.push(b"\x04\x05")
+    assert second == b"\x03\x04"
+    third = aligner.push(b"\x06")
+    assert third == b"\x05\x06"
+    assert aligner.flush() == b""
+    leftover = Pcm16Aligner()
+    assert leftover.push(b"\x07") == b""
+    assert leftover.push(b"\x08\x09") == b"\x07\x08"

@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 
 import aiohttp
 
-_FIRST_CLAUSE_BREAK = frozenset("，。！？；：,.!?;:\n")
+_FIRST_CLAUSE_BREAK = frozenset("，。！？；：、,.!?;:\n")
 _SENTENCE_BREAK = frozenset("。！？.!?\n")
 _SOFT_BREAK = frozenset("，；：,;:")
 _MARKDOWN_RE = re.compile(r"[*#`_~]+")
@@ -22,8 +22,15 @@ def clean_for_speech(text: str) -> str:
 class SentenceChunker:
     """Splits streaming LLM deltas into low-latency speakable clauses."""
 
-    def __init__(self, *, first_min_chars: int = 4, next_soft_chars: int = 24) -> None:
+    def __init__(
+        self,
+        *,
+        first_min_chars: int = 4,
+        first_max_chars: int = 16,
+        next_soft_chars: int = 24,
+    ) -> None:
         self._first_min_chars = first_min_chars
+        self._first_max_chars = first_max_chars
         self._next_soft_chars = next_soft_chars
         self._buf = ""
         self._emitted_first = False
@@ -57,6 +64,9 @@ class SentenceChunker:
         for i, ch in enumerate(self._buf):
             if not self._emitted_first:
                 if ch in _FIRST_CLAUSE_BREAK and i + 1 >= self._first_min_chars:
+                    return i + 1
+                # No punctuation yet, but the opening clause is already long enough to speak.
+                if i + 1 >= self._first_max_chars and ch not in _FIRST_CLAUSE_BREAK:
                     return i + 1
             else:
                 if ch in _SENTENCE_BREAK:
