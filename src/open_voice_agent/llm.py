@@ -62,6 +62,13 @@ class SentenceChunker:
 
     def _find_cut_index(self) -> int | None:
         for i, ch in enumerate(self._buf):
+            if (
+                ch == "."
+                and 0 < i < len(self._buf) - 1
+                and self._buf[i - 1].isdigit()
+                and self._buf[i + 1].isdigit()
+            ):
+                continue
             if not self._emitted_first:
                 if ch in _FIRST_CLAUSE_BREAK and i + 1 >= self._first_min_chars:
                     return i + 1

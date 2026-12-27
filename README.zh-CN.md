@@ -33,7 +33,7 @@ PYTHONPATH=src python -m open_voice_agent --host 127.0.0.1 --port 8766
 ## 质量门禁
 
 ```bash
-ruff check src tests
+ruff check src tests scripts examples
 mypy src/open_voice_agent
 python scripts/check_docs.py
 python scripts/audit_privacy.py

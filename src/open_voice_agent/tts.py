@@ -140,6 +140,8 @@ class StreamingTts:
                     if event in {"task-finished", "task-failed", "task-cancelled"} or data.get("done"):
                         break
                 elif msg.type in {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR}:
+                    if was_warm and not yielded_any and sent_texts:
+                        raise ConnectionResetError("pre-warmed TTS socket closed before audio")
                     break
             await sender_task
         except (aiohttp.ClientError, OSError, ConnectionError) as exc:

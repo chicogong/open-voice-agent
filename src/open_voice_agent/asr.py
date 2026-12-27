@@ -34,6 +34,7 @@ class StreamingAsr:
         self._reader: asyncio.Task[None] | None = None
 
         self._utterance_id = 1
+        self._final_utterance_id = 0
         self._last_partial = ""
         self._final_queue: asyncio.Queue[str] = asyncio.Queue()
 
@@ -47,7 +48,6 @@ class StreamingAsr:
 
     async def _read_loop(self) -> None:
         assert self._ws is not None
-        got_final = False
         try:
             async for msg in self._ws:
                 if msg.type is not aiohttp.WSMsgType.TEXT:
@@ -71,7 +71,7 @@ class StreamingAsr:
                 elif mtype == "final":
                     final_text = text or self._last_partial
                     self._last_partial = final_text
-                    got_final = True
+                    self._final_utterance_id = self._utterance_id
                     await self._final_queue.put(final_text)
         except asyncio.CancelledError:
             raise
@@ -79,7 +79,7 @@ class StreamingAsr:
             logger.debug("ASR read loop stopped: %s", exc)
         finally:
             # Unblock finish() immediately if the remote WS closes before sending final.
-            if not got_final:
+            if self._final_utterance_id != self._utterance_id:
                 self._final_queue.put_nowait(self._last_partial)
 
     async def send_audio(self, pcm_16k: bytes) -> None:

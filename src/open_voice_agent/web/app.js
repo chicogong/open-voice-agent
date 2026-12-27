@@ -25,8 +25,10 @@ let cancelledTurnId = 0;
 
 let audioCtx = null;
 let micStream = null;
+let micSource = null;
 let micWorklet = null;
 let micActive = false;
+let micStarting = false;
 let visualLevel = 0;
 
 let workletModulePromise = null;
@@ -254,6 +256,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
         if (!endOfStream && this.available === 1 && this.frac < 0.999) {
           // still have the held sample
         } else {
+          if (!endOfStream) this.underruns++;
           if (this.available > 0 && endOfStream) this.dropFront(this.available);
           if (Math.abs(this.lastOut) > 0.00001) {
             this.startTail();
@@ -383,6 +386,9 @@ async function ensurePlayer() {
       } catch (err) {
         playerFailed = true;
         playerNode = null;
+        const queued = pendingPcm;
+        pendingPcm = [];
+        for (const samples of queued) playFallback(samples);
       }
     })();
   }
@@ -510,6 +516,8 @@ function connectWs() {
         ttsSampleRate = msg.sample_rate || 24000;
         activeTurnId = 0;
         cancelledTurnId = 0;
+        assistantEls.clear();
+        liveUserEl = null;
         flushPlayback();
         break;
       case "state":
@@ -533,6 +541,7 @@ function connectWs() {
         break;
       case "assistant_delta": {
         const tid = msg.turn_id;
+        if (tid <= cancelledTurnId) break;
         let el = assistantEls.get(tid);
         if (!el) {
           el = appendBubble("assistant", "");
@@ -543,8 +552,10 @@ function connectWs() {
         break;
       }
       case "assistant_done": {
+        if (msg.turn_id <= cancelledTurnId) break;
         const el = assistantEls.get(msg.turn_id);
         if (el && msg.text) el.textContent = msg.text;
+        assistantEls.delete(msg.turn_id);
         scrollToBottom();
         break;
       }
@@ -570,37 +581,47 @@ function connectWs() {
 }
 
 async function startMic() {
-  const ctx = ensureAudioContext();
-  micStream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-      channelCount: 1,
-    },
-  });
+  if (micStarting || micActive) return;
+  micStarting = true;
+  try {
+    const ctx = ensureAudioContext();
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    });
 
-  await ensureWorkletModule(ctx);
-  await ensurePlayer();
+    await ensureWorkletModule(ctx);
+    await ensurePlayer();
 
-  const source = ctx.createMediaStreamSource(micStream);
-  micWorklet = new AudioWorkletNode(ctx, "pcm16-downsampler");
-  micWorklet.port.onmessage = (ev) => {
-    const pcm = ev.data.pcm;
-    const rms = ev.data.rms;
-    visualLevel = Math.max(visualLevel, Math.min(1, rms * 5.0));
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(pcm);
-  };
-  source.connect(micWorklet);
+    micSource = ctx.createMediaStreamSource(micStream);
+    micWorklet = new AudioWorkletNode(ctx, "pcm16-downsampler");
+    micWorklet.port.onmessage = (ev) => {
+      const pcm = ev.data.pcm;
+      const rms = ev.data.rms;
+      visualLevel = Math.max(visualLevel, Math.min(1, rms * 5.0));
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(pcm);
+    };
+    micSource.connect(micWorklet);
 
-  micActive = true;
-  micBtn.classList.add("active");
-  micBtn.setAttribute("aria-pressed", "true");
-  micLabel.textContent = "停止麦克风";
-  setState("idle");
+    micActive = true;
+    micBtn.classList.add("active");
+    micBtn.setAttribute("aria-pressed", "true");
+    micLabel.textContent = "停止麦克风";
+    setState("idle");
+  } finally {
+    micStarting = false;
+  }
 }
 
 function stopMic() {
+  if (micSource) {
+    micSource.disconnect();
+    micSource = null;
+  }
   if (micWorklet) {
     micWorklet.disconnect();
     micWorklet = null;

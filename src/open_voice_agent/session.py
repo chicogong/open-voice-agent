@@ -289,6 +289,9 @@ class VoiceSession:
             if tid == self._turn_id and reply_text:
                 self._history.append({"role": "user", "content": user_text})
                 self._history.append({"role": "assistant", "content": reply_text})
+                max_msgs = self.config.max_history_turns * 2
+                if len(self._history) > max_msgs:
+                    del self._history[:-max_msgs]
                 await self._send_json(
                     {"type": "assistant_done", "turn_id": tid, "text": reply_text}
                 )

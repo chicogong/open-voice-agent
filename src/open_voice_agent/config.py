@@ -77,15 +77,15 @@ class VoiceConfig:
     def from_env(cls) -> VoiceConfig:
         """Load overrides from OVA_* environment variables."""
         return cls(
-            host=os.getenv("OVA_HOST", "127.0.0.1"),
-            port=int(os.getenv("OVA_PORT", "8766")),
-            asr_url=os.getenv("OVA_ASR_URL", ""),
-            llm_base_url=os.getenv("OVA_LLM_BASE_URL", ""),
-            llm_model=os.getenv("OVA_LLM_MODEL", "Qwen/Qwen3-4B-Instruct-2507"),
-            llm_api_key=os.getenv("OVA_LLM_API_KEY", "local"),
-            tts_url=os.getenv("OVA_TTS_URL", ""),
-            tts_sample_rate=int(os.getenv("OVA_TTS_SAMPLE_RATE", "24000")),
-            tts_voice=os.getenv("OVA_TTS_VOICE", ""),
-            vad_model_path=os.getenv("OVA_VAD_MODEL", ""),
-            silence_ms=int(os.getenv("OVA_SILENCE_MS", "320")),
+            host=os.getenv("OVA_HOST") or "127.0.0.1",
+            port=int(os.getenv("OVA_PORT") or "8766"),
+            asr_url=os.getenv("OVA_ASR_URL") or "",
+            llm_base_url=os.getenv("OVA_LLM_BASE_URL") or "",
+            llm_model=os.getenv("OVA_LLM_MODEL") or "Qwen/Qwen3-4B-Instruct-2507",
+            llm_api_key=os.getenv("OVA_LLM_API_KEY") or "local",
+            tts_url=os.getenv("OVA_TTS_URL") or "",
+            tts_sample_rate=int(os.getenv("OVA_TTS_SAMPLE_RATE") or "24000"),
+            tts_voice=os.getenv("OVA_TTS_VOICE") or "",
+            vad_model_path=os.getenv("OVA_VAD_MODEL") or "",
+            silence_ms=int(os.getenv("OVA_SILENCE_MS") or "320"),
         )

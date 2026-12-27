@@ -34,7 +34,7 @@ Configure upstream endpoints via environment variables:
 
 ```bash
 PYTHONPATH=src pytest -v tests
-ruff check src tests
+ruff check src tests scripts examples
 mypy --ignore-missing-imports src/open_voice_agent
 node --check src/open_voice_agent/web/app.js
 ```

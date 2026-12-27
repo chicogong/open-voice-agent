@@ -61,17 +61,19 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
 
         async def send_json(payload: dict) -> None:
             if not ws.closed:
-                await ws.send_json(payload)
+                with contextlib.suppress(ConnectionResetError, RuntimeError):
+                    await ws.send_json(payload)
 
         async def send_bytes(payload: bytes) -> None:
             if not ws.closed:
-                await ws.send_bytes(payload)
+                with contextlib.suppress(ConnectionResetError, RuntimeError):
+                    await ws.send_bytes(payload)
 
         session = VoiceSession(cfg, send_json, send_bytes)
         active_sessions.add(session)
-        await session.start()
 
         try:
+            await session.start()
             async for msg in ws:
                 if msg.type is aiohttp.WSMsgType.BINARY:
                     await session.handle_audio(msg.data)
@@ -79,6 +81,8 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
                     try:
                         data = json.loads(msg.data)
                     except json.JSONDecodeError:
+                        continue
+                    if not isinstance(data, dict):
                         continue
                     mtype = data.get("type")
                     if mtype == "text":
