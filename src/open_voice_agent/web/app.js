@@ -104,6 +104,10 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.flushTotal = 1;
     this.underruns = 0;
     this.meterCounter = 0;
+    this.agcGain = 5.0;
+    this.envRms = 0.025;
+    this.targetRms = 0.14;
+    this.maxAgcGain = 8.0;
     this.port.onmessage = (ev) => this.onMessage(ev.data);
   }
 
@@ -197,6 +201,23 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.tailFrom = this.lastOut;
   }
 
+  applyAgc(raw) {
+    const abs = Math.abs(raw);
+    // Update speech loudness envelope only on voiced samples (> -48 dBFS) to avoid noise pumping.
+    if (abs > 0.004) {
+      const alpha = abs > this.envRms ? 0.004 : 0.0005;
+      this.envRms += (abs - this.envRms) * alpha;
+    }
+    const desired = Math.min(this.maxAgcGain, Math.max(1.0, this.targetRms / Math.max(this.envRms, 0.012)));
+    const rate = desired < this.agcGain ? 0.012 : 0.0004;
+    this.agcGain += (desired - this.agcGain) * rate;
+    let y = raw * this.agcGain;
+    // Soft knee saturation above 0.85 so peaks never hard-clip.
+    if (y > 0.85) y = 0.85 + 0.14 * Math.tanh((y - 0.85) / 0.14);
+    else if (y < -0.85) y = -0.85 + 0.14 * Math.tanh((y + 0.85) / 0.14);
+    return y;
+  }
+
   process(_inputs, outputs) {
     const out = outputs[0][0];
     if (!out) return true;
@@ -276,7 +297,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
       }
 
       if (this.gain < 1) this.gain = Math.min(1, this.gain + fadeStep);
-      y = this.readInterpolated() * this.gain;
+      y = this.applyAgc(this.readInterpolated()) * this.gain;
       this.lastOut = y;
       out[i] = y;
       sum += y * y;
@@ -435,6 +456,7 @@ function playFallback(samples) {
   const ctx = ensureAudioContext();
   if (!fallbackGain) {
     fallbackGain = ctx.createGain();
+    fallbackGain.gain.value = 5.0;
     connectLimiter(ctx, fallbackGain);
   }
   const audioBuf = ctx.createBuffer(1, samples.length, ttsSampleRate);

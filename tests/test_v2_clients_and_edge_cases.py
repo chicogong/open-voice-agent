@@ -383,3 +383,62 @@ def test_server_no_cache_middleware_and_shutdown() -> None:
         assert isinstance(SimpleNamespace(ok=True), SimpleNamespace)
 
     asyncio.run(_run())
+
+
+def test_worklet_pcm_stream_player_agc_boosts_quiet_and_protects_loud() -> None:
+    """Verify PcmStreamPlayer boosts -38 dBFS TTS to comfortable loudness without clipping."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node not available")
+
+    app_js = Path(__file__).resolve().parents[1] / "src/open_voice_agent/web/app.js"
+    js_harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync(process.argv[1], "utf8");
+const m = src.match(/const WORKLET_CODE = `([\s\S]*?)`;/);
+if (!m) throw new Error("WORKLET_CODE not found");
+
+const processors = {};
+const sandbox = {
+  sampleRate: 48000,
+  AudioWorkletProcessor: class { constructor() { this.port = { postMessage() {} }; } },
+  registerProcessor: (name, cls) => { processors[name] = cls; },
+  Float32Array, Int16Array, Math,
+};
+vm.runInNewContext(m[1], sandbox);
+
+function runTone(amp) {
+  const p = new processors["pcm-stream-player"]();
+  const n = 24000; // 1.0s @ 24 kHz
+  const samples = new Float32Array(n);
+  for (let i = 0; i < n; i++) samples[i] = amp * Math.sin((2 * Math.PI * 300 * i) / 24000);
+  p.onMessage({ type: "pcm", samples, sampleRate: 24000 });
+  const outAll = [];
+  for (let b = 0; b < 320; b++) {
+    const out = new Float32Array(128);
+    p.process([], [[out]]);
+    for (let i = 0; i < 128; i++) outAll.push(out[i]);
+  }
+  // Measure steady-state second half
+  const tail = outAll.slice(Math.floor(outAll.length * 0.4), Math.floor(outAll.length * 0.85));
+  let sum = 0, peak = 0;
+  for (const v of tail) { sum += v * v; if (Math.abs(v) > peak) peak = Math.abs(v); }
+  const rms = Math.sqrt(sum / tail.length);
+  const dbfs = 20 * Math.log10(Math.max(rms, 1e-9));
+  return { dbfs: Number(dbfs.toFixed(1)), peak: Number(peak.toFixed(4)) };
+}
+
+console.log(JSON.stringify({ quiet: runTone(0.018), loud: runTone(0.55) }));
+"""
+    out = subprocess.check_output([node_bin, "-e", js_harness, str(app_js)], text=True)  # noqa: S603
+    res = json.loads(out)
+    # -38 dBFS quiet TTS boosted into comfortable [-22, -13] dBFS with zero clipping
+    assert -22.0 <= res["quiet"]["dbfs"] <= -13.0, res
+    assert res["quiet"]["peak"] < 0.99, res
+    # Already-loud TTS protected from clipping
+    assert res["loud"]["peak"] <= 0.99, res
