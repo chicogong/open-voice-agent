@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>Open Voice Agent · 实时语音工作台</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body data-state="idle">
+  <div class="aurora" aria-hidden="true"></div>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="connDot"></span>
+        <h1>Open Voice Agent</h1>
+        <span class="pill" id="modeBadge">检测中</span>
+        <span class="pill subtle" id="hwBadge">...</span>
+      </div>
+      <div class="top-actions">
+        <button id="welcomeBtn" class="ghost-btn" title="播放开场白">开场白</button>
+        <button id="clearBtn" class="ghost-btn" title="清空当前对话">清空</button>
+        <button id="consoleBtn" class="accent-btn" title="快捷键 ⌘K / Ctrl+K">
+          <span>控制台</span><kbd>⌘K</kbd>
+        </button>
+      </div>
+    </header>
+
+    <section class="stage" id="stage">
+      <button class="orb-wrap" id="orbBtn" title="点击开始/结束语音通话 (Space)">
+        <canvas id="waveCanvas" width="360" height="120"></canvas>
+        <div class="orb-meta">
+          <span class="state-label" id="stateLabel">点击开始语音对话</span>
+          <span class="state-sub" id="stateSub">按 Space 通话 · Esc 打断 · ⌘K 配置</span>
+        </div>
+      </button>
+      <div class="live-metrics" id="liveMetrics">
+        <span class="metric">首包 <b id="mTtfa">--</b></span>
+        <span class="metric">端到端 <b id="mTotal">--</b></span>
+        <span class="metric">内存 <b id="mRss">--</b></span>
+        <span class="metric mono" id="mTask">Task --</span>
+      </div>
+    </section>
+
+    <main class="chat" id="chat">
+      <div class="empty-state" id="emptyState">
+        <p class="empty-title">随时开口，或点下面一句立即体验</p>
+        <div class="chips" id="starterChips">
+          <button class="chip" data-text="现在几点了？">现在几点了？</button>
+          <button class="chip" data-text="帮我算一下 128 乘以 36 等于多少">算一下 128 × 36</button>
+          <button class="chip" data-text="帮我记个备忘：今晚八点复盘语音架构">记个备忘</button>
+          <button class="chip" data-text="查看一下本机硬件和内存占用">查看本机状态</button>
+        </div>
+      </div>
+    </main>
+
+    <footer class="dock">
+      <button id="micBtn" class="mic-btn" aria-label="开始/停止通话" title="开始/停止语音通话 (Space)">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+        <span id="micLabel">开始通话</span>
+      </button>
+
+      <form id="textForm" class="composer">
+        <input id="textInput" type="text" placeholder="输入消息直接对话，或按 Space 语音交流…" autocomplete="off" />
+        <button id="interruptBtn" type="button" class="icon-btn danger hidden" title="打断当前播报 (Esc)">打断</button>
+        <button type="submit" class="send-btn" title="发送">发送</button>
+      </form>
+    </footer>
+  </div>
+
+  <div class="drawer-backdrop" id="backdrop"></div>
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="config">AI 调优 & 参数</button>
+        <button class="tab" data-tab="logs">硬件 & 轮次日志</button>
+      </div>
+      <button id="closeDrawerBtn" class="icon-btn" title="关闭 (Esc)">✕</button>
+    </div>
+
+    <div class="drawer-body" id="tabConfig">
+      <section class="card">
+        <h3>AI 一键智能优化</h3>
+        <div class="preset-grid" id="optPresets">
+          <button class="preset" data-goal="极速低延迟">极速低延迟</button>
+          <button class="preset" data-goal="降噪防误触">降噪防误触</button>
+          <button class="preset" data-goal="省内存轻量">省内存轻量</button>
+          <button class="preset" data-goal="本地离线">本地离线</button>
+        </div>
+        <div class="inline-row">
+          <input id="optGoalInput" type="text" placeholder="输入优化目标，如：更温柔、响应更快、不要乱打断…" />
+          <button id="optRunBtn" class="accent-btn">优化</button>
+        </div>
+        <div class="opt-result hidden" id="optResult"></div>
+      </section>
+
+      <section class="card">
+        <h3>实时运行参数</h3>
+        <div class="field-grid">
+          <label>运行模式
+            <select id="cfgMode"></select>
+          </label>
+          <label>AI 角色
+            <select id="cfgPersona"></select>
+          </label>
+          <label>语音音色
+            <select id="cfgVoice"></select>
+          </label>
+          <label>播报语速
+            <div class="seg" id="speedSeg">
+              <button type="button" data-speed="1">1.0×</button>
+              <button type="button" data-speed="1.15">1.15×</button>
+              <button type="button" data-speed="1.25">1.25×</button>
+              <button type="button" data-speed="1.35">1.35×</button>
+            </div>
+          </label>
+        </div>
+
+        <label class="slider-row">
+          <span>停顿判尾 <b id="vSilence">320ms</b></span>
+          <input id="cfgSilence" type="range" min="160" max="800" step="20" value="320" />
+        </label>
+        <label class="slider-row">
+          <span>VAD 灵敏度阈值 <b id="vVad">0.50</b></span>
+          <input id="cfgVad" type="range" min="0.25" max="0.85" step="0.05" value="0.50" />
+        </label>
+        <label class="slider-row">
+          <span>打断确认帧数 <b id="vBarge">2 帧</b></span>
+          <input id="cfgBarge" type="range" min="1" max="5" step="1" value="2" />
+        </label>
+
+        <label class="toggle-row">
+          <span>启用本地工具箱（时间 / 计算 / 备忘 / 状态）</span>
+          <input id="cfgTools" type="checkbox" checked />
+        </label>
+
+        <div class="action-row">
+          <button id="applyCfgBtn" class="accent-btn">立即生效</button>
+          <button id="saveCfgBtn" class="ghost-btn">保存为默认配置</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="drawer-body hidden" id="tabLogs">
+      <section class="card">
+        <div class="card-head">
+          <h3>硬件与服务拓扑</h3>
+          <button id="refreshHwBtn" class="ghost-btn sm">刷新</button>
+        </div>
+        <div class="kv-grid" id="hwGrid"></div>
+        <div class="status-pills" id="servicePills"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h3>轮次遥测日志 (TaskId / RoundId)</h3>
+          <button id="refreshLogsBtn" class="ghost-btn sm">刷新</button>
+        </div>
+        <div class="log-path-row">
+          <code id="logPath">~/.open-voice-agent/logs/latest.jsonl</code>
+          <button id="copyLogPathBtn" class="ghost-btn sm">复制路径</button>
+        </div>
+        <div class="round-list" id="roundList"></div>
+      </section>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

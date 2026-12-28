@@ -4,6 +4,20 @@ All notable changes to `open-voice-agent` are documented in this file.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-27
+
+Clean-slate minimal streaming rewrite reducing the repository to a focused, low-latency voice pipeline (`Silero VAD -> Streaming ASR -> Streaming LLM -> Streaming TTS`) with zero framework bloat.
+
+### Added
+
+- **Minimal 12-File Streaming Core (`src/open_voice_agent/`)**: Single-source `VoiceConfig`, Silero ONNX + energy fallback `SileroVAD`, streaming WS `StreamingASR`, OpenAI-compatible SSE `StreamingLLM` with clause-level `SentenceChunker`, pre-warmed WS `StreamingTTS` with `Pcm16Aligner`, monotonic `turn_id` `VoiceSession`, `aiohttp` server (`ova`), and zero-build web UI.
+- **Pop-Free Continuous `AudioWorklet` Playback (`web/app.js`)**: Continuous ring-buffer `PcmStreamPlayer` with 70 ms jitter prefill, 6 ms fade-in/out, soft limiter, throttled level telemetry, and phase-preserving `Pcm16Downsampler`.
+- **Full-Stack Hardening**: Multi-frame barge-in detection across active turns, `< min_speech_ms` `speech_abort` cleanup, WS reconnect turn-state reset, stale pre-warmed TTS socket transparent retry, graceful server shutdown cleanup, and `Cache-Control: no-store` static serving.
+
+### Changed
+
+- **Repository Hygiene**: Removed legacy v0.5 companion/docs/scripts leftovers; aligned `pyproject.toml`, GitHub Actions CI/PyPI workflows, `Dockerfile`, `docker-compose.yml`, `CONTRIBUTING.md`, `README.md`, and `README.zh-CN.md` to v2.0.0.
+
 ## [0.4.0] - 2026-12-24
 
 Spatial Voice Stage UI redesign, 1,991× static-asset hot-path caching, transport/runtime/ESM modularization, and production VAD & barge-in upgrades.

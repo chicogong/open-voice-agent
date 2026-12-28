@@ -1,0 +1,280 @@
+"""Pluggable local ASR/TTS backends: Sherpa-ONNX x-asr, Kokoro int8, and macOS Say."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+import shutil
+import tempfile
+import threading
+from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from .asr import StreamingAsr
+from .config import VoiceConfig
+from .llm import StreamingLlm
+from .tts import StreamingTts
+
+PartialCallback = Callable[[str], Awaitable[None]]
+
+KOKORO_VOICE_MAP: dict[str, int] = {"": 45, "kokoro_zh_f1": 45, "kokoro_zh_f2": 46, "kokoro_zh_m1": 49, "kokoro_en_f1": 0}
+LOCAL_VOICE_PRESETS: list[dict[str, str]] = [
+    {"id": "kokoro_zh_f1", "label": "Kokoro 中文女声 1"},
+    {"id": "kokoro_zh_f2", "label": "Kokoro 中文女声 2"},
+    {"id": "kokoro_zh_m1", "label": "Kokoro 中文男声"},
+    {"id": "kokoro_en_f1", "label": "Kokoro English"},
+]
+
+
+def discover_models_dir(explicit_dir: str = "") -> Path | None:
+    roots = [
+        *(Path(d).expanduser() for d in (explicit_dir, os.getenv("OVA_MODELS_DIR") or "") if d),
+        Path.cwd() / ".models",
+        Path(__file__).resolve().parents[2] / ".models",
+        Path.home() / ".cache" / "open-voice-agent" / "models",
+        Path.home() / ".open-voice-agent" / "models",
+    ]
+    return next((p for p in roots if p.is_dir()), None)
+
+
+def inspect_local_models(explicit_dir: str = "") -> dict[str, Any]:
+    root = discover_models_dir(explicit_dir)
+    if root is None:
+        return {"models_dir": "", "silero_vad": False, "x_asr": False, "kokoro": False}
+    return {
+        "models_dir": str(root),
+        "silero_vad": (root / "silero_vad.onnx").exists(),
+        "x_asr": (root / "x-asr" / "encoder.int8.onnx").exists() and (root / "x-asr" / "tokens.txt").exists(),
+        "kokoro": (root / "kokoro" / "model.int8.onnx").exists() and (root / "kokoro" / "voices.bin").exists(),
+    }
+
+
+def _strip_wav_header(data: bytes) -> bytes:
+    if len(data) >= 44 and data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        idx = data.find(b"data")
+        return data[idx + 8 :] if idx != -1 and idx + 8 <= len(data) else data[44:]
+    return data
+
+
+async def _run_subproc(cmd: list[str]) -> int:
+    proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        return await proc.wait()
+    except asyncio.CancelledError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        raise
+
+
+class LocalSherpaAsr:
+    """Offline streaming transducer ASR using local Sherpa-ONNX x-asr (16 kHz PCM16LE)."""
+
+    def __init__(self, model_dir: Path, *, on_partial: PartialCallback | None = None, num_threads: int = 4) -> None:
+        self._model_dir, self._on_partial, self._num_threads = model_dir, on_partial, num_threads
+        self._rec: Any = None
+        self._stream: Any = None
+        self._last = ""
+        self._lock = threading.Lock()
+
+    def _ensure(self) -> Any:
+        if self._rec is None:
+            import sherpa_onnx
+
+            self._rec = sherpa_onnx.OnlineRecognizer.from_transducer(
+                tokens=str(self._model_dir / "tokens.txt"),
+                encoder=str(self._model_dir / "encoder.int8.onnx"),
+                decoder=str(self._model_dir / "decoder.onnx"),
+                joiner=str(self._model_dir / "joiner.int8.onnx"),
+                num_threads=self._num_threads, sample_rate=16_000, feature_dim=80,
+            )
+        if self._stream is None:
+            self._stream = self._rec.create_stream()
+        return self._rec
+
+    def _decode_sync(self, pcm_16k: bytes) -> str:
+        with self._lock:
+            rec = self._ensure()
+            self._stream.accept_waveform(16_000, np.frombuffer(pcm_16k, dtype=np.int16).astype(np.float32) / 32768.0)
+            while rec.is_ready(self._stream):
+                rec.decode_stream(self._stream)
+            return str(rec.get_result(self._stream)).strip()
+
+    async def send_audio(self, pcm_16k: bytes) -> None:
+        if not pcm_16k:
+            return
+        text = await asyncio.to_thread(self._decode_sync, pcm_16k)
+        if text and text != self._last:
+            self._last = text
+            if self._on_partial is not None:
+                await self._on_partial(text)
+
+    def _finish_sync(self) -> str:
+        with self._lock:
+            if self._rec is None or self._stream is None:
+                return self._last
+            # 0.6s right-context silence tail prevents clipping the final transducer syllable.
+            self._stream.accept_waveform(16_000, np.zeros(9600, dtype=np.float32))
+            self._stream.input_finished()
+            while self._rec.is_ready(self._stream):
+                self._rec.decode_stream(self._stream)
+            return str(self._rec.get_result(self._stream)).strip() or self._last
+
+    async def finish(self) -> str:
+        return await asyncio.to_thread(self._finish_sync)
+
+    async def reset(self) -> None:
+        with self._lock:
+            self._last = ""
+            self._stream = self._rec.create_stream() if self._rec is not None else None
+
+    async def close(self) -> None:
+        with self._lock:
+            self._stream, self._last = None, ""
+
+
+class LocalKokoroTts:
+    """Offline 24 kHz multi-lingual TTS using local Sherpa-ONNX Kokoro int8."""
+
+    def __init__(self, model_dir: Path, *, voice: str = "kokoro_zh_f1", speed: float = 1.05, num_threads: int = 4) -> None:
+        self._model_dir, self._voice, self._speed, self._num_threads = model_dir, voice or "kokoro_zh_f1", speed, num_threads
+        self.sample_rate = 24_000
+        self._engine: Any = None
+        self._lock = threading.Lock()
+
+    @property
+    def voice(self) -> str:
+        return self._voice
+
+    def set_voice(self, voice: str) -> None:
+        v = voice.strip()
+        self._voice = v if v in KOKORO_VOICE_MAP else "kokoro_zh_f1"
+
+    def _ensure(self) -> Any:
+        if self._engine is None:
+            import sherpa_onnx
+
+            m = self._model_dir
+            lex = ",".join(str(p) for p in (m / "lexicon-us-en.txt", m / "lexicon-zh.txt") if p.exists())
+            self._engine = sherpa_onnx.OfflineTts(
+                sherpa_onnx.OfflineTtsConfig(
+                    model=sherpa_onnx.OfflineTtsModelConfig(
+                        kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(
+                            model=str(m / "model.int8.onnx"), voices=str(m / "voices.bin"),
+                            tokens=str(m / "tokens.txt"), data_dir=str(m / "espeak-ng-data"),
+                            dict_dir=str(m / "dict"), lexicon=lex,
+                        ),
+                        num_threads=self._num_threads,
+                    )
+                )
+            )
+            self.sample_rate = int(getattr(self._engine, "sample_rate", 24_000))
+        return self._engine
+
+    def _warmup_sync(self) -> None:
+        with self._lock:
+            self._ensure()
+
+    async def warmup(self) -> None:
+        await asyncio.to_thread(self._warmup_sync)
+
+    def _synth_sync(self, text: str) -> bytes:
+        with self._lock:
+            audio = self._ensure().generate(text, sid=KOKORO_VOICE_MAP.get(self._voice, 45), speed=self._speed)
+        return np.clip(np.asarray(audio.samples, dtype=np.float32) * 32767.0, -32768.0, 32767.0).astype(np.int16).tobytes()
+
+    async def synthesize_stream(self, task_id: str, text_chunks: AsyncIterator[str]) -> AsyncIterator[bytes]:
+        del task_id
+        async for clause in text_chunks:
+            text = clause.strip()
+            if not text:
+                continue
+            pcm = await asyncio.to_thread(self._synth_sync, text)
+            for i in range(0, len(pcm), 4800):
+                yield pcm[i : i + 4800]
+
+    async def close(self) -> None:
+        return None
+
+
+class MacOsSayTts:
+    """Zero-download local TTS on macOS using native `say` + `afconvert` -> 24 kHz PCM16LE."""
+
+    def __init__(self, *, voice: str = "Tingting", rate_wpm: int = 210, sample_rate: int = 24_000) -> None:
+        self._voice, self._rate_wpm, self.sample_rate = voice or "Tingting", rate_wpm, sample_rate
+
+    @property
+    def voice(self) -> str:
+        return self._voice
+
+    def set_voice(self, voice: str) -> None:
+        v = voice.strip()
+        self._voice = "Tingting" if not v or v.startswith(("zh_ref_", "kokoro_")) else v
+
+    async def warmup(self) -> None:
+        return None
+
+    async def _synth_clause(self, text: str) -> bytes:
+        if not shutil.which("say") or not shutil.which("afconvert"):
+            raise RuntimeError("macOS native `say`/`afconvert` unavailable")
+        with tempfile.TemporaryDirectory(prefix="ova_say_") as tmpdir:
+            aiff, wav = Path(tmpdir) / "out.aiff", Path(tmpdir) / "out.wav"
+            cmd = ["say", "-r", str(self._rate_wpm), "-o", str(aiff), "--", text]
+            if self._voice and self._voice.lower() != "default":
+                cmd[1:1] = ["-v", self._voice]
+            rc = await _run_subproc(cmd)
+            if (rc != 0 or not aiff.exists()) and "-v" in cmd:
+                rc = await _run_subproc(["say", "-r", str(self._rate_wpm), "-o", str(aiff), "--", text])
+            if rc != 0 or not aiff.exists():
+                return b""
+            if await _run_subproc(["afconvert", "-f", "WAVE", "-d", f"LEI16@{self.sample_rate}", "-c", "1", str(aiff), str(wav)]) != 0 or not wav.exists():
+                return b""
+            pcm = _strip_wav_header(wav.read_bytes())
+            return pcm[: len(pcm) - (len(pcm) % 2)]
+
+    async def synthesize_stream(self, task_id: str, text_chunks: AsyncIterator[str]) -> AsyncIterator[bytes]:
+        del task_id
+        async for clause in text_chunks:
+            text = clause.strip()
+            if not text:
+                continue
+            pcm = await self._synth_clause(text)
+            for i in range(0, len(pcm), 4800):
+                yield pcm[i : i + 4800]
+
+    async def close(self) -> None:
+        return None
+
+
+def build_llm_backend(config: VoiceConfig, *, mode: str) -> StreamingLlm:
+    if mode.startswith("local-"):
+        return StreamingLlm(
+            config.ollama_base_url, config.ollama_model, "ollama",
+            temperature=config.llm_temperature, max_tokens=config.llm_max_tokens,
+        )
+    return StreamingLlm(
+        config.llm_base_url, config.llm_model, config.llm_api_key,
+        temperature=config.llm_temperature, max_tokens=config.llm_max_tokens,
+    )
+
+
+def build_asr_backend(config: VoiceConfig, *, mode: str, on_partial: PartialCallback | None = None) -> StreamingAsr | LocalSherpaAsr:
+    if mode in {"local-onnx", "hybrid"}:
+        models = inspect_local_models(config.models_dir)
+        if models["x_asr"]:
+            return LocalSherpaAsr(Path(models["models_dir"]) / "x-asr", on_partial=on_partial)
+    return StreamingAsr(config.asr_url, finish_timeout_s=config.asr_finish_timeout_s, on_partial=on_partial)
+
+
+def build_tts_backend(config: VoiceConfig, *, mode: str) -> StreamingTts | LocalKokoroTts | MacOsSayTts:
+    if mode == "local-onnx":
+        models = inspect_local_models(config.models_dir)
+        if models["kokoro"]:
+            return LocalKokoroTts(Path(models["models_dir"]) / "kokoro", voice=config.tts_voice if config.tts_voice in KOKORO_VOICE_MAP else "kokoro_zh_f1")
+    if mode == "local-lite" and shutil.which("say") and shutil.which("afconvert"):
+        v = config.tts_voice if config.tts_voice and not config.tts_voice.startswith(("zh_ref_", "kokoro_")) else "Tingting"
+        return MacOsSayTts(voice=v, sample_rate=config.tts_sample_rate)
+    return StreamingTts(config.tts_url, voice=config.tts_voice, sample_rate=config.tts_sample_rate)
