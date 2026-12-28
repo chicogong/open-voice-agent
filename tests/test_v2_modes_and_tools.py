@@ -321,3 +321,11 @@ def test_macos_say_tts_live_synthesis() -> None:
         assert inspect_local_models()["silero_vad"] in {True, False}
 
     asyncio.run(_run())
+
+
+def test_frontend_ws_event_contract() -> None:
+    """Verify web/app.js handles every core WebSocket event type emitted by session.py."""
+    app_js = (Path(__file__).resolve().parents[1] / "src/open_voice_agent/web/app.js").read_text(encoding="utf-8")
+    for evt in ("ready", "state", "transcript", "assistant_delta", "assistant_done", "tool_event", "latency", "interrupt", "audio_end", "error"):
+        assert f'case "{evt}":' in app_js, f"Missing WS handler for {evt} in app.js"
+

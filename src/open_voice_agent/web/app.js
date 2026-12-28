@@ -414,6 +414,7 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
 
   function handleEvent(msg) {
     switch (msg.type) {
+      case "ready":
       case "session_ready":
         ttsSampleRate = msg.tts_sample_rate || 24000;
         playbackSpeed = msg.playback_speed || 1.15;
@@ -421,59 +422,69 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
           playNode.port.postMessage({ cmd: "rate", value: ttsSampleRate });
           playNode.port.postMessage({ cmd: "speed", value: playbackSpeed });
         }
-        el.modeBadge.textContent = msg.mode || "auto";
-        el.mTask.textContent = `Task ${(msg.task_id || "--").slice(-6)}`;
+        if (msg.mode) el.modeBadge.textContent = msg.mode;
+        if (msg.task_id) el.mTask.textContent = `Task ${String(msg.task_id).slice(-6)}`;
+        if (msg.log_path) el.logPath.textContent = msg.log_path;
         break;
       case "state":
         setState(msg.state);
         break;
-      case "asr_partial":
-        if (!draftUserEl) draftUserEl = addMessage("user", msg.text || "", { draft: true });
-        else draftUserEl.textContent = msg.text || "";
-        scrollChat();
+      case "transcript":
+        if (!msg.final) {
+          if (!draftUserEl) draftUserEl = addMessage("user", msg.text || "", { draft: true });
+          else draftUserEl.textContent = msg.text || "";
+          scrollChat();
+        } else {
+          if (draftUserEl) { draftUserEl.textContent = msg.text || ""; draftUserEl.classList.remove("draft"); draftUserEl = null; }
+          else if (msg.text) addMessage("user", msg.text);
+          activeAiEl = null;
+        }
         break;
-      case "asr_final":
-        if (draftUserEl) { draftUserEl.textContent = msg.text || ""; draftUserEl.classList.remove("draft"); draftUserEl = null; }
-        else if (msg.text) addMessage("user", msg.text);
-        activeAiEl = null;
-        break;
-      case "llm_delta":
+      case "assistant_delta":
         appendAiDelta(msg.delta || "");
         break;
-      case "llm_done":
+      case "assistant_done":
         if (rafTextId) { cancelAnimationFrame(rafTextId); flushAiDelta(); }
         if (!activeAiEl && msg.text) activeAiEl = addMessage("assistant", msg.text);
         else if (activeAiEl && msg.text) activeAiEl.textContent = msg.text;
         break;
-      case "tool_call": {
+      case "tool_event": {
         el.emptyState.classList.add("hidden");
         const pill = document.createElement("div");
         pill.className = "tool-pill";
-        pill.textContent = `⚡ ${msg.name} · ${msg.latency_ms ?? 0}ms`;
+        const ms = msg.elapsed_ms != null ? `${Number(msg.elapsed_ms).toFixed(1)}ms` : "";
+        pill.textContent = `⚡ ${msg.name}${ms ? ` · ${ms}` : ""}${msg.result ? ` → ${String(msg.result).slice(0, 60)}` : ""}`;
         el.chat.appendChild(pill);
         scrollChat();
         break;
       }
-      case "metrics": {
-        const fa = msg.first_audio_ms ?? msg.llm_ms;
+      case "latency": {
+        const fa = msg.tts_ms ?? msg.llm_ms;
         if (fa != null) el.mTtfa.textContent = `${Math.round(fa)}ms`;
         if (msg.total_ms != null) el.mTotal.textContent = `${Math.round(msg.total_ms)}ms`;
+        if (msg.rss_mb != null) el.mRss.textContent = `${msg.rss_mb}MB`;
         if (activeAiEl) {
           const meta = document.createElement("div");
           meta.className = "msg-meta";
           meta.textContent = `首包 ${Math.round(fa || 0)}ms · LLM ${Math.round(msg.llm_ms || 0)}ms · 总计 ${Math.round(msg.total_ms || 0)}ms`;
           activeAiEl.appendChild(meta);
         }
-        activeAiEl = null;
         break;
       }
-      case "audio_clear":
-      case "barge_in":
+      case "audio_end":
+        activeAiEl = null;
+        break;
+      case "interrupt":
         if (playNode) playNode.port.postMessage({ cmd: "flush" });
         activeAiEl = null;
         break;
+      case "config_updated":
+        if (typeof msg.playback_speed === "number") setSpeedUI(msg.playback_speed);
+        break;
       case "error":
         showToast(msg.message || "服务异常");
+        addMessage("assistant", `⚠️ ${msg.message || "服务异常"}`);
+        activeAiEl = null;
         break;
     }
   }
@@ -487,7 +498,6 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
     const clean = text.trim();
     if (!clean) return;
     await ensureAudio().catch(() => {});
-    addMessage("user", clean);
     activeAiEl = null;
     sendJson({ type: "text", text: clean });
   }
@@ -545,7 +555,8 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
         body: JSON.stringify({ goal, apply: true }),
       }).then((r) => r.json());
       el.optResult.classList.remove("hidden");
-      el.optResult.textContent = `方案 [${res.preset}]：${(res.rationale || []).join(" · ")}`;
+      const why = res.reasons || res.rationale || [];
+      el.optResult.textContent = `方案 [${res.preset}]：${why.join(" · ") || "参数已优化"}`;
       await loadConfig();
       showToast("AI 调优方案已应用");
     } finally {

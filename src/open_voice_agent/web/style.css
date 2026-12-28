@@ -255,6 +255,7 @@ kbd {
 .preset:hover { border-color: rgba(56, 189, 248, 0.45); color: #fff; background: rgba(56, 189, 248, 0.12); }
 
 .inline-row { display: flex; gap: 8px; }
+.inline-row button { white-space: nowrap; flex-shrink: 0; }
 .inline-row input, .field-grid select {
   width: 100%; padding: 8px 10px; border-radius: 10px;
   background: rgba(15, 23, 42, 0.76); border: 1px solid var(--border); color: var(--text); font: inherit; outline: none;
