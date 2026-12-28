@@ -122,7 +122,7 @@ def test_local_kokoro_tts_voice_warmup_and_chunking(tmp_path: Path) -> None:
         chunks = [c async for c in tts.synthesize_stream("t1", _clauses())]
         assert len(chunks) == 2  # 3000 samples * 2 bytes = 6000 bytes -> 4800 + 1200
         assert sum(len(c) for c in chunks) == 6000
-        assert eng.calls[0][0] == "你好世界"
+        assert [c[0] for c in eng.calls] == ["好", "你好世界"]
         await tts.close()
 
     asyncio.run(_run())
@@ -191,3 +191,72 @@ def test_friendly_error_hints_doctor_and_optimizer_remote_fallback() -> None:
         ports={"remote_tts": False},
     )
     assert opt["patch"]["mode"] == "local-onnx"
+
+def test_kokoro_warmup_runs_one_shot_synthesis_and_llm_background_warmup(tmp_path: Path) -> None:
+    import numpy as np
+
+    from open_voice_agent.backends import LocalKokoroTts
+    from open_voice_agent.config import VoiceConfig
+    from open_voice_agent.session import VoiceSession
+
+    generated: list[str] = []
+
+    class _FakeKokoro:
+        sample_rate = 24_000
+
+        def generate(self, text: str, *, sid: int, speed: float) -> Any:
+            del sid, speed
+            generated.append(text)
+            return type("_Audio", (), {"samples": np.zeros(240, dtype=np.float32)})()
+
+    tts = LocalKokoroTts(tmp_path)
+    tts._engine = _FakeKokoro()
+
+    warmed_llm = False
+
+    class _WarmLlm:
+        async def warmup(self) -> None:
+            nonlocal warmed_llm
+            warmed_llm = True
+
+        async def close(self) -> None:
+            return None
+
+    class _NoopAsr:
+        async def close(self) -> None:
+            return None
+
+    async def _run() -> None:
+        await tts.warmup()
+        await tts.warmup()
+        assert generated == ["好"]
+
+        async def _noop_json(_p: dict[str, Any]) -> None:
+            return None
+
+        async def _noop_bytes(_b: bytes) -> None:
+            return None
+
+        cfg = VoiceConfig(log_dir=str(tmp_path), mode="local-onnx")
+        sess = VoiceSession(cfg, _noop_json, _noop_bytes, asr=_NoopAsr(), llm=_WarmLlm(), tts=tts, resolved_mode="local-onnx")
+        await sess.start()
+        await asyncio.sleep(0.05)
+        await sess.close()
+        assert warmed_llm is True
+
+    asyncio.run(_run())
+
+
+def test_download_models_script_dry_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "download_models.py"
+    spec = importlib.util.spec_from_file_location("download_models", script)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.main(["--dry-run", "--models-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "[plan] vad" in out
+    assert "[plan] x-asr" in out
+    assert "[plan] kokoro" in out

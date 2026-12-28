@@ -143,6 +143,7 @@ class LocalKokoroTts:
         self._model_dir, self._voice, self._speed, self._num_threads = model_dir, voice or "kokoro_zh_f1", speed, num_threads
         self.sample_rate = 24_000
         self._engine: Any = None
+        self._warmed = False
         self._lock = threading.Lock()
 
     @property
@@ -176,7 +177,11 @@ class LocalKokoroTts:
 
     def _warmup_sync(self) -> None:
         with self._lock:
-            self._ensure()
+            engine = self._ensure()
+            if not self._warmed:
+                with contextlib.suppress(Exception):
+                    engine.generate("好", sid=KOKORO_VOICE_MAP.get(self._voice, 45), speed=self._speed)
+                self._warmed = True
 
     async def warmup(self) -> None:
         await asyncio.to_thread(self._warmup_sync)

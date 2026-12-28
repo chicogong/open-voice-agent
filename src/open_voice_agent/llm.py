@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from collections.abc import AsyncIterator
@@ -163,6 +164,26 @@ class StreamingLlm:
             except json.JSONDecodeError:
                 parsed = {}
             yield LlmChunk(kind="tool_call", tool_id=e["id"] or f"call_{idx}", tool_name=e["name"].strip(), tool_args=parsed)
+
+    async def warmup(self) -> None:
+        """Best-effort 1-token prewarm so local Ollama loads weights before round 1."""
+        session = await self._ensure_session()
+        headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {self._api_key}"} if self._api_key else {})}
+        payload: dict[str, Any] = {
+            "model": self._model,
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": False,
+            "max_tokens": 1,
+            "temperature": 0.0,
+        }
+        with contextlib.suppress(aiohttp.ClientError, OSError, TimeoutError):
+            async with session.post(
+                self._endpoint,
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=15.0, sock_connect=2.0),
+            ) as resp:
+                await resp.read()
 
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:
