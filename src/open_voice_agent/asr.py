@@ -13,6 +13,56 @@ import aiohttp
 
 logger = logging.getLogger(__name__)
 PartialCallback = Callable[[str], Awaitable[None]]
+HintProvider = Callable[[], Awaitable[list[str] | tuple[str, ...]]]
+
+
+async def resolve_asr_context_hints(
+    hotwords_provider: HintProvider | None = None,
+    context_provider: HintProvider | None = None,
+    *,
+    timeout_ms: int = 150,
+    max_hotwords: int = 50,
+    max_context: int = 5,
+) -> tuple[list[str], list[str], dict[str, str]]:
+    """Fetch ASR hotwords and context sentences in parallel with bounded timeout.
+
+    Any single-branch error or timeout degrades silently without failing the other branch.
+    """
+    timeout_s = max(0.01, timeout_ms / 1000.0)
+
+    async def _run_branch(provider: HintProvider | None) -> list[str]:
+        if provider is None:
+            return []
+        raw = await asyncio.wait_for(provider(), timeout=timeout_s)
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in raw:
+            cleaned = str(item).strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                out.append(cleaned)
+        return out
+
+    hw_res, ctx_res = await asyncio.gather(
+        _run_branch(hotwords_provider),
+        _run_branch(context_provider),
+        return_exceptions=True,
+    )
+    errors: dict[str, str] = {}
+    if isinstance(hw_res, BaseException):
+        errors["hotwords"] = type(hw_res).__name__
+        hotwords: list[str] = []
+    else:
+        hotwords = hw_res[:max_hotwords]
+
+    if isinstance(ctx_res, BaseException):
+        errors["context"] = type(ctx_res).__name__
+        context_sentences: list[str] = []
+    else:
+        context_sentences = ctx_res[:max_context]
+
+    return hotwords, context_sentences, errors
+
 
 
 class StreamingAsr:
@@ -38,6 +88,8 @@ class StreamingAsr:
         self._last_partial = ""
         self._final_queue: asyncio.Queue[str] = asyncio.Queue()
         self._connect_lock = asyncio.Lock()
+        self._pending_hotwords: list[str] = []
+        self._pending_context: list[str] = []
 
     async def connect(self) -> None:
         async with self._connect_lock:
@@ -50,6 +102,8 @@ class StreamingAsr:
             self._session = aiohttp.ClientSession()
             self._ws = await self._session.ws_connect(self._url, heartbeat=20.0)
             self._reader = asyncio.create_task(self._read_loop())
+            if self._pending_hotwords or self._pending_context:
+                await self._send_context_frame()
 
     async def _read_loop(self) -> None:
         assert self._ws is not None
@@ -86,6 +140,37 @@ class StreamingAsr:
             # Unblock finish() immediately if the remote WS closes before sending final.
             if self._final_utterance_id != self._utterance_id:
                 self._final_queue.put_nowait(self._last_partial)
+
+    async def configure_context(
+        self,
+        *,
+        hotwords: list[str] | None = None,
+        context_sentences: list[str] | None = None,
+    ) -> bool:
+        """Update and best-effort push hotwords/context hints without blocking audio."""
+        if hotwords is not None:
+            self._pending_hotwords = [w.strip() for w in hotwords if w and w.strip()]
+        if context_sentences is not None:
+            self._pending_context = [s.strip() for s in context_sentences if s and s.strip()]
+        if self._ws is None or self._ws.closed:
+            return False
+        return await self._send_context_frame()
+
+    async def _send_context_frame(self) -> bool:
+        if self._ws is None or self._ws.closed:
+            return False
+        payload = {
+            "type": "context",
+            "utterance_id": self._utterance_id,
+            "hotwords": self._pending_hotwords,
+            "context": self._pending_context,
+        }
+        try:
+            await self._ws.send_str(json.dumps(payload, ensure_ascii=False))
+            return True
+        except (aiohttp.ClientError, OSError, RuntimeError) as exc:
+            logger.debug("ASR context hint push skipped: %s", exc)
+            return False
 
     async def send_audio(self, pcm_16k: bytes) -> None:
         if not pcm_16k:
