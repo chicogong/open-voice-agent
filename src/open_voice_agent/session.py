@@ -411,7 +411,7 @@ class VoiceSession:
             *self._history[-(self.config.max_history_turns * 2) :],
             {"role": "user", "content": user_text},
         ]
-        clause_q: asyncio.Queue[str | None] = asyncio.Queue()
+        clause_q: asyncio.Queue[str | None] = asyncio.Queue(maxsize=max(1, self.config.tts_clause_queue_size))
         reply_parts: list[str] = []
         tools_used: list[str] = []
         t_llm_start = time.perf_counter()
@@ -432,7 +432,12 @@ class VoiceSession:
 
         async def _llm_producer() -> None:
             nonlocal t_first_clause
-            chunker = SentenceChunker()
+            chunker = SentenceChunker(
+                first_min_chars=self.config.first_clause_min_chars,
+                first_max_chars=self.config.first_clause_max_chars,
+                next_soft_chars=self.config.next_clause_soft_chars,
+                first_short_cut=self.config.first_clause_short_cut,
+            )
             try:
                 tool_calls: list[LlmChunk] = []
                 async for ch in self._stream_llm(messages, allow_tools=True):
@@ -475,7 +480,11 @@ class VoiceSession:
                     t_first_clause = t_first_clause or time.perf_counter()
                     await clause_q.put(tail)
             finally:
-                await clause_q.put(None)
+                try:
+                    clause_q.put_nowait(None)
+                except asyncio.QueueFull:
+                    if tid == self._turn_id:
+                        await clause_q.put(None)
 
         async def _clauses() -> AsyncIterator[str]:
             while (item := await clause_q.get()) is not None:

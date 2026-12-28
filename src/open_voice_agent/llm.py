@@ -14,12 +14,20 @@ import aiohttp
 _FIRST_CLAUSE_BREAK = frozenset("，。！？；：、,.!?;:\n")
 _SENTENCE_BREAK = frozenset("。！？.!?\n")
 _SOFT_BREAK = frozenset("，；：,;:")
+_ABBREV_WORDS = frozenset({
+    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc",
+    "fig", "no", "inc", "ltd", "co", "dept", "est", "e.g", "i.e",
+})
+_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+(?:\s*:?-{3,}:?\s*\|?)?\s*$")
+_FENCE_RE = re.compile(r"^\s*(?:`{3,}|~{3,})")
+_UNCLOSED_MD_LINK_RE = re.compile(r"\[[^\]]+\]\([^)]*$")
 _CLEAN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\[([^\]]+)\]\([^)]+\)"), r"\1"),
     (re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE), ""),
     (re.compile(r"（[^）]{1,16}）|\([^)]{1,20}\)|【[^】]{1,16}】|\[[^\]]{1,20}\]"), ""),
     (re.compile(r"(?m)^\s*(?:[-•*]\s+|\d+[.)、]\s+)"), ""),
-    (re.compile(r"[*#`_~>]+"), ""),
+    (re.compile(r"(?m)^\s*-{3,}\s*$"), ""),
+    (re.compile(r"[*#`_~>|]+"), ""),
     (re.compile("[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0000FE0F\U0000200D]+"), ""),
     (re.compile(r"\s+"), " "),
 )
@@ -41,45 +49,220 @@ def clean_for_speech(text: str) -> str:
     return out.strip()
 
 
-class SentenceChunker:
-    """Splits streaming LLM deltas into low-latency speakable clauses."""
+def _is_table_line(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if _TABLE_SEP_RE.match(stripped):
+        return True
+    return stripped.count("|") >= 2 and (stripped.startswith("|") or stripped.endswith("|"))
 
-    def __init__(self, *, first_min_chars: int = 2, first_max_chars: int = 14, next_soft_chars: int = 24) -> None:
-        self._first_min, self._first_max, self._next_soft = first_min_chars, first_max_chars, next_soft_chars
-        self._buf, self._emitted = "", False
+
+def _is_abbreviation_dot(buf: str, dot_idx: int) -> bool:
+    start = dot_idx - 1
+    while start >= 0 and (buf[start].isalpha() or buf[start] == "."):
+        start -= 1
+    token = buf[start + 1 : dot_idx].lower()
+    if not token:
+        return False
+    if token in _ABBREV_WORDS:
+        return True
+    # Single-letter initials like "U.S." or "J."
+    return len(token) == 1 and token.isalpha() and (start < 0 or not buf[start].isalnum())
+
+
+class SentenceChunker:
+    """Splits streaming LLM deltas into low-latency speakable clauses.
+
+    Features:
+    - Dual-track window: eager short cut on the first clause (when ``first_short_cut=True``)
+      to minimize TTFA, then a larger natural window for subsequent clauses.
+    - Decimal / version / abbreviation lookahead so trailing dots like ``"3."`` wait for
+      the next delta instead of splitting prematurely.
+    - Markdown-aware streaming filter for tables and fenced code blocks that emits a concise
+      spoken placeholder once per block and immediately resumes chunking following prose.
+    """
+
+    def __init__(
+        self,
+        *,
+        first_min_chars: int = 2,
+        first_max_chars: int = 14,
+        next_soft_chars: int = 24,
+        first_short_cut: bool = True,
+        table_placeholder: str = "可以在对话中查看表格内容。",
+        code_placeholder: str = "可以在对话中查看代码内容。",
+    ) -> None:
+        self._first_min = max(1, first_min_chars)
+        self._first_max = max(self._first_min, first_max_chars)
+        self._next_soft = max(4, next_soft_chars)
+        self._first_short_cut = bool(first_short_cut)
+        self._table_placeholder = table_placeholder
+        self._code_placeholder = code_placeholder
+        self._buf = ""
+        self._emitted = False
+        self._in_table = False
+        self._in_code = False
 
     def feed(self, delta: str) -> list[str]:
         if not delta:
             return []
-        self._buf += delta
+        self._buf += delta.replace("\r", "")
         chunks: list[str] = []
-        while self._buf and (cut := self._find_cut()) is not None:
-            piece = clean_for_speech(self._buf[:cut])
-            self._buf = self._buf[cut:]
-            if piece:
-                chunks.append(piece)
-                self._emitted = True
+        self._drain(chunks, final=False)
         return chunks
 
     def flush(self) -> str:
-        piece, self._buf = clean_for_speech(self._buf), ""
-        if piece:
-            self._emitted = True
-        return piece
+        chunks: list[str] = []
+        self._drain(chunks, final=True)
+        return " ".join(chunks).strip()
 
-    def _find_cut(self) -> int | None:
-        buf = self._buf
-        for i, ch in enumerate(buf):
-            if ch == "." and 0 < i < len(buf) - 1 and buf[i - 1].isdigit() and buf[i + 1].isdigit():
+    def _emit_piece(self, raw: str, chunks: list[str]) -> None:
+        piece = clean_for_speech(raw)
+        if piece:
+            chunks.append(piece)
+            self._emitted = True
+
+    def _drain(self, chunks: list[str], *, final: bool) -> None:
+        while self._buf:
+            # 1. Inside fenced code block: swallow lines until closing fence
+            if self._in_code:
+                nl = self._buf.find("\n")
+                if nl == -1:
+                    if final:
+                        self._buf = ""
+                        self._in_code = False
+                    return
+                line = self._buf[:nl]
+                self._buf = self._buf[nl + 1 :]
+                if _FENCE_RE.match(line):
+                    self._in_code = False
                 continue
-            if not self._emitted:
+
+            # 2. Inside Markdown table: swallow table rows, immediately resume on non-table line
+            if self._in_table:
+                nl = self._buf.find("\n")
+                if nl == -1:
+                    if not final:
+                        stripped = self._buf.lstrip()
+                        if not stripped or stripped.startswith("|") or stripped.startswith("-") or stripped.startswith(":"):
+                            return
+                        # Clearly non-table prose has started on this line
+                        self._in_table = False
+                        continue
+                    line = self._buf
+                    self._buf = ""
+                    if _is_table_line(line):
+                        self._in_table = False
+                        return
+                    self._in_table = False
+                    self._emit_piece(line, chunks)
+                    return
+                line = self._buf[:nl]
+                if _is_table_line(line):
+                    self._buf = self._buf[nl + 1 :]
+                    continue
+                if not line.strip():
+                    self._buf = self._buf[nl + 1 :]
+                    self._in_table = False
+                    continue
+                # Non-table prose right after table: exit table mode without consuming line
+                self._in_table = False
+                continue
+
+            # 3. Check if buffer starts with a potential Markdown block (fence or table)
+            stripped_head = self._buf.lstrip()
+            if stripped_head.startswith(("```", "~~~")):
+                nl = self._buf.find("\n")
+                if nl == -1 and not final:
+                    return
+                self._buf = "" if nl == -1 else self._buf[nl + 1 :]
+                self._in_code = True
+                if self._code_placeholder:
+                    self._emit_piece(self._code_placeholder, chunks)
+                continue
+
+            if stripped_head.startswith("|"):
+                nl = self._buf.find("\n")
+                if nl == -1 and not final:
+                    return
+                line = self._buf if nl == -1 else self._buf[:nl]
+                if _is_table_line(line):
+                    self._buf = "" if nl == -1 else self._buf[nl + 1 :]
+                    self._in_table = True
+                    if self._table_placeholder:
+                        self._emit_piece(self._table_placeholder, chunks)
+                    continue
+
+            # 4. If a Markdown block starts later in the buffer after a newline, flush prose before it first
+            block_pos = self._find_block_start()
+            if block_pos is not None and block_pos > 0:
+                prose = self._buf[:block_pos]
+                self._buf = self._buf[block_pos:]
+                self._emit_piece(prose, chunks)
+                continue
+
+            # 5. Hold incomplete potential fence/table prefix or unclosed markdown link
+            if not final:
+                if stripped_head in {"`", "``", "~", "~~"}:
+                    return
+                if _UNCLOSED_MD_LINK_RE.search(self._buf):
+                    return
+
+            # 6. Standard dual-track clause cutting
+            cut = self._find_cut(final=final)
+            if cut is None:
+                if final:
+                    tail, self._buf = self._buf, ""
+                    self._emit_piece(tail, chunks)
+                return
+            raw = self._buf[:cut]
+            self._buf = self._buf[cut:]
+            self._emit_piece(raw, chunks)
+
+    def _find_block_start(self) -> int | None:
+        pos = 0
+        while (nl := self._buf.find("\n", pos)) != -1:
+            line_start = nl + 1
+            if line_start >= len(self._buf):
+                break
+            next_nl = self._buf.find("\n", line_start)
+            line = self._buf[line_start:] if next_nl == -1 else self._buf[line_start:next_nl]
+            stripped = line.lstrip()
+            if stripped.startswith(("```", "~~~")) or _is_table_line(line):
+                return line_start
+            pos = line_start
+        return None
+
+    def _find_cut(self, *, final: bool = False) -> int | None:
+        buf = self._buf
+        use_first_short = self._first_short_cut and not self._emitted
+        for i, ch in enumerate(buf):
+            if ch == ".":
+                # Decimal / version lookahead: hold trailing dot after digit until next delta
+                if i > 0 and buf[i - 1].isdigit():
+                    if i == len(buf) - 1:
+                        if not final:
+                            return None
+                    elif buf[i + 1].isdigit():
+                        continue
+                # Ellipsis lookahead: hold trailing dot after another dot
+                if i > 0 and buf[i - 1] == "." and i == len(buf) - 1 and not final:
+                    return None
+                # English abbreviation lookahead (Dr., Mr., vs., e.g., etc.)
+                if _is_abbreviation_dot(buf, i):
+                    continue
+            if use_first_short:
                 if i >= self._first_max:
                     break
                 if ch in _FIRST_CLAUSE_BREAK and i + 1 >= self._first_min:
                     return i + 1
             elif (ch in _SENTENCE_BREAK and i + 1 >= 4) or (ch in _SOFT_BREAK and i + 1 >= self._next_soft):
                 return i + 1
-        if not self._emitted and len(buf) >= self._first_max:
+        if use_first_short and len(buf) >= self._first_max:
+            # Never force-cut right after a trailing digit+dot or unclosed markdown link
+            if not final and buf.endswith(".") and len(buf) >= 2 and buf[-2].isdigit():
+                return None
             sp = buf.rfind(" ", self._first_min, self._first_max + 1)
             return sp + 1 if sp >= self._first_min else self._first_max
         return None
