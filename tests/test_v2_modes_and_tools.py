@@ -397,10 +397,33 @@ def test_review_round_20_hardening(tmp_path: Path) -> None:
     assert len(loaded["rounds"]) == 1
     assert loaded["rounds"][0]["e2e_ttfa_ms"] == 320.0
 
-    # 4. Frontend hardening: XSS escaping, log duration field, reconnect turn reset, double-click guard
+    # 4. Frontend hardening: XSS escaping, log duration field, reconnect turn reset, double-click guard, no duplicate bubble
     app_js = (Path(__file__).resolve().parents[1] / "src/open_voice_agent/web/app.js").read_text(encoding="utf-8")
-    for token in ("esc(", "e2e_ttfa_ms", "activeTurnId = 0", "micStarting"):
+    for token in ("esc(", "e2e_ttfa_ms", "activeTurnId = 0", "micStarting", "wsolaOut.fill(0)", "msg-body", "trimChatDom"):
         assert token in app_js, f"Missing frontend hardening token: {token}"
+
+
+def test_review_round_100_hardening(tmp_path: Path) -> None:
+    """Regression coverage for 100-round deep audit fixes."""
+    # 1. Config atomic save + automatic reload via from_env(user_config_path=...)
+    cfg_file = tmp_path / "config.json"
+    saved_cfg = VoiceConfig(mode="local-lite", silence_ms=260, vad_threshold=0.62, barge_in_frames=3, playback_speed=1.25)
+    saved_cfg.save_user_config(cfg_file)
+    reloaded = VoiceConfig.from_env(user_config_path=cfg_file)
+    assert reloaded.mode == "local-lite"
+    assert reloaded.silence_ms == 260
+    assert reloaded.vad_threshold == 0.62
+    assert reloaded.barge_in_frames == 3
+    assert reloaded.playback_speed == 1.25
+
+    # 2. Optimizer matches exact Admin Console preset button text ("降噪防误触") & placeholder ("更温柔")
+    hw = detect_hardware()
+    denoise = optimize_config("降噪防误触", config=saved_cfg, hw=hw)
+    assert denoise["preset"] == "稳重防误打断"
+    assert denoise["patch"]["barge_in_frames"] == 4
+    gentle = optimize_config("更温柔", config=saved_cfg, hw=hw)
+    assert gentle["preset"] == "轻松聊天搭子"
+
 
 
 

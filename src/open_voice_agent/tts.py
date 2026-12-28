@@ -99,10 +99,16 @@ class StreamingTts:
                 except json.JSONDecodeError:
                     continue
                 if isinstance(b64 := data.get("audio"), str) and b64:
-                    if aligned := aligner.push(base64.b64decode(b64)):
+                    try:
+                        raw_audio = base64.b64decode(b64)
+                    except (ValueError, TypeError):
+                        continue
+                    if aligned := aligner.push(raw_audio):
                         yielded = True
                         yield aligned
                 if data.get("event") in _STOP_EVENTS or data.get("done"):
+                    if data.get("event") == "task-failed":
+                        logger.warning("TTS task failed: %s", data.get("message") or data)
                     break
             elif msg.type in {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR}:
                 if raise_on_early_close and not yielded:

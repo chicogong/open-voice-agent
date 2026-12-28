@@ -83,7 +83,7 @@ class SileroVad:
         self._x[0, :CONTEXT_SAMPLES] = self._x[0, FRAME_SAMPLES:]
         np.multiply(audio, 1.0 / 32768.0, out=self._x[0, CONTEXT_SAMPLES:], casting="unsafe")
         out, self._state = self._session.run(None, {"input": self._x, "state": self._state, "sr": self._sr})
-        return float(out[0][0])
+        return float(np.asarray(out).reshape(-1)[0])
 
     def process(self, pcm_16k: bytes, *, silence_frames_override: int | None = None) -> list[VadEvent]:
         """Feed arbitrary-size 16 kHz PCM16LE bytes and emit 32ms VAD events."""

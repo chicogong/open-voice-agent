@@ -30,6 +30,7 @@
 
   let ws = null;
   let reconnectTimer = null;
+  let reconnectDelay = 1500;
   let audioCtx = null;
   let micStream = null;
   let micNode = null;
@@ -125,6 +126,8 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
       this.rIdx = this.wIdx = this.avail = 0;
       this.started = this.playing = false;
       this.drainWait = 0; this.wsolaPos = 480; this.wsolaLen = 0;
+      this.wsolaOut.fill(0); this.dcX = 0; this.dcY = 0;
+      this.silRun = 0; this.lastS = 0; this.resPhase = 0;
     } else if (d.cmd === "speed" || d.type === "speed") {
       this.speed = Math.max(0.8, Math.min(1.6, Number(d.value ?? d.speed) || 1.15));
     } else if (d.cmd === "rate") {
@@ -262,21 +265,36 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
     if (force || nearBottom) el.chat.scrollTop = el.chat.scrollHeight;
   }
 
+  function trimChatDom() {
+    const items = el.chat.querySelectorAll(".msg,.tool-pill");
+    for (let i = 0; i < items.length - 120; i++) items[i].remove();
+  }
+
   function addMessage(role, text, { draft = false } = {}) {
     el.emptyState.classList.add("hidden");
     const node = document.createElement("div");
     node.className = `msg ${role}${draft ? " draft" : ""}`;
-    node.textContent = text;
+    const body = document.createElement("div");
+    body.className = "msg-body";
+    body.textContent = text;
+    node.appendChild(body);
     el.chat.appendChild(node);
+    trimChatDom();
     scrollChat(true);
     return node;
+  }
+
+  function setMsgText(node, text) {
+    const body = node.querySelector(".msg-body");
+    if (body) body.textContent = text; else node.textContent = text;
   }
 
   function flushAiDelta() {
     rafTextId = 0;
     if (!pendingAiText) return;
     if (!activeAiEl) activeAiEl = addMessage("assistant", "");
-    activeAiEl.textContent += pendingAiText;
+    const body = activeAiEl.querySelector(".msg-body") || activeAiEl;
+    body.textContent += pendingAiText;
     pendingAiText = "";
     scrollChat();
   }
@@ -403,18 +421,21 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
 
   // --- WebSocket ---
   function connectWs() {
+    clearTimeout(reconnectTimer);
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     ws = new WebSocket(`${scheme}//${location.host}/ws`);
     ws.binaryType = "arraybuffer";
 
     ws.onopen = () => {
       activeTurnId = 0;
+      reconnectDelay = 1500;
       el.connDot.className = "dot ok";
       clearTimeout(reconnectTimer);
     };
     ws.onclose = () => {
       el.connDot.className = "dot err";
-      reconnectTimer = setTimeout(connectWs, 1500);
+      reconnectTimer = setTimeout(connectWs, reconnectDelay);
+      reconnectDelay = Math.min(5000, Math.round(reconnectDelay * 1.6));
     };
     ws.onmessage = async (ev) => {
       if (ev.data instanceof ArrayBuffer) {
@@ -452,10 +473,10 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
       case "transcript":
         if (!msg.final) {
           if (!draftUserEl) draftUserEl = addMessage("user", msg.text || "", { draft: true });
-          else draftUserEl.textContent = msg.text || "";
+          else setMsgText(draftUserEl, msg.text || "");
           scrollChat();
         } else {
-          if (draftUserEl) { draftUserEl.textContent = msg.text || ""; draftUserEl.classList.remove("draft"); draftUserEl = null; }
+          if (draftUserEl) { setMsgText(draftUserEl, msg.text || ""); draftUserEl.classList.remove("draft"); draftUserEl = null; }
           else if (msg.text) addMessage("user", msg.text);
           activeAiEl = null;
         }
@@ -466,7 +487,8 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
       case "assistant_done":
         if (rafTextId) { cancelAnimationFrame(rafTextId); flushAiDelta(); }
         if (!activeAiEl && msg.text) activeAiEl = addMessage("assistant", msg.text);
-        else if (activeAiEl && msg.text) activeAiEl.textContent = msg.text;
+        else if (activeAiEl && msg.text) setMsgText(activeAiEl, msg.text);
+        activeAiEl = null;
         break;
       case "tool_event": {
         el.emptyState.classList.add("hidden");
@@ -475,6 +497,7 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
         const ms = msg.elapsed_ms != null ? `${Number(msg.elapsed_ms).toFixed(1)}ms` : "";
         pill.textContent = `⚡ ${msg.name}${ms ? ` · ${ms}` : ""}${msg.result ? ` → ${String(msg.result).slice(0, 60)}` : ""}`;
         el.chat.appendChild(pill);
+        trimChatDom();
         scrollChat();
         break;
       }
@@ -483,7 +506,7 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
         if (fa != null) el.mTtfa.textContent = `${Math.round(fa)}ms`;
         if (msg.total_ms != null) el.mTotal.textContent = `${Math.round(msg.total_ms)}ms`;
         if (msg.rss_mb != null) el.mRss.textContent = `${msg.rss_mb}MB`;
-        if (activeAiEl) {
+        if (activeAiEl && !activeAiEl.querySelector(".msg-meta")) {
           const meta = document.createElement("div");
           meta.className = "msg-meta";
           meta.textContent = `首包 ${Math.round(fa || 0)}ms · LLM ${Math.round(msg.llm_ms || 0)}ms · 总计 ${Math.round(msg.total_ms || 0)}ms`;
@@ -492,7 +515,6 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
         break;
       }
       case "audio_end":
-        activeAiEl = null;
         break;
       case "interrupt":
         if (typeof msg.turn_id === "number") activeTurnId = Math.max(activeTurnId, msg.turn_id);
@@ -548,11 +570,11 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
     if (!res) return;
     const c = res.config;
     el.modeBadge.textContent = res.active_mode || c.mode;
-    el.cfgMode.innerHTML = (res.supported_modes || []).map((m) => `<option value="${m}">${m}</option>`).join("");
+    el.cfgMode.innerHTML = (res.supported_modes || []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
     el.cfgMode.value = c.mode;
-    el.cfgPersona.innerHTML = (res.personas || []).map((p) => `<option value="${p.id}">${p.label}</option>`).join("");
+    el.cfgPersona.innerHTML = (res.personas || []).map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
     el.cfgPersona.value = c.persona;
-    el.cfgVoice.innerHTML = (res.voices || []).map((v) => `<option value="${v.id}">${v.label}</option>`).join("");
+    el.cfgVoice.innerHTML = (res.voices || []).map((v) => `<option value="${esc(v.id)}">${esc(v.label)}</option>`).join("");
     el.cfgVoice.value = c.tts_voice || "";
     el.cfgSilence.value = c.silence_ms; el.vSilence.textContent = `${c.silence_ms}ms`;
     el.cfgVad.value = c.vad_threshold; el.vVad.textContent = Number(c.vad_threshold).toFixed(2);
@@ -568,23 +590,33 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
       barge_in_frames: Number(el.cfgBarge.value), playback_speed: playbackSpeed,
       enable_tools: el.cfgTools.checked, persist,
     };
-    const res = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
-    el.modeBadge.textContent = res.active_mode || body.mode;
-    showToast(persist ? "已生效并保存到本地默认配置" : "参数已实时生效");
+    try {
+      const r = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const res = await r.json();
+      el.modeBadge.textContent = res.active_mode || body.mode;
+      showToast(persist ? "已生效并保存到本地默认配置" : "参数已实时生效");
+    } catch (err) {
+      showToast(`配置保存失败: ${err.message || err}`);
+    }
   }
 
   async function runAiOptimize(goal) {
     el.optRunBtn.disabled = true;
     try {
-      const res = await fetch("/api/ai-optimize", {
+      const r = await fetch("/api/ai-optimize", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ goal, apply: true }),
-      }).then((r) => r.json());
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const res = await r.json();
       el.optResult.classList.remove("hidden");
       const why = res.reasons || res.rationale || [];
       el.optResult.textContent = `方案 [${res.preset}]：${why.join(" · ") || "参数已优化"}`;
       await loadConfig();
       showToast("AI 调优方案已应用");
+    } catch (err) {
+      showToast(`AI 优化失败: ${err.message || err}`);
     } finally {
       el.optRunBtn.disabled = false;
     }
@@ -599,12 +631,12 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
     el.hwGrid.innerHTML = [
       ["芯片", h.chip], ["内存 / 档位", `${h.ram_gb}GB · ${(h.tier || "").toUpperCase()}`],
       ["活跃模式", res.active_mode], ["进程内存", `${res.rss_mb} MB`],
-    ].map(([k, v]) => `<div class="kv"><span>${k}</span><b>${v ?? "--"}</b></div>`).join("");
+    ].map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b>${esc(v ?? "--")}</b></div>`).join("");
     const pills = [
       ...Object.entries(res.ports || {}).map(([k, v]) => [k, v]),
       ...["silero_vad", "x_asr", "kokoro"].map((k) => [k, Boolean(res.local_models && res.local_models[k])]),
     ];
-    el.servicePills.innerHTML = pills.map(([k, up]) => `<span class="sp ${up ? "up" : "down"}">${up ? "●" : "○"} ${k}</span>`).join("");
+    el.servicePills.innerHTML = pills.map(([k, up]) => `<span class="sp ${up ? "up" : "down"}">${up ? "●" : "○"} ${esc(k)}</span>`).join("");
   }
 
   async function loadLogs() {
@@ -665,7 +697,8 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
       else if (serverState === "speaking" || serverState === "thinking") sendJson({ type: "interrupt" });
       return;
     }
-    if (e.code === "Space" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "SELECT") {
+    const tag = document.activeElement ? document.activeElement.tagName : "";
+    if (e.code === "Space" && !el.drawer.classList.contains("open") && !["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(tag)) {
       e.preventDefault(); toggleCall();
     }
   });

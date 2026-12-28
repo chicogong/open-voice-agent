@@ -133,37 +133,61 @@ class VoiceConfig:
     def save_user_config(self, path: Path | None = None) -> Path:
         target = path or default_user_config_path()
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(self.to_public_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(self.to_public_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, target)
         return target
 
     @classmethod
-    def from_env(cls) -> VoiceConfig:
-        persona = os.getenv("OVA_PERSONA") or "assistant"
+    def load_user_config(cls, path: Path | None = None) -> dict[str, Any]:
+        target = path or default_user_config_path()
+        if not target.exists():
+            return {}
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    @classmethod
+    def from_env(cls, *, user_config_path: Path | None = None) -> VoiceConfig:
+        saved = cls.load_user_config(user_config_path)
+
+        def _env_or(key: str, saved_key: str, default: Any) -> Any:
+            val = os.getenv(key)
+            if val is not None and val != "":
+                return val
+            return saved.get(saved_key, default)
+
+        persona = str(_env_or("OVA_PERSONA", "persona", "assistant"))
         preset = PERSONA_PRESETS.get(persona, PERSONA_PRESETS["assistant"])
-        sil = int(os.getenv("OVA_SILENCE_MS") or "320")
+        sil = int(_env_or("OVA_SILENCE_MS", "silence_ms", 320))
+        enable_raw = _env_or("OVA_ENABLE_TOOLS", "enable_tools", True)
+        enable_tools = enable_raw if isinstance(enable_raw, bool) else str(enable_raw).strip().lower() not in {"0", "false", "no", "off"}
         return cls(
             host=os.getenv("OVA_HOST") or "127.0.0.1",
             port=int(os.getenv("OVA_PORT") or "8766"),
-            mode=(os.getenv("OVA_MODE") or "auto").strip().lower(),
-            enable_tools=(os.getenv("OVA_ENABLE_TOOLS") or "1").strip().lower() not in {"0", "false", "no", "off"},
+            mode=str(_env_or("OVA_MODE", "mode", "auto")).strip().lower(),
+            enable_tools=enable_tools,
             models_dir=os.getenv("OVA_MODELS_DIR") or "",
             log_dir=os.getenv("OVA_LOG_DIR") or "",
             asr_url=os.getenv("OVA_ASR_URL") or "",
             llm_base_url=os.getenv("OVA_LLM_BASE_URL") or "",
-            llm_model=os.getenv("OVA_LLM_MODEL") or "Qwen/Qwen3-4B-Instruct-2507",
+            llm_model=str(_env_or("OVA_LLM_MODEL", "llm_model", "Qwen/Qwen3-4B-Instruct-2507")),
             llm_api_key=os.getenv("OVA_LLM_API_KEY") or "local",
             ollama_base_url=os.getenv("OVA_OLLAMA_BASE_URL") or "",
             ollama_model=os.getenv("OVA_OLLAMA_MODEL") or "qwen2.5:7b",
             tts_url=os.getenv("OVA_TTS_URL") or "",
-            tts_sample_rate=int(os.getenv("OVA_TTS_SAMPLE_RATE") or "24000"),
-            tts_voice=os.getenv("OVA_TTS_VOICE") or "",
-            playback_speed=float(os.getenv("OVA_PLAYBACK_SPEED") or "1.15"),
+            tts_sample_rate=int(_env_or("OVA_TTS_SAMPLE_RATE", "tts_sample_rate", 24000)),
+            tts_voice=str(_env_or("OVA_TTS_VOICE", "tts_voice", "")),
+            playback_speed=float(_env_or("OVA_PLAYBACK_SPEED", "playback_speed", 1.15)),
             vad_model_path=os.getenv("OVA_VAD_MODEL") or "",
+            vad_threshold=float(_env_or("OVA_VAD_THRESHOLD", "vad_threshold", 0.5)),
             silence_ms=sil,
             fast_silence_ms=int(os.getenv("OVA_FAST_SILENCE_MS") or str(max(160, sil - 100))),
             hold_silence_ms=int(os.getenv("OVA_HOLD_SILENCE_MS") or str(min(700, sil + 180))),
-            barge_in_frames=int(os.getenv("OVA_BARGE_IN_FRAMES") or "2"),
+            barge_in_frames=int(_env_or("OVA_BARGE_IN_FRAMES", "barge_in_frames", 2)),
             persona=persona if persona in PERSONA_PRESETS else "assistant",
-            system_prompt=os.getenv("OVA_SYSTEM_PROMPT") or preset["prompt"],
-            welcome_message=os.getenv("OVA_WELCOME_MESSAGE") or preset["welcome"],
+            system_prompt=str(_env_or("OVA_SYSTEM_PROMPT", "system_prompt", preset["prompt"])),
+            welcome_message=str(_env_or("OVA_WELCOME_MESSAGE", "welcome_message", preset["welcome"])),
         )

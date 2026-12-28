@@ -118,7 +118,7 @@ class StreamingLlm:
         pending: dict[int, dict[str, str]] = {}
 
         async with session.post(self._endpoint, json=payload, headers=headers) as resp:
-            if tools and getattr(resp, "status", 200) == 400:
+            if tools and getattr(resp, "status", 200) in {400, 422}:
                 async for fallback in self.stream_chat_with_tools(messages, tools=None):
                     yield fallback
                 return
@@ -146,8 +146,12 @@ class StreamingLlm:
                     if isinstance(td.get("id"), str) and td["id"]:
                         e["id"] = td["id"]
                     fn = td.get("function") or {}
-                    e["name"] += fn.get("name") or ""
-                    e["arguments"] += fn.get("arguments") or ""
+                    e["name"] += str(fn.get("name") or "")
+                    raw_args = fn.get("arguments")
+                    if isinstance(raw_args, dict):
+                        e["arguments"] += json.dumps(raw_args, ensure_ascii=False)
+                    elif raw_args is not None:
+                        e["arguments"] += str(raw_args)
 
         for idx in sorted(pending):
             e = pending[idx]

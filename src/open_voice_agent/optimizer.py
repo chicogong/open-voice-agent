@@ -15,7 +15,7 @@ _PRESET_RULES: list[tuple[tuple[str, ...], str, dict[str, Any], list[str]]] = [
         ["停顿判定收紧至 220ms，首音更快；语速 1.25x，打断保持 64ms 高灵敏度。"],
     ),
     (
-        ("防误打断", "稳重", "安静", "noisy", "stable", "calm"),
+        ("防误打断", "降噪", "防误触", "误触", "不要乱打断", "稳重", "安静", "noisy", "stable", "calm"),
         "稳重防误打断",
         {"silence_ms": 460, "barge_in_frames": 4, "vad_threshold": 0.65, "playback_speed": 1.05},
         ["VAD 阈值升至 0.65、打断防抖 4 帧（128ms），停顿容忍延长至 460ms，过滤杂音不抢答。"],
@@ -33,7 +33,7 @@ _PRESET_RULES: list[tuple[tuple[str, ...], str, dict[str, Any], list[str]]] = [
         ["切换为 English 口语搭档，1.0x 原速便于听清发音和连读。"],
     ),
     (
-        ("搭子", "闲聊", "陪伴", "轻松", "companion"),
+        ("搭子", "闲聊", "陪伴", "轻松", "温柔", "companion"),
         "轻松聊天搭子",
         {"persona": "companion", "silence_ms": 300, "playback_speed": 1.15},
         ["切换为“轻松搭子”人设，对话节奏更松弛自然。"],

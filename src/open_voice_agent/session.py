@@ -79,6 +79,7 @@ class VoiceSession:
         self._latest_asr_partial = ""
         self._playback_until = 0.0
         self._playback_started_at = 0.0
+        self._closed = False
         self._history: list[dict[str, str]] = []
 
     @property
@@ -125,6 +126,8 @@ class VoiceSession:
         await self._send_json({"type": "transcript", "role": "user", "text": text, "final": False})
 
     async def _on_timer_fired(self, message: str) -> None:
+        if self._closed:
+            return
         self._telemetry.log_event("timer_fired", text=message)
         await self._send_json({"type": "tool_event", "task_id": self.task_id, "round_id": self._turn_id, "name": "set_timer", "result": message, "elapsed_ms": 0.0})
         if not self._is_ai_busy():
@@ -145,6 +148,7 @@ class VoiceSession:
         interrupted_round, was_busy = self._turn_id, self._is_ai_busy()
         self._turn_id += 1
         self._playback_until = 0.0
+        self._playback_started_at = 0.0
         task, self._active_task = self._active_task, None
         if task is not None and not task.done():
             task.cancel()
@@ -198,6 +202,7 @@ class VoiceSession:
                 setter(self.config.tts_voice)
             changed["voice"] = self.config.tts_voice
         if persona is not None and persona in PERSONA_PRESETS and persona != self.config.persona:
+            await self.interrupt(reason="persona_switch")
             preset = PERSONA_PRESETS[persona]
             self.config.persona, self.config.system_prompt, self.config.welcome_message = persona, preset["prompt"], preset["welcome"]
             self._history.clear()
@@ -280,7 +285,7 @@ class VoiceSession:
         now = time.perf_counter()
         if now >= self._playback_until:
             self._playback_started_at = now
-        sr = getattr(self._tts, "sample_rate", self.config.tts_sample_rate)
+        sr = max(8_000, int(getattr(self._tts, "sample_rate", self.config.tts_sample_rate) or 24_000))
         self._playback_until = max(self._playback_until, now) + len(pcm_bytes) / 2.0 / float(sr)
 
     async def handle_audio(self, pcm_16k: bytes) -> None:
@@ -465,7 +470,11 @@ class VoiceSession:
                 await self._send_json({"type": "audio_end", "turn_id": tid})
             if tid == self._turn_id and (reply_text := "".join(reply_parts).strip()):
                 self._history.extend([{"role": "user", "content": user_text}, {"role": "assistant", "content": reply_text}])
-                del self._history[: -self.config.max_history_turns * 2]
+                max_msgs = max(0, self.config.max_history_turns * 2)
+                if max_msgs == 0:
+                    self._history.clear()
+                elif len(self._history) > max_msgs:
+                    self._history = self._history[-max_msgs:]
                 self._telemetry.record_round_summary(round_id=tid, user_text=user_text, assistant_text=reply_text, asr_ms=asr_ms, llm_ttft_ms=llm_ms, tts_ttfa_ms=tts_ms, e2e_ttfa_ms=total_ms, tools_used=tools_used, mode=self._mode, rss_mb=get_process_rss_mb())
                 await self._send_json({"type": "assistant_done", "task_id": self.task_id, "round_id": tid, "turn_id": tid, "text": reply_text})
         except asyncio.CancelledError:
@@ -487,6 +496,7 @@ class VoiceSession:
                 await self._set_state("listening" if self._speech_active else "idle")
 
     async def close(self) -> None:
+        self._closed = True
         if self._active_task is not None and not self._active_task.done():
             self._active_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
