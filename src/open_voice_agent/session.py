@@ -137,6 +137,8 @@ class VoiceSession:
         self._playback_started_at = 0.0
         self._closed = False
         self._history: list[dict[str, str]] = []
+        self._round_origins: dict[int, float] = {}
+        self._round_playback_ms: dict[int, float] = {}
 
     @property
     def state(self) -> SessionState:
@@ -492,6 +494,22 @@ class VoiceSession:
                 self._sent_partial_in_utterance = False
                 await self._start_turn(transcript, asr_ms=asr_ms, t_origin=t_end)
 
+    async def handle_playback_start(
+        self,
+        round_id: int,
+        *,
+        text_idx: int = 0,
+        client_offset_ms: float | None = None,
+    ) -> dict[str, Any]:
+        if client_offset_ms is not None:
+            ms = max(0.0, float(client_offset_ms))
+        elif (origin := self._round_origins.get(round_id)) is not None:
+            ms = max(0.0, (time.perf_counter() - origin) * 1000.0)
+        else:
+            ms = 0.0
+        self._round_playback_ms[round_id] = round(ms, 1)
+        return self._telemetry.record_playback_start(round_id=round_id, text_idx=text_idx, playback_start_ms=ms)
+
     async def handle_text(self, text: str) -> None:
         cleaned = text.strip()
         if not cleaned:
@@ -536,21 +554,49 @@ class VoiceSession:
         clause_q: asyncio.Queue[str | None] = asyncio.Queue(maxsize=max(1, self.config.tts_clause_queue_size))
         reply_parts: list[str] = []
         tools_used: list[str] = []
+        self._round_origins[tid] = t_origin
+        if len(self._round_origins) > 64:
+            oldest = sorted(self._round_origins)[:-64]
+            for old_id in oldest:
+                self._round_origins.pop(old_id, None)
+                self._round_playback_ms.pop(old_id, None)
         t_llm_start = time.perf_counter()
         t_llm_first: float | None = None
         t_first_clause: float | None = None
+        first_sentence_ms: float | None = None
+        tn_first_ms: float | None = None
+        first_audio_ms: float | None = None
+        sentence_count = 0
         llm_ms = tts_ms = total_ms = 0.0
 
+        async def _enqueue_clause(clause: str) -> None:
+            nonlocal t_first_clause, first_sentence_ms, tn_first_ms, sentence_count
+            idx = sentence_count
+            sentence_count += 1
+            now = time.perf_counter()
+            if idx == 0:
+                t_first_clause = now
+                first_sentence_ms = round((now - t_origin) * 1000.0, 1)
+                tn_first_ms = round((now - t_origin) * 1000.0, 1)
+            self._telemetry.log_event(
+                "sentence_ready",
+                round_id=tid,
+                text_idx=idx,
+                chars=len(clause),
+                first_sentence_ms=first_sentence_ms if idx == 0 else None,
+                tn_first_ms=tn_first_ms if idx == 0 else None,
+            )
+            await clause_q.put(clause)
+
         async def _emit_delta(delta: str, chunker: SentenceChunker) -> None:
-            nonlocal t_llm_first, t_first_clause
+            nonlocal t_llm_first
             if t_llm_first is None:
                 t_llm_first = time.perf_counter()
                 self._telemetry.log_event("llm_first_token", round_id=tid, llm_ttft_ms=round((t_llm_first - t_llm_start) * 1000.0, 1))
             reply_parts.append(delta)
             await self._send_json({"type": "assistant_delta", "task_id": self.task_id, "round_id": tid, "turn_id": tid, "delta": delta})
             for clause in chunker.feed(delta):
-                t_first_clause = t_first_clause or time.perf_counter()
-                await clause_q.put(clause)
+                await _enqueue_clause(clause)
 
         async def _llm_producer() -> None:
             nonlocal t_first_clause
@@ -599,8 +645,7 @@ class VoiceSession:
                         await _emit_delta(" ".join(direct_results), chunker)
 
                 if (tail := chunker.flush()) and tid == self._turn_id:
-                    t_first_clause = t_first_clause or time.perf_counter()
-                    await clause_q.put(tail)
+                    await _enqueue_clause(tail)
             finally:
                 try:
                     clause_q.put_nowait(None)
@@ -622,15 +667,79 @@ class VoiceSession:
                     llm_ms = round(((t_llm_first or now) - t_llm_start) * 1000.0, 1)
                     tts_ms = round((now - (t_first_clause or t_llm_start)) * 1000.0, 1)
                     total_ms = round((now - t_origin) * 1000.0, 1)
-                    self._telemetry.log_event("tts_first_chunk", round_id=tid, asr_ms=asr_ms, llm_ttft_ms=llm_ms, tts_ttfa_ms=tts_ms, e2e_ttfa_ms=total_ms)
+                    first_audio_ms = total_ms
+                    self._telemetry.log_event(
+                        "tts_first_chunk",
+                        round_id=tid,
+                        text_idx=0,
+                        asr_ms=asr_ms,
+                        llm_ttft_ms=llm_ms,
+                        tts_ttfa_ms=tts_ms,
+                        e2e_ttfa_ms=total_ms,
+                        first_sentence_ms=first_sentence_ms,
+                        tn_first_ms=tn_first_ms,
+                        first_audio_ms=first_audio_ms,
+                    )
                     await self._set_state("speaking")
-                    await self._send_json({"type": "latency", "task_id": self.task_id, "round_id": tid, "turn_id": tid, "asr_ms": asr_ms, "llm_ms": llm_ms, "tts_ms": tts_ms, "total_ms": total_ms, "rss_mb": get_process_rss_mb()})
+                    await self._send_json({
+                        "type": "latency",
+                        "task_id": self.task_id,
+                        "round_id": tid,
+                        "turn_id": tid,
+                        "text_idx": 0,
+                        "asr_ms": asr_ms,
+                        "llm_ms": llm_ms,
+                        "tts_ms": tts_ms,
+                        "total_ms": total_ms,
+                        "first_sentence_ms": first_sentence_ms,
+                        "tn_first_ms": tn_first_ms,
+                        "first_audio_ms": first_audio_ms,
+                        "rss_mb": get_process_rss_mb(),
+                    })
                 self._account_audio(pcm)
                 await self._send_bytes(header + pcm)
 
             await producer
+            failed_sentences = list(getattr(self._tts, "last_failed_sentences", None) or ())
+            for failure in failed_sentences:
+                self._telemetry.log_event(
+                    "sentence_failed",
+                    round_id=tid,
+                    text_idx=failure.get("text_idx"),
+                    message=str(failure.get("error") or "sentence synthesis failed")[:200],
+                )
+            failed_sentence_count = len(failed_sentences)
+            zero_audio = tid == self._turn_id and sentence_count > 0 and not sent_first
+            if zero_audio:
+                self._telemetry.log_event(
+                    "zero_audio_round",
+                    round_id=tid,
+                    sentence_count=sentence_count,
+                    failed_sentence_count=failed_sentence_count,
+                )
+                await self._send_json({
+                    "type": "warning",
+                    "code": "zero_audio_round",
+                    "task_id": self.task_id,
+                    "round_id": tid,
+                    "turn_id": tid,
+                    "sentence_count": sentence_count,
+                    "failed_sentence_count": failed_sentence_count,
+                    "message": "本轮语音合成未产出有效音频。",
+                })
+            elif failed_sentence_count > 0 and tid == self._turn_id:
+                await self._send_json({
+                    "type": "warning",
+                    "code": "sentence_failed",
+                    "task_id": self.task_id,
+                    "round_id": tid,
+                    "turn_id": tid,
+                    "sentence_count": sentence_count,
+                    "failed_sentence_count": failed_sentence_count,
+                    "message": f"本轮有 {failed_sentence_count} 句语音合成失败。",
+                })
             if tid == self._turn_id and sent_first:
-                await self._send_json({"type": "audio_end", "turn_id": tid})
+                await self._send_json({"type": "audio_end", "turn_id": tid, "sentence_count": sentence_count})
             if tid == self._turn_id and (reply_text := "".join(reply_parts).strip()):
                 self._history.extend([{"role": "user", "content": user_text}, {"role": "assistant", "content": reply_text}])
                 max_msgs = max(0, self.config.max_history_turns * 2)
@@ -638,8 +747,26 @@ class VoiceSession:
                     self._history.clear()
                 elif len(self._history) > max_msgs:
                     self._history = self._history[-max_msgs:]
-                self._telemetry.record_round_summary(round_id=tid, user_text=user_text, assistant_text=reply_text, asr_ms=asr_ms, llm_ttft_ms=llm_ms, tts_ttfa_ms=tts_ms, e2e_ttfa_ms=total_ms, tools_used=tools_used, mode=self._mode, rss_mb=get_process_rss_mb())
-                await self._send_json({"type": "assistant_done", "task_id": self.task_id, "round_id": tid, "turn_id": tid, "text": reply_text})
+                self._telemetry.record_round_summary(
+                    round_id=tid,
+                    user_text=user_text,
+                    assistant_text=reply_text,
+                    asr_ms=asr_ms,
+                    llm_ttft_ms=llm_ms,
+                    tts_ttfa_ms=tts_ms,
+                    e2e_ttfa_ms=total_ms,
+                    tools_used=tools_used,
+                    mode=self._mode,
+                    rss_mb=get_process_rss_mb(),
+                    first_sentence_ms=first_sentence_ms,
+                    tn_first_ms=tn_first_ms,
+                    first_audio_ms=first_audio_ms,
+                    playback_start_ms=self._round_playback_ms.get(tid),
+                    sentence_count=sentence_count,
+                    failed_sentence_count=failed_sentence_count,
+                    zero_audio=zero_audio,
+                )
+                await self._send_json({"type": "assistant_done", "task_id": self.task_id, "round_id": tid, "turn_id": tid, "text": reply_text, "sentence_count": sentence_count, "failed_sentence_count": failed_sentence_count, "zero_audio": zero_audio})
         except asyncio.CancelledError:
             producer.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):

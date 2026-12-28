@@ -40,6 +40,7 @@ class SessionTelemetry:
         self.latest_meta_path = self.log_dir / "latest_meta.json"
         self._rounds: list[dict[str, Any]] = []
         self._barge_in_count = self._error_count = self._tool_call_count = self._event_count = 0
+        self._failed_sentence_count = self._zero_audio_round_count = 0
         self._fh: TextIO | None = None
         self._init_files()
         self.log_event("session_start", **(meta or {}))
@@ -82,6 +83,10 @@ class SessionTelemetry:
             self._error_count += 1
         elif event == "tool_call":
             self._tool_call_count += 1
+        elif event == "sentence_failed":
+            self._failed_sentence_count += 1
+        elif event == "zero_audio_round":
+            self._zero_audio_round_count += 1
 
         if self._fh is not None and not self._fh.closed:
             try:
@@ -89,6 +94,20 @@ class SessionTelemetry:
             except OSError:
                 pass
         return record
+
+    def record_playback_start(
+        self,
+        *,
+        round_id: int,
+        text_idx: int = 0,
+        playback_start_ms: float,
+    ) -> dict[str, Any]:
+        val = round(max(0.0, float(playback_start_ms)), 1)
+        for item in reversed(self._rounds):
+            if item.get("round_id") == round_id:
+                item["playback_start_ms"] = val
+                break
+        return self.log_event("playback_start", round_id=round_id, text_idx=text_idx, playback_start_ms=val)
 
     def record_round_summary(
         self,
@@ -105,7 +124,23 @@ class SessionTelemetry:
         mode: str = "remote",
         rss_mb: float = 0.0,
         error: str = "",
+        first_sentence_ms: float | None = None,
+        tn_first_ms: float | None = None,
+        first_audio_ms: float | None = None,
+        playback_start_ms: float | None = None,
+        sentence_count: int = 0,
+        failed_sentence_count: int = 0,
+        zero_audio: bool = False,
     ) -> dict[str, Any]:
+        eff_error = error or ("zero_audio_round" if zero_audio else "")
+        if eff_error:
+            status = "error"
+        elif failed_sentence_count > 0:
+            status = "degraded"
+        elif interrupted:
+            status = "interrupted"
+        else:
+            status = "ok"
         summary: dict[str, Any] = {
             "round_id": round_id,
             "round_tag": f"R{round_id:03d}",
@@ -119,10 +154,21 @@ class SessionTelemetry:
             "tools_used": list(tools_used or []),
             "mode": mode,
             "rss_mb": round(rss_mb, 1),
-            "status": "error" if error else ("interrupted" if interrupted else "ok"),
+            "sentence_count": int(sentence_count),
+            "failed_sentence_count": int(failed_sentence_count),
+            "zero_audio": bool(zero_audio),
+            "status": status,
         }
-        if error:
-            summary["error"] = error[:200]
+        if first_sentence_ms is not None:
+            summary["first_sentence_ms"] = round(first_sentence_ms, 1)
+        if tn_first_ms is not None:
+            summary["tn_first_ms"] = round(tn_first_ms, 1)
+        if first_audio_ms is not None:
+            summary["first_audio_ms"] = round(first_audio_ms, 1)
+        if playback_start_ms is not None:
+            summary["playback_start_ms"] = round(playback_start_ms, 1)
+        if eff_error:
+            summary["error"] = eff_error[:200]
         self._rounds.append(summary)
         if len(self._rounds) > 100:
             del self._rounds[:-100]
@@ -143,6 +189,8 @@ class SessionTelemetry:
                 "barge_in_count": self._barge_in_count,
                 "error_count": self._error_count,
                 "tool_call_count": self._tool_call_count,
+                "failed_sentence_count": self._failed_sentence_count,
+                "zero_audio_round_count": self._zero_audio_round_count,
             },
             "rounds": list(self._rounds[-30:]),
         }

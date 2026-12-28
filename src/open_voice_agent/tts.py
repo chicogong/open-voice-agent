@@ -44,6 +44,7 @@ class StreamingTts:
         self._idle_ws: aiohttp.ClientWebSocketResponse | None = None
         self._warmup_task: asyncio.Task[None] | None = None
         self._warm_lock = asyncio.Lock()
+        self.last_failed_sentences: list[dict[str, Any]] = []
 
     @property
     def voice(self) -> str:
@@ -106,9 +107,17 @@ class StreamingTts:
                     if aligned := aligner.push(raw_audio):
                         yielded = True
                         yield aligned
+                if data.get("event") == "sentence-failed":
+                    err_msg = str(data.get("message") or data.get("error") or "sentence synthesis failed")
+                    text_idx = data.get("text_idx")
+                    self.last_failed_sentences.append({"text_idx": text_idx, "error": err_msg})
+                    logger.warning("TTS sentence failed (text_idx=%s): %s", text_idx, err_msg)
+                    continue
                 if data.get("event") in _STOP_EVENTS or data.get("done"):
                     if data.get("event") == "task-failed":
-                        logger.warning("TTS task failed: %s", data.get("message") or data)
+                        err_msg = str(data.get("message") or data)
+                        self.last_failed_sentences.append({"text_idx": data.get("text_idx"), "error": err_msg})
+                        logger.warning("TTS task failed: %s", err_msg)
                     break
             elif msg.type in {aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR}:
                 if raise_on_early_close and not yielded:
@@ -118,6 +127,7 @@ class StreamingTts:
     async def synthesize_stream(self, task_id: str, text_chunks: AsyncIterator[str]) -> AsyncIterator[bytes]:
         """Bi-directionally stream LLM clauses in and yield raw PCM16LE bytes out."""
         ws, was_warm = await self._take_ws()
+        self.last_failed_sentences = []
         sent_texts: list[str] = []
         yielded_any = False
 

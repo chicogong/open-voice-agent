@@ -245,6 +245,15 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
                         await session.clear_history()
                     elif t == "welcome":
                         await session.handle_welcome()
+                    elif t == "playback_start":
+                        raw_rid = data.get("round_id", data.get("turn_id", session.turn_id))
+                        raw_idx = data.get("text_idx", 0)
+                        raw_ms = data.get("playback_start_ms")
+                        await session.handle_playback_start(
+                            int(raw_rid) if isinstance(raw_rid, (int, float)) else session.turn_id,
+                            text_idx=int(raw_idx) if isinstance(raw_idx, (int, float)) else 0,
+                            client_offset_ms=float(raw_ms) if isinstance(raw_ms, (int, float)) else None,
+                        )
                     elif t == "config":
                         await session.update_config(
                             voice=str(data["voice"]) if "voice" in data else None,
