@@ -170,16 +170,24 @@ def load_latest_log(log_dir: Path | None = None, *, limit: int = 80) -> dict[str
     rounds: list[dict[str, Any]] = []
     if latest.exists():
         try:
-            for raw in latest.read_text(encoding="utf-8").splitlines()[-max(1, limit) :]:
-                if raw.strip():
-                    obj = json.loads(raw)
-                    events.append(obj)
-                    if obj.get("event") == "round_summary":
-                        rounds.append(obj)
-        except (OSError, json.JSONDecodeError):
-            pass
+            raw_lines = latest.read_text(encoding="utf-8").splitlines()[-max(1, limit) :]
+        except OSError:
+            raw_lines = []
+        for raw in raw_lines:
+            if not raw.strip():
+                continue
+            try:
+                obj = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            events.append(obj)
+            if obj.get("event") == "round_summary":
+                rounds.append(obj)
+    task_id = str(meta.get("task_id", ""))
+    if not task_id and events:
+        task_id = str(events[-1].get("task_id", ""))
     return {
-        "task_id": meta.get("task_id", ""),
+        "task_id": task_id,
         "log_path": meta.get("log_path", str(latest)),
         "latest_path": str(latest),
         "rounds": rounds[-30:],
@@ -191,13 +199,20 @@ def list_session_logs(log_dir: Path | None = None, *, limit: int = 20) -> list[d
     base = log_dir or default_log_dir()
     if not base.exists():
         return []
-    files = sorted(base.glob("session_*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    items: list[tuple[float, int, Path]] = []
+    for p in base.glob("session_*.jsonl"):
+        try:
+            st = p.stat()
+            items.append((st.st_mtime, st.st_size, p))
+        except OSError:
+            continue
+    items.sort(key=lambda item: item[0], reverse=True)
     return [
         {
             "task_id": p.stem.removeprefix("session_"),
             "path": str(p),
-            "size_bytes": p.stat().st_size,
-            "modified_at": datetime.datetime.fromtimestamp(p.stat().st_mtime, tz=datetime.UTC).isoformat(timespec="seconds"),
+            "size_bytes": size,
+            "modified_at": datetime.datetime.fromtimestamp(mtime, tz=datetime.UTC).isoformat(timespec="seconds"),
         }
-        for p in files[:limit]
+        for mtime, size, p in items[:limit]
     ]

@@ -51,7 +51,7 @@ def _service_targets(cfg: VoiceConfig) -> list[tuple[str, str, int]]:
         ("remote_asr", *_hp(cfg.asr_url, 18302)),
         ("remote_llm", *_hp(cfg.llm_base_url, 18301)),
         ("remote_tts", *_hp(cfg.tts_url, 18202)),
-        ("ollama", "127.0.0.1", 11434),
+        ("ollama", *_hp(cfg.ollama_base_url, 11434)),
     ]
 
 
@@ -111,14 +111,17 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
             cfg.system_prompt = str(patch["system_prompt"]).strip()
         if "voice" in patch or "tts_voice" in patch:
             cfg.tts_voice = str(patch.get("voice", patch.get("tts_voice", ""))).strip()
-        if isinstance(patch.get("silence_ms"), (int, float)):
+        def _is_num(v: Any) -> bool:
+            return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+        if _is_num(patch.get("silence_ms")):
             c = max(160, min(1000, int(patch["silence_ms"])))
             cfg.silence_ms, cfg.fast_silence_ms, cfg.hold_silence_ms = c, max(160, c - 100), min(700, c + 180)
-        if isinstance(patch.get("vad_threshold"), (int, float)):
+        if _is_num(patch.get("vad_threshold")):
             cfg.vad_threshold = round(max(0.25, min(0.9, float(patch["vad_threshold"]))), 2)
-        if isinstance(patch.get("barge_in_frames"), (int, float)):
+        if _is_num(patch.get("barge_in_frames")):
             cfg.barge_in_frames = max(1, min(6, int(patch["barge_in_frames"])))
-        if isinstance(patch.get("playback_speed"), (int, float)):
+        if _is_num(patch.get("playback_speed")):
             cfg.playback_speed = round(max(0.8, min(1.6, float(patch["playback_speed"]))), 2)
         if "enable_tools" in patch:
             cfg.enable_tools = bool(patch["enable_tools"])

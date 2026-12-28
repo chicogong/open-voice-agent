@@ -37,14 +37,19 @@ class StreamingAsr:
         self._final_utterance_id = 0
         self._last_partial = ""
         self._final_queue: asyncio.Queue[str] = asyncio.Queue()
+        self._connect_lock = asyncio.Lock()
 
     async def connect(self) -> None:
-        if self._ws is not None and not self._ws.closed:
-            return
-        await self.close()
-        self._session = aiohttp.ClientSession()
-        self._ws = await self._session.ws_connect(self._url, heartbeat=20.0)
-        self._reader = asyncio.create_task(self._read_loop())
+        async with self._connect_lock:
+            if self._ws is not None and not self._ws.closed:
+                return
+            await self.close()
+            while not self._final_queue.empty():
+                with contextlib.suppress(asyncio.QueueEmpty):
+                    self._final_queue.get_nowait()
+            self._session = aiohttp.ClientSession()
+            self._ws = await self._session.ws_connect(self._url, heartbeat=20.0)
+            self._reader = asyncio.create_task(self._read_loop())
 
     async def _read_loop(self) -> None:
         assert self._ws is not None

@@ -355,8 +355,52 @@ def test_local_llm_routing_and_mode_hot_swap(tmp_path: Path) -> None:
         await sess.update_config(mode="local-lite")
         assert sess._mode == "local-lite"
         assert "11434" in sess._llm._endpoint
+        assert sess._toolbox._active_mode == "local-lite"
+        assert any(e.get("type") == "config_updated" and e.get("mode") == "local-lite" for e in events)
         await sess.close()
 
     asyncio.run(_run())
+
+
+def test_review_round_20_hardening(tmp_path: Path) -> None:
+    """Regression coverage for rounds 11-20 review fixes."""
+    # 1. Calculator rejects bools and huge bases
+    assert "无法计算" in safe_calculate("True + 1")
+    assert "无法计算" in safe_calculate("9999999 ** 10")
+
+    # 2. Toolbox gracefully handles malformed LLM arg types & newline injection
+    async def _run_tools() -> None:
+        box = AssistantToolbox(notes_path=tmp_path / "notes.md", active_mode="remote")
+        try:
+            box.set_mode("local-onnx")
+            assert "local-onnx" in await box.execute("system_status", {})
+            assert "已记下" in await box.execute("save_note", {"content": "第一行\n- 注入第二行"})
+            notes_raw = (tmp_path / "notes.md").read_text(encoding="utf-8")
+            assert len(notes_raw.strip().splitlines()) == 1
+            assert "第一行" in await box.execute("list_notes", {"limit": "bad_int"})
+            assert "提醒" in await box.execute("set_timer", {"seconds": "not_a_number", "label": "测试"})
+        finally:
+            await box.close()
+
+    asyncio.run(_run_tools())
+
+    # 3. Telemetry load_latest_log survives corrupted JSONL lines
+    log_file = tmp_path / "latest.jsonl"
+    log_file.write_text(
+        '{"event":"session_start","task_id":"task_ok","round_id":0}\n'
+        "{CORRUPT_JSON_LINE\n"
+        '{"event":"round_summary","task_id":"task_ok","round_id":1,"round_tag":"R001","e2e_ttfa_ms":320.0}\n',
+        encoding="utf-8",
+    )
+    loaded = load_latest_log(tmp_path)
+    assert loaded["task_id"] == "task_ok"
+    assert len(loaded["rounds"]) == 1
+    assert loaded["rounds"][0]["e2e_ttfa_ms"] == 320.0
+
+    # 4. Frontend hardening: XSS escaping, log duration field, reconnect turn reset, double-click guard
+    app_js = (Path(__file__).resolve().parents[1] / "src/open_voice_agent/web/app.js").read_text(encoding="utf-8")
+    for token in ("esc(", "e2e_ttfa_ms", "activeTurnId = 0", "micStarting"):
+        assert token in app_js, f"Missing frontend hardening token: {token}"
+
 
 

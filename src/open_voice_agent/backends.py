@@ -131,7 +131,8 @@ class LocalSherpaAsr:
             self._stream = self._rec.create_stream() if self._rec is not None else None
 
     async def close(self) -> None:
-        self._stream, self._last = None, ""
+        with self._lock:
+            self._stream, self._last = None, ""
 
 
 class LocalKokoroTts:
@@ -141,6 +142,7 @@ class LocalKokoroTts:
         self._model_dir, self._voice, self._speed, self._num_threads = model_dir, voice or "kokoro_zh_f1", speed, num_threads
         self.sample_rate = 24_000
         self._engine: Any = None
+        self._lock = threading.Lock()
 
     @property
     def voice(self) -> str:
@@ -171,11 +173,16 @@ class LocalKokoroTts:
             self.sample_rate = int(getattr(self._engine, "sample_rate", 24_000))
         return self._engine
 
+    def _warmup_sync(self) -> None:
+        with self._lock:
+            self._ensure()
+
     async def warmup(self) -> None:
-        await asyncio.to_thread(self._ensure)
+        await asyncio.to_thread(self._warmup_sync)
 
     def _synth_sync(self, text: str) -> bytes:
-        audio = self._ensure().generate(text, sid=KOKORO_VOICE_MAP.get(self._voice, 45), speed=self._speed)
+        with self._lock:
+            audio = self._ensure().generate(text, sid=KOKORO_VOICE_MAP.get(self._voice, 45), speed=self._speed)
         return np.clip(np.asarray(audio.samples, dtype=np.float32) * 32767.0, -32768.0, 32767.0).astype(np.int16).tobytes()
 
     async def synthesize_stream(self, task_id: str, text_chunks: AsyncIterator[str]) -> AsyncIterator[bytes]:
@@ -214,12 +221,12 @@ class MacOsSayTts:
             raise RuntimeError("macOS native `say`/`afconvert` unavailable")
         with tempfile.TemporaryDirectory(prefix="ova_say_") as tmpdir:
             aiff, wav = Path(tmpdir) / "out.aiff", Path(tmpdir) / "out.wav"
-            cmd = ["say", "-r", str(self._rate_wpm), "-o", str(aiff), text]
+            cmd = ["say", "-r", str(self._rate_wpm), "-o", str(aiff), "--", text]
             if self._voice and self._voice.lower() != "default":
                 cmd[1:1] = ["-v", self._voice]
             rc = await _run_subproc(cmd)
             if (rc != 0 or not aiff.exists()) and "-v" in cmd:
-                rc = await _run_subproc(["say", "-r", str(self._rate_wpm), "-o", str(aiff), text])
+                rc = await _run_subproc(["say", "-r", str(self._rate_wpm), "-o", str(aiff), "--", text])
             if rc != 0 or not aiff.exists():
                 return b""
             if await _run_subproc(["afconvert", "-f", "WAVE", "-d", f"LEI16@{self.sample_rate}", "-c", "1", str(aiff), str(wav)]) != 0 or not wav.exists():

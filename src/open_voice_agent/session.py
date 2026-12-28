@@ -181,9 +181,13 @@ class VoiceSession:
             await self.interrupt(reason="mode_switch")
             old_asr, old_llm, old_tts = self._asr, self._llm, self._tts
             self._mode = mode
+            self._toolbox.set_mode(mode)
             self._asr = build_asr_backend(self.config, mode=mode, on_partial=self._on_asr_partial)
             self._llm = build_llm_backend(self.config, mode=mode)
             self._tts = build_tts_backend(self.config, mode=mode)
+            if callable(warmup := getattr(self._tts, "warmup", None)):
+                with contextlib.suppress(Exception):
+                    await warmup()
             for old in (old_asr, old_llm, old_tts):
                 with contextlib.suppress(Exception):
                     await old.close()
@@ -222,8 +226,10 @@ class VoiceSession:
         if changed:
             self._telemetry.log_event("config_change", **changed)
         await self._send_json({
-            "type": "config_updated", "task_id": self.task_id, "voice": self.config.tts_voice,
-            "persona": self.config.persona, "silence_ms": self.config.silence_ms, "vad_threshold": self.config.vad_threshold,
+            "type": "config_updated", "task_id": self.task_id, "mode": self._mode,
+            "sample_rate": getattr(self._tts, "sample_rate", self.config.tts_sample_rate),
+            "voice": self.config.tts_voice, "persona": self.config.persona,
+            "silence_ms": self.config.silence_ms, "vad_threshold": self.config.vad_threshold,
             "barge_in_frames": self.config.barge_in_frames, "enable_tools": self.config.enable_tools,
             "playback_speed": self.config.playback_speed, "rss_mb": get_process_rss_mb(),
         })

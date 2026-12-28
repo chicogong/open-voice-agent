@@ -35,6 +35,7 @@
   let micNode = null;
   let playNode = null;
   let callActive = false;
+  let micStarting = false;
   let serverState = "idle";
   let playbackSpeed = 1.15;
   let ttsSampleRate = 24000;
@@ -239,6 +240,7 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
 `;
 
   // --- Utilities ---
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   function showToast(msg) {
     el.toast.textContent = msg;
     el.toast.classList.add("show");
@@ -364,6 +366,8 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
       stopCall();
       return;
     }
+    if (micStarting) return;
+    micStarting = true;
     try {
       await ensureAudio();
       micStream = await navigator.mediaDevices.getUserMedia({
@@ -383,6 +387,8 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
       showToast("语音通话已开启");
     } catch (err) {
       showToast(`无法访问麦克风: ${err.message || err}`);
+    } finally {
+      micStarting = false;
     }
   }
 
@@ -402,6 +408,7 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
     ws.binaryType = "arraybuffer";
 
     ws.onopen = () => {
+      activeTurnId = 0;
       el.connDot.className = "dot ok";
       clearTimeout(reconnectTimer);
     };
@@ -493,6 +500,11 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
         activeAiEl = null;
         break;
       case "config_updated":
+        if (msg.mode) el.modeBadge.textContent = msg.mode;
+        if (typeof msg.sample_rate === "number") {
+          ttsSampleRate = msg.sample_rate;
+          if (playNode) playNode.port.postMessage({ cmd: "rate", value: ttsSampleRate });
+        }
         if (typeof msg.playback_speed === "number") setSpeedUI(msg.playback_speed);
         break;
       case "error":
@@ -601,7 +613,7 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
     if (res.log_path) el.logPath.textContent = res.log_path;
     const rounds = res.rounds || [];
     el.roundList.innerHTML = rounds.length
-      ? rounds.slice(-12).reverse().map((r) => `<div class="round-item"><div class="rh"><span>${r.round_id}</span><span>${Math.round(r.total_ms || 0)}ms</span></div><div class="rt">${r.user_text || "(语音输入)"}</div></div>`).join("")
+      ? rounds.slice(-12).reverse().map((r) => `<div class="round-item"><div class="rh"><span>${esc(r.round_tag || r.round_id)}</span><span>${Math.round(r.e2e_ttfa_ms ?? r.total_ms ?? 0)}ms</span></div><div class="rt">${esc(r.user_text || "(语音输入)")}</div></div>`).join("")
       : `<div class="round-item"><div class="rt" style="color:var(--muted)">暂无对话轮次记录，发送一条消息即可生成</div></div>`;
   }
 
@@ -615,6 +627,8 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
   el.welcomeBtn.addEventListener("click", async () => { await ensureAudio().catch(() => {}); sendJson({ type: "welcome" }); });
   el.clearBtn.addEventListener("click", () => {
     sendJson({ type: "clear" });
+    if (playNode) playNode.port.postMessage({ cmd: "flush" });
+    draftUserEl = activeAiEl = null;
     el.chat.querySelectorAll(".msg,.tool-pill").forEach((n) => n.remove());
     el.emptyState.classList.remove("hidden");
     showToast("对话已清空");

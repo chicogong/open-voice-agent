@@ -152,6 +152,8 @@ class VoiceConfig:
             llm_base_url=os.getenv("OVA_LLM_BASE_URL") or "",
             llm_model=os.getenv("OVA_LLM_MODEL") or "Qwen/Qwen3-4B-Instruct-2507",
             llm_api_key=os.getenv("OVA_LLM_API_KEY") or "local",
+            ollama_base_url=os.getenv("OVA_OLLAMA_BASE_URL") or "",
+            ollama_model=os.getenv("OVA_OLLAMA_MODEL") or "qwen2.5:7b",
             tts_url=os.getenv("OVA_TTS_URL") or "",
             tts_sample_rate=int(os.getenv("OVA_TTS_SAMPLE_RATE") or "24000"),
             tts_voice=os.getenv("OVA_TTS_VOICE") or "",

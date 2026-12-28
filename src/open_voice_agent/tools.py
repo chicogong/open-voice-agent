@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import datetime
+import math
 import operator
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -30,6 +31,13 @@ _TOOL_SPECS: tuple[tuple[str, str, dict[str, Any], list[str]], ...] = (
 )
 
 
+def _to_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(val))) if val is not None else default
+    except (TypeError, ValueError):
+        return default
+
+
 def safe_calculate(expression: str) -> str:
     expr = expression.strip()
     if not expr or len(expr) > 80:
@@ -38,19 +46,21 @@ def safe_calculate(expression: str) -> str:
     def _eval(node: ast.AST) -> float:
         if isinstance(node, ast.Expression):
             return _eval(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
             return float(node.value)
         if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
             return _UNARY_OPS[type(node.op)](_eval(node.operand))
         if isinstance(node, ast.BinOp) and type(node.op) in _BIN_OPS:
             left, right = _eval(node.left), _eval(node.right)
-            if isinstance(node.op, ast.Pow) and abs(right) > 100:
-                raise ValueError("指数过大")
+            if isinstance(node.op, ast.Pow) and (abs(right) > 100 or abs(left) > 1e6):
+                raise ValueError("幂运算超出安全范围")
             return _BIN_OPS[type(node.op)](left, right)
         raise ValueError("不支持的运算")
 
     try:
         val = _eval(ast.parse(expr, mode="eval"))
+        if not math.isfinite(val):
+            raise ValueError("结果溢出")
         return str(int(val)) if val.is_integer() else f"{val:.4f}".rstrip("0").rstrip(".")
     except (SyntaxError, ValueError, ZeroDivisionError, OverflowError) as exc:
         return f"无法计算该表达式：{exc}"
@@ -72,6 +82,9 @@ class AssistantToolbox:
         self._active_mode = active_mode
         self._on_timer = on_timer
         self._timer_tasks: set[asyncio.Task[None]] = set()
+
+    def set_mode(self, mode: str) -> None:
+        self._active_mode = mode
 
     @property
     def tool_names(self) -> list[str]:
@@ -98,7 +111,7 @@ class AssistantToolbox:
         if name == "calculate":
             return f"计算结果是 {safe_calculate(str(args.get('expression', '')))}。"
         if name == "save_note":
-            content = str(args.get("content", "")).strip()
+            content = " ".join(str(args.get("content", "")).split())[:500]
             if not content:
                 return "备忘内容为空，未保存。"
             self._notes_path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,7 +119,7 @@ class AssistantToolbox:
                 fh.write(f"- [{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}] {content}\n")
             return f"已记下：{content}"
         if name == "list_notes":
-            limit = max(1, min(20, int(args.get("limit") or 5)))
+            limit = _to_int(args.get("limit"), 5, 1, 20)
             if not self._notes_path.exists():
                 return "目前还没有任何备忘记录。"
             lines = [ln.strip().lstrip("- ").strip() for ln in self._notes_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
@@ -115,7 +128,7 @@ class AssistantToolbox:
             s = get_resource_snapshot(hw=self._hw_profile, mode=self._active_mode)
             return f"当前运行在 {s['mode']} 模式（{s['tier']} 档），设备 {s['chip']}，总内存 {s['ram_gb']} GB，服务进程占用约 {s['process_rss_mb']} MB。"
         if name == "set_timer":
-            sec = max(1, min(3600, int(args.get("seconds") or 60)))
+            sec = _to_int(args.get("seconds"), 60, 1, 3600)
             label = str(args.get("label") or "倒计时").strip()
             self._schedule_timer(sec, label)
             return f"好的，已设置 {sec // 60} 分钟的{label}提醒。" if sec >= 60 and sec % 60 == 0 else f"好的，已设置 {sec} 秒的{label}提醒。"
