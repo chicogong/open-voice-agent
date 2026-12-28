@@ -101,6 +101,9 @@ class VoiceConfig:
     welcome_message: str = PERSONA_PRESETS["assistant"]["welcome"]
     max_history_turns: int = 16
     asr_finish_timeout_s: float = 2.0
+    svad_veto_wait_ms: int = 200
+    asr_context_timeout_ms: int = 150
+    asr_hotwords: tuple[str, ...] = ()
     llm_temperature: float = 0.4
     llm_max_tokens: int = 220
 

@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 import aiohttp
 
+from .asr import HintProvider, resolve_asr_context_hints
 from .backends import LOCAL_VOICE_PRESETS, build_asr_backend, build_llm_backend, build_tts_backend
 from .config import PERSONA_PRESETS, VOICE_PRESETS, VoiceConfig
 from .hardware import HardwareProfile, detect_hardware, get_process_rss_mb
@@ -35,9 +36,45 @@ _PUNCT_STRIP_RE = re.compile(r"[\s，。！？；：、,.!?;:~～…—\-]+")
 _FILLER_NOISE = frozenset({"嗯", "啊", "哦", "呃", "哎", "呵", "哈", "额", "唔", "唉", "诶", "呀", "um", "uh", "hmm", "hm", "ah", "eh"})
 
 
+SvadChecker = Callable[[str], Awaitable[bool]]
+_FIRST_SENTENCE_SPLIT_RE = re.compile(r"[。！？.!?\n]+")
+_CONTEXT_SKIP_MARKERS = ("未启动", "未连通", "失败", "没听清", "再说一遍", "抱歉", "error")
+
+
 def is_noise_utterance(text: str) -> bool:
     core = _PUNCT_STRIP_RE.sub("", text).lower()
     return not core or core in _FILLER_NOISE
+
+
+def extract_recent_context_sentences(
+    history: list[dict[str, str]],
+    *,
+    max_sentences: int = 3,
+    max_chars: int = 120,
+) -> list[str]:
+    """Extract first sentences of recent valid assistant replies for ASR contextual biasing."""
+    collected: list[str] = []
+    seen: set[str] = set()
+    for msg in reversed(history):
+        if msg.get("role") != "assistant":
+            continue
+        content = (msg.get("content") or "").strip()
+        if not content:
+            continue
+        lower = content.lower()
+        if any(marker in lower for marker in _CONTEXT_SKIP_MARKERS):
+            continue
+        first = _FIRST_SENTENCE_SPLIT_RE.split(content, maxsplit=1)[0].strip()
+        if not first:
+            continue
+        first = first[:max_chars]
+        if first not in seen:
+            seen.add(first)
+            collected.append(first)
+            if len(collected) >= max_sentences:
+                break
+    collected.reverse()
+    return collected
 
 
 def format_user_error(exc: Exception, *, mode: str) -> str:
@@ -67,6 +104,9 @@ class VoiceSession:
         telemetry: SessionTelemetry | None = None,
         hw_profile: HardwareProfile | None = None,
         resolved_mode: str | None = None,
+        svad_checker: SvadChecker | None = None,
+        hotwords_provider: HintProvider | None = None,
+        context_provider: HintProvider | None = None,
     ) -> None:
         self.config, self._send_json, self._send_bytes = config, send_json, send_bytes
         self._hw = hw_profile or detect_hardware()
@@ -86,7 +126,12 @@ class VoiceSession:
         self._turn_id = self._barge_in_streak = 0
         self._active_task: asyncio.Task[None] | None = None
         self._warmup_task: asyncio.Task[None] | None = None
+        self._context_inject_task: asyncio.Task[None] | None = None
+        self._svad_checker = svad_checker
+        self._hotwords_provider = hotwords_provider
+        self._context_provider = context_provider
         self._speech_active = self._welcomed = False
+        self._sent_partial_in_utterance = False
         self._latest_asr_partial = ""
         self._playback_until = 0.0
         self._playback_started_at = 0.0
@@ -121,11 +166,73 @@ class VoiceSession:
 
         self._warmup_task = asyncio.create_task(_run_warm())
 
+    async def _default_hotwords(self) -> list[str]:
+        words = list(self.config.asr_hotwords)
+        if self.config.enable_tools:
+            words.extend(self._toolbox.tool_names)
+        return words
+
+    async def _default_context_sentences(self) -> list[str]:
+        return extract_recent_context_sentences(self._history)
+
+    def _schedule_asr_context_injection(self) -> None:
+        configure = getattr(self._asr, "configure_context", None)
+        if not callable(configure):
+            return
+        if self._context_inject_task is not None and not self._context_inject_task.done():
+            self._context_inject_task.cancel()
+
+        async def _inject() -> None:
+            hw_provider = self._hotwords_provider or self._default_hotwords
+            ctx_provider = self._context_provider or self._default_context_sentences
+            hotwords, context_sentences, errors = await resolve_asr_context_hints(
+                hw_provider,
+                ctx_provider,
+                timeout_ms=self.config.asr_context_timeout_ms,
+            )
+            if hotwords or context_sentences:
+                with contextlib.suppress(Exception):
+                    await configure(hotwords=hotwords, context_sentences=context_sentences)
+            if hotwords or context_sentences or errors:
+                self._telemetry.log_event(
+                    "asr_context_injected",
+                    hotwords_count=len(hotwords),
+                    context_count=len(context_sentences),
+                    degraded=sorted(errors.keys()),
+                )
+
+        self._context_inject_task = asyncio.create_task(_inject())
+
+    async def _emit_clear_transcript(self, *, reason: str, force: bool = False) -> None:
+        should_clear = self._sent_partial_in_utterance or force
+        self._sent_partial_in_utterance = False
+        if not should_clear:
+            return
+        self._telemetry.log_event("asr_noise_cleared", round_id=self._turn_id + 1, reason=reason)
+        await self._send_json(
+            {"type": "transcript", "role": "user", "text": "", "final": True, "clear": True, "reason": reason}
+        )
+
+    async def _check_svad_noise_veto(self, transcript: str) -> tuple[bool, str]:
+        if self._svad_checker is None:
+            return False, "no_checker"
+        timeout_s = max(0.01, self.config.svad_veto_wait_ms / 1000.0)
+        try:
+            vetoed = bool(await asyncio.wait_for(self._svad_checker(transcript), timeout=timeout_s))
+            return (True, "svad_noise_veto") if vetoed else (False, "svad_passed")
+        except TimeoutError:
+            self._telemetry.log_event("svad_veto_timeout", wait_ms=self.config.svad_veto_wait_ms)
+            return False, "svad_timeout_release"
+        except _UPSTREAM_ERRORS as exc:
+            logger.debug("SVAD veto check failed, degrading gracefully: %s", exc)
+            return False, "svad_error_release"
+
     async def start(self) -> None:
         if callable(warmup := getattr(self._tts, "warmup", None)):
             with contextlib.suppress(Exception):
                 await warmup()
         self._schedule_llm_warmup()
+        self._schedule_asr_context_injection()
         await self._send_json({
             "type": "ready", "task_id": self.task_id, "log_path": str(self._telemetry.log_path),
             "mode": self._mode, "tier": self._hw.tier, "chip": self._hw.chip, "ram_gb": self._hw.ram_gb,
@@ -146,6 +253,8 @@ class VoiceSession:
 
     async def _on_asr_partial(self, text: str) -> None:
         self._latest_asr_partial = text.strip()
+        if self._latest_asr_partial:
+            self._sent_partial_in_utterance = True
         self._telemetry.log_event("asr_partial", round_id=self._turn_id + 1, text=text[:120])
         await self._send_json({"type": "transcript", "role": "user", "text": text, "final": False})
 
@@ -328,6 +437,8 @@ class VoiceSession:
 
             if ev.kind == "speech_start":
                 self._speech_active, self._latest_asr_partial = True, ""
+                self._sent_partial_in_utterance = False
+                self._schedule_asr_context_injection()
                 self._telemetry.log_event("vad_speech_start", prob=round(ev.prob, 3))
                 if not self._has_active_turn():
                     await self._set_state("listening")
@@ -346,6 +457,7 @@ class VoiceSession:
                 self._speech_active, self._barge_in_streak, self._latest_asr_partial = False, 0, ""
                 self._telemetry.log_event("vad_speech_abort")
                 await self._asr.reset()
+                await self._emit_clear_transcript(reason="speech_abort")
                 if not self._has_active_turn():
                     await self._set_state("idle")
             elif ev.kind == "speech_end":
@@ -365,9 +477,19 @@ class VoiceSession:
                         await self._set_state("idle")
                     continue
                 if not transcript or is_noise_utterance(transcript):
+                    await self._emit_clear_transcript(
+                        reason="noise_utterance" if transcript else "empty_transcript",
+                    )
                     if not self._has_active_turn():
                         await self._set_state("idle")
                     continue
+                vetoed, veto_reason = await self._check_svad_noise_veto(transcript)
+                if vetoed:
+                    await self._emit_clear_transcript(reason=veto_reason, force=True)
+                    if not self._has_active_turn():
+                        await self._set_state("idle")
+                    continue
+                self._sent_partial_in_utterance = False
                 await self._start_turn(transcript, asr_ms=asr_ms, t_origin=t_end)
 
     async def handle_text(self, text: str) -> None:
@@ -529,7 +651,7 @@ class VoiceSession:
 
     async def close(self) -> None:
         self._closed = True
-        for task in (self._warmup_task, self._active_task):
+        for task in (self._warmup_task, self._context_inject_task, self._active_task):
             if task is not None and not task.done():
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
