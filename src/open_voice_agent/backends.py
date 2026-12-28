@@ -116,7 +116,8 @@ class LocalSherpaAsr:
         with self._lock:
             if self._rec is None or self._stream is None:
                 return self._last
-            self._stream.accept_waveform(16_000, np.zeros(4800, dtype=np.float32))
+            # 0.6s right-context silence tail prevents clipping the final transducer syllable.
+            self._stream.accept_waveform(16_000, np.zeros(9600, dtype=np.float32))
             self._stream.input_finished()
             while self._rec.is_ready(self._stream):
                 self._rec.decode_stream(self._stream)
