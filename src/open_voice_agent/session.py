@@ -85,6 +85,7 @@ class VoiceSession:
         self._state: SessionState = "idle"
         self._turn_id = self._barge_in_streak = 0
         self._active_task: asyncio.Task[None] | None = None
+        self._warmup_task: asyncio.Task[None] | None = None
         self._speech_active = self._welcomed = False
         self._latest_asr_partial = ""
         self._playback_until = 0.0
@@ -108,10 +109,23 @@ class VoiceSession:
     def telemetry(self) -> SessionTelemetry:
         return self._telemetry
 
+    def _schedule_llm_warmup(self) -> None:
+        if not self._mode.startswith("local-") or not callable(getattr(self._llm, "warmup", None)):
+            return
+        if self._warmup_task is not None and not self._warmup_task.done():
+            self._warmup_task.cancel()
+
+        async def _run_warm() -> None:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._llm.warmup()
+
+        self._warmup_task = asyncio.create_task(_run_warm())
+
     async def start(self) -> None:
         if callable(warmup := getattr(self._tts, "warmup", None)):
             with contextlib.suppress(Exception):
                 await warmup()
+        self._schedule_llm_warmup()
         await self._send_json({
             "type": "ready", "task_id": self.task_id, "log_path": str(self._telemetry.log_path),
             "mode": self._mode, "tier": self._hw.tier, "chip": self._hw.chip, "ram_gb": self._hw.ram_gb,
@@ -202,6 +216,7 @@ class VoiceSession:
             if callable(warmup := getattr(self._tts, "warmup", None)):
                 with contextlib.suppress(Exception):
                     await warmup()
+            self._schedule_llm_warmup()
             for old in (old_asr, old_llm, old_tts):
                 with contextlib.suppress(Exception):
                     await old.close()
@@ -514,10 +529,11 @@ class VoiceSession:
 
     async def close(self) -> None:
         self._closed = True
-        if self._active_task is not None and not self._active_task.done():
-            self._active_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._active_task
+        for task in (self._warmup_task, self._active_task):
+            if task is not None and not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
         self._telemetry.log_event("session_end", rss_mb=get_process_rss_mb())
         self._telemetry.close()
         await self._toolbox.close()

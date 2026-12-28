@@ -136,13 +136,22 @@ class LocalSherpaAsr:
             self._stream, self._last = None, ""
 
 
+def default_onnx_threads() -> int:
+    """Pick P-core-friendly ONNX thread count (2..6) to avoid E-core oversubscription."""
+    return min(6, max(2, (os.cpu_count() or 4) // 2))
+
+
 class LocalKokoroTts:
     """Offline 24 kHz multi-lingual TTS using local Sherpa-ONNX Kokoro int8."""
 
-    def __init__(self, model_dir: Path, *, voice: str = "kokoro_zh_f1", speed: float = 1.05, num_threads: int = 4) -> None:
-        self._model_dir, self._voice, self._speed, self._num_threads = model_dir, voice or "kokoro_zh_f1", speed, num_threads
+    def __init__(self, model_dir: Path, *, voice: str = "kokoro_zh_f1", speed: float = 1.05, num_threads: int | None = None) -> None:
+        self._model_dir = model_dir
+        self._voice = voice or "kokoro_zh_f1"
+        self._speed = speed
+        self._num_threads = num_threads if num_threads is not None else default_onnx_threads()
         self.sample_rate = 24_000
         self._engine: Any = None
+        self._warmed = False
         self._lock = threading.Lock()
 
     @property
@@ -176,7 +185,11 @@ class LocalKokoroTts:
 
     def _warmup_sync(self) -> None:
         with self._lock:
-            self._ensure()
+            engine = self._ensure()
+            if not self._warmed:
+                with contextlib.suppress(Exception):
+                    engine.generate("好", sid=KOKORO_VOICE_MAP.get(self._voice, 45), speed=self._speed)
+                self._warmed = True
 
     async def warmup(self) -> None:
         await asyncio.to_thread(self._warmup_sync)
