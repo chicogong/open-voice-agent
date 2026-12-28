@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import aiohttp
 from aiohttp import web
 
-from .backends import build_llm_backend, build_tts_backend, inspect_local_models
+from .backends import build_asr_backend, build_llm_backend, build_tts_backend, inspect_local_models
 from .config import PERSONA_PRESETS, SUPPORTED_MODES, VOICE_PRESETS, VoiceConfig
 from .hardware import (
     HardwareProfile,
@@ -278,9 +278,14 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
             state["warmed"] = True
             return
         tasks: list[asyncio.Task[Any]] = []
+        asr_obj: Any = None
         tts_obj: Any = None
         llm_obj: Any = None
         try:
+            if mode_now == "local-onnx" and state["local_models"].get("x_asr"):
+                asr_obj = build_asr_backend(cfg, mode=mode_now, on_partial=None)
+                if callable(asr_warm := getattr(asr_obj, "warmup", None)):
+                    tasks.append(asyncio.create_task(asr_warm()))
             if mode_now == "local-onnx" and state["local_models"].get("kokoro"):
                 tts_obj = build_tts_backend(cfg, mode=mode_now)
                 if callable(tts_warm := getattr(tts_obj, "warmup", None)):
@@ -296,12 +301,10 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
                 t.cancel()
             raise
         finally:
-            if llm_obj is not None and callable(getattr(llm_obj, "close", None)):
-                with contextlib.suppress(Exception):
-                    await llm_obj.close()
-            if tts_obj is not None and callable(getattr(tts_obj, "close", None)):
-                with contextlib.suppress(Exception):
-                    await tts_obj.close()
+            for obj in (asr_obj, llm_obj, tts_obj):
+                if obj is not None and callable(getattr(obj, "close", None)):
+                    with contextlib.suppress(Exception):
+                        await obj.close()
 
     async def _on_startup(_app: web.Application) -> None:
         state["startup_warmup_task"] = asyncio.create_task(_prewarm_local_stack())

@@ -13,7 +13,7 @@ import pytest
 from aiohttp.test_utils import make_mocked_request
 
 from open_voice_agent import server as srv
-from open_voice_agent.backends import LocalKokoroTts, clear_kokoro_cache
+from open_voice_agent.backends import LocalKokoroTts, LocalSherpaAsr, clear_asr_cache, clear_kokoro_cache
 from open_voice_agent.config import VoiceConfig
 from open_voice_agent.llm import StreamingLlm, clear_llm_warmup_cache
 
@@ -118,6 +118,13 @@ def test_llm_warmup_dedup_and_error_retry() -> None:
 def test_server_on_startup_prewarms_local_stack_and_exposes_health_warmed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     calls: list[str] = []
 
+    class _FakeAsr:
+        async def warmup(self) -> None:
+            calls.append("asr_warmup")
+
+        async def close(self) -> None:
+            calls.append("asr_close")
+
     class _FakeTts:
         async def warmup(self) -> None:
             calls.append("tts_warmup")
@@ -134,6 +141,7 @@ def test_server_on_startup_prewarms_local_stack_and_exposes_health_warmed(monkey
 
     monkeypatch.setattr(srv, "_probe_services_sync", lambda _cfg: {"remote_asr": False, "remote_llm": False, "remote_tts": False, "ollama": True})
     monkeypatch.setattr(srv, "inspect_local_models", lambda _d: {"models_dir": str(tmp_path), "silero_vad": True, "x_asr": True, "kokoro": True})
+    monkeypatch.setattr(srv, "build_asr_backend", lambda _cfg, *, mode, on_partial=None: _FakeAsr())
     monkeypatch.setattr(srv, "build_tts_backend", lambda _cfg, *, mode: _FakeTts())
     monkeypatch.setattr(srv, "build_llm_backend", lambda _cfg, *, mode: _FakeLlm())
 
@@ -152,7 +160,40 @@ def test_server_on_startup_prewarms_local_stack_and_exposes_health_warmed(monkey
         finally:
             await app.cleanup()
 
-        assert "tts_warmup" in calls and "llm_warmup" in calls
-        assert "tts_close" in calls and "llm_close" in calls
+        assert "asr_warmup" in calls and "tts_warmup" in calls and "llm_warmup" in calls
+        assert "asr_close" in calls and "tts_close" in calls and "llm_close" in calls
 
     asyncio.run(_run())
+
+
+def test_sherpa_asr_shares_cached_recognizer_with_isolated_streams(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    clear_asr_cache()
+    created: list[dict[str, Any]] = []
+    streams: list[object] = []
+
+    class _FakeRecognizer:
+        @classmethod
+        def from_transducer(cls, **kw: Any) -> _FakeRecognizer:
+            created.append(kw)
+            return cls()
+
+        def create_stream(self) -> object:
+            s = object()
+            streams.append(s)
+            return s
+
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", types.SimpleNamespace(OnlineRecognizer=_FakeRecognizer))
+
+    async def _run() -> None:
+        a1 = LocalSherpaAsr(tmp_path, num_threads=4)
+        a2 = LocalSherpaAsr(tmp_path, num_threads=4)
+        await a1.warmup()
+        await a2.warmup()
+
+        assert len(created) == 1, "Second LocalSherpaAsr must reuse shared OnlineRecognizer"
+        assert a1._rec is a2._rec
+        assert a1._stream is not a2._stream, "Each session must own an isolated decode stream"
+        assert len(streams) == 2
+
+    asyncio.run(_run())
+    clear_asr_cache()

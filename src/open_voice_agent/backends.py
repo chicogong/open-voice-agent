@@ -70,30 +70,63 @@ async def _run_subproc(cmd: list[str]) -> int:
         raise
 
 
-class LocalSherpaAsr:
-    """Offline streaming transducer ASR using local Sherpa-ONNX x-asr (16 kHz PCM16LE)."""
+def default_onnx_threads() -> int:
+    """Pick P-core-friendly ONNX thread count (2..6) to avoid E-core oversubscription."""
+    return min(6, max(2, (os.cpu_count() or 4) // 2))
 
-    def __init__(self, model_dir: Path, *, on_partial: PartialCallback | None = None, num_threads: int = 4) -> None:
-        self._model_dir, self._on_partial, self._num_threads = model_dir, on_partial, num_threads
+
+_ASR_CACHE_LOCK = threading.Lock()
+_ASR_ENGINE_CACHE: dict[tuple[str, int], Any] = {}
+
+
+def clear_asr_cache() -> None:
+    """Clear process-wide Sherpa-ONNX ASR recognizer cache (primarily for tests)."""
+    with _ASR_CACHE_LOCK:
+        _ASR_ENGINE_CACHE.clear()
+
+
+class LocalSherpaAsr:
+    """Offline streaming transducer ASR using a shared process-wide Sherpa-ONNX x-asr recognizer."""
+
+    def __init__(self, model_dir: Path, *, on_partial: PartialCallback | None = None, num_threads: int | None = None) -> None:
+        self._model_dir = model_dir
+        self._on_partial = on_partial
+        self._num_threads = num_threads if num_threads is not None else default_onnx_threads()
         self._rec: Any = None
         self._stream: Any = None
         self._last = ""
         self._lock = threading.Lock()
 
+    def _cache_key(self) -> tuple[str, int]:
+        return (str(self._model_dir.resolve()), self._num_threads)
+
     def _ensure(self) -> Any:
         if self._rec is None:
-            import sherpa_onnx
+            key = self._cache_key()
+            with _ASR_CACHE_LOCK:
+                rec = _ASR_ENGINE_CACHE.get(key)
+                if rec is None:
+                    import sherpa_onnx
 
-            self._rec = sherpa_onnx.OnlineRecognizer.from_transducer(
-                tokens=str(self._model_dir / "tokens.txt"),
-                encoder=str(self._model_dir / "encoder.int8.onnx"),
-                decoder=str(self._model_dir / "decoder.onnx"),
-                joiner=str(self._model_dir / "joiner.int8.onnx"),
-                num_threads=self._num_threads, sample_rate=16_000, feature_dim=80,
-            )
+                    rec = sherpa_onnx.OnlineRecognizer.from_transducer(
+                        tokens=str(self._model_dir / "tokens.txt"),
+                        encoder=str(self._model_dir / "encoder.int8.onnx"),
+                        decoder=str(self._model_dir / "decoder.onnx"),
+                        joiner=str(self._model_dir / "joiner.int8.onnx"),
+                        num_threads=self._num_threads, sample_rate=16_000, feature_dim=80,
+                    )
+                    _ASR_ENGINE_CACHE[key] = rec
+                self._rec = rec
         if self._stream is None:
             self._stream = self._rec.create_stream()
         return self._rec
+
+    def _warmup_sync(self) -> None:
+        with self._lock:
+            self._ensure()
+
+    async def warmup(self) -> None:
+        await asyncio.to_thread(self._warmup_sync)
 
     def _decode_sync(self, pcm_16k: bytes) -> str:
         with self._lock:
@@ -134,11 +167,6 @@ class LocalSherpaAsr:
     async def close(self) -> None:
         with self._lock:
             self._stream, self._last = None, ""
-
-
-def default_onnx_threads() -> int:
-    """Pick P-core-friendly ONNX thread count (2..6) to avoid E-core oversubscription."""
-    return min(6, max(2, (os.cpu_count() or 4) // 2))
 
 
 _KOKORO_CACHE_LOCK = threading.Lock()
