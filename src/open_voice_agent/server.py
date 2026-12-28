@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import aiohttp
 from aiohttp import web
 
-from .backends import inspect_local_models
+from .backends import build_asr_backend, build_llm_backend, build_tts_backend, inspect_local_models
 from .config import PERSONA_PRESETS, SUPPORTED_MODES, VOICE_PRESETS, VoiceConfig
 from .hardware import (
     HardwareProfile,
@@ -146,6 +146,7 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
             "persona": cfg.persona, "enable_tools": cfg.enable_tools,
             "vad_onnx": bool(cfg.vad_model_path and Path(cfg.vad_model_path).exists()),
             "local_models": state["local_models"], "active_task_id": latest.task_id if latest else "",
+            "warmed": bool(state.get("warmed", False)),
         })
 
     async def handle_hardware(_req: web.Request) -> web.Response:
@@ -270,6 +271,53 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
     ]:
         app.router.add_route(method, path, fn)
     app.router.add_static("/static", WEB_DIR, show_index=False)
+
+    async def _prewarm_local_stack() -> None:
+        mode_now = str(state.get("mode", ""))
+        if not mode_now.startswith("local-"):
+            state["warmed"] = True
+            return
+        tasks: list[asyncio.Task[Any]] = []
+        asr_obj: Any = None
+        tts_obj: Any = None
+        llm_obj: Any = None
+        try:
+            if mode_now == "local-onnx" and state["local_models"].get("x_asr"):
+                asr_obj = build_asr_backend(cfg, mode=mode_now, on_partial=None)
+                if callable(asr_warm := getattr(asr_obj, "warmup", None)):
+                    tasks.append(asyncio.create_task(asr_warm()))
+            if mode_now == "local-onnx" and state["local_models"].get("kokoro"):
+                tts_obj = build_tts_backend(cfg, mode=mode_now)
+                if callable(tts_warm := getattr(tts_obj, "warmup", None)):
+                    tasks.append(asyncio.create_task(tts_warm()))
+            llm_obj = build_llm_backend(cfg, mode=mode_now)
+            if callable(llm_warm := getattr(llm_obj, "warmup", None)):
+                tasks.append(asyncio.create_task(llm_warm()))
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            state["warmed"] = True
+        except asyncio.CancelledError:
+            for t in tasks:
+                t.cancel()
+            raise
+        finally:
+            for obj in (asr_obj, llm_obj, tts_obj):
+                if obj is not None and callable(getattr(obj, "close", None)):
+                    with contextlib.suppress(Exception):
+                        await obj.close()
+
+    async def _on_startup(_app: web.Application) -> None:
+        state["startup_warmup_task"] = asyncio.create_task(_prewarm_local_stack())
+
+    async def _on_cleanup(_app: web.Application) -> None:
+        task: asyncio.Task[Any] | None = state.get("startup_warmup_task")
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    app.on_startup.append(_on_startup)
+    app.on_cleanup.append(_on_cleanup)
     return app
 
 
