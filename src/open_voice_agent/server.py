@@ -125,7 +125,7 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
 
         for sess in list(active_sessions):
             await sess.update_config(
-                voice=cfg.tts_voice, persona=cfg.persona, silence_ms=cfg.silence_ms,
+                mode=state["mode"], voice=cfg.tts_voice, persona=cfg.persona, silence_ms=cfg.silence_ms,
                 vad_threshold=cfg.vad_threshold, barge_in_frames=cfg.barge_in_frames,
                 enable_tools=cfg.enable_tools, system_prompt=cfg.system_prompt, playback_speed=cfg.playback_speed,
             )
@@ -191,7 +191,10 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
         return web.json_response({**plan, "applied": applied})
 
     async def handle_latest_logs(req: web.Request) -> web.Response:
-        limit = int(req.query.get("limit", "60"))
+        try:
+            limit = max(1, min(500, int(req.query.get("limit", "60"))))
+        except ValueError:
+            limit = 60
         latest: VoiceSession | None = state.get("latest_session")
         if latest:
             return web.json_response({**latest.telemetry.get_snapshot(), "events": load_latest_log(log_dir, limit=limit).get("events", [])})

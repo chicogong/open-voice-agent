@@ -15,10 +15,10 @@ from typing import Any, Literal
 
 import aiohttp
 
-from .backends import LOCAL_VOICE_PRESETS, build_asr_backend, build_tts_backend
+from .backends import LOCAL_VOICE_PRESETS, build_asr_backend, build_llm_backend, build_tts_backend
 from .config import PERSONA_PRESETS, VOICE_PRESETS, VoiceConfig
 from .hardware import HardwareProfile, detect_hardware, get_process_rss_mb
-from .llm import LlmChunk, SentenceChunker, StreamingLlm
+from .llm import LlmChunk, SentenceChunker
 from .telemetry import SessionTelemetry
 from .tools import AssistantToolbox
 from .vad import FRAME_MS, SileroVad
@@ -30,7 +30,7 @@ SendJsonFn = Callable[[dict[str, Any]], Awaitable[None]]
 SendBytesFn = Callable[[bytes], Awaitable[None]]
 
 _TERMINAL_PUNCT = frozenset("。！？.!?")
-_CONTINUATION_SUFFIXES = ("，", "、", ",", ";", ":", "就是", "然后", "但是", "因为", "如果", "所以", "那个", "还有", "不过", "而且", " and", " but", " so", " because", " or")
+_CONTINUATION_SUFFIXES = ("，", "、", ",", ";", ":", "就是", "然后", "但是", "因为", "如果", "所以", "那个", "还有", "不过", "而且", "或者", "比方说", "也就是说", "首先", "第一", " and", " but", " so", " because", " or", " well", " like", " wait")
 _PUNCT_STRIP_RE = re.compile(r"[\s，。！？；：、,.!?;:~～…—\-]+")
 _FILLER_NOISE = frozenset({"嗯", "啊", "哦", "呃", "哎", "呵", "哈", "额", "唔", "唉", "诶", "呀", "um", "uh", "hmm", "hm", "ah", "eh"})
 
@@ -64,7 +64,7 @@ class VoiceSession:
 
         self._vad = vad or SileroVad(config.vad_model_path, threshold=config.vad_threshold, silence_ms=config.silence_ms, min_speech_ms=config.min_speech_ms, pre_roll_ms=config.pre_roll_ms)
         self._asr: Any = asr or build_asr_backend(config, mode=self._mode, on_partial=self._on_asr_partial)
-        self._llm: Any = llm or StreamingLlm(config.llm_base_url, config.llm_model, config.llm_api_key, temperature=config.llm_temperature, max_tokens=config.llm_max_tokens)
+        self._llm: Any = llm or build_llm_backend(config, mode=self._mode)
         self._tts: Any = tts or build_tts_backend(config, mode=self._mode)
         self._toolbox = toolbox or AssistantToolbox(hw_profile=self._hw, active_mode=self._mode, on_timer=self._on_timer_fired)
         self._telemetry = telemetry or SessionTelemetry(
@@ -78,6 +78,7 @@ class VoiceSession:
         self._speech_active = self._welcomed = False
         self._latest_asr_partial = ""
         self._playback_until = 0.0
+        self._playback_started_at = 0.0
         self._history: list[dict[str, str]] = []
 
     @property
@@ -165,6 +166,7 @@ class VoiceSession:
     async def update_config(
         self,
         *,
+        mode: str | None = None,
         voice: str | None = None,
         persona: str | None = None,
         silence_ms: int | None = None,
@@ -175,6 +177,17 @@ class VoiceSession:
         playback_speed: float | None = None,
     ) -> None:
         changed: dict[str, Any] = {}
+        if mode is not None and mode != self._mode:
+            await self.interrupt(reason="mode_switch")
+            old_asr, old_llm, old_tts = self._asr, self._llm, self._tts
+            self._mode = mode
+            self._asr = build_asr_backend(self.config, mode=mode, on_partial=self._on_asr_partial)
+            self._llm = build_llm_backend(self.config, mode=mode)
+            self._tts = build_tts_backend(self.config, mode=mode)
+            for old in (old_asr, old_llm, old_tts):
+                with contextlib.suppress(Exception):
+                    await old.close()
+            changed["mode"] = mode
         if voice is not None:
             self.config.tts_voice = voice.strip()
             if callable(setter := getattr(self._tts, "set_voice", None)):
@@ -258,13 +271,17 @@ class VoiceSession:
         return self._has_active_turn() or time.perf_counter() < self._playback_until
 
     def _account_audio(self, pcm_bytes: bytes) -> None:
+        now = time.perf_counter()
+        if now >= self._playback_until:
+            self._playback_started_at = now
         sr = getattr(self._tts, "sample_rate", self.config.tts_sample_rate)
-        self._playback_until = max(self._playback_until, time.perf_counter()) + len(pcm_bytes) / 2.0 / float(sr)
+        self._playback_until = max(self._playback_until, now) + len(pcm_bytes) / 2.0 / float(sr)
 
     async def handle_audio(self, pcm_16k: bytes) -> None:
         silence_override = self._resolve_silence_frames() if self._speech_active else None
         for ev in self._vad.process(pcm_16k, silence_frames_override=silence_override):
-            if self._is_ai_busy():
+            in_grace = (time.perf_counter() - self._playback_started_at) * 1000.0 < self.config.barge_in_grace_ms
+            if self._is_ai_busy() and not in_grace:
                 if ev.kind in {"speech_start", "speech_chunk"} and ev.prob >= self.config.vad_threshold:
                     self._barge_in_streak += 1
                     if self._barge_in_streak >= self.config.barge_in_frames:

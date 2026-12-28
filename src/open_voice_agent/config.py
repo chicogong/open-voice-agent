@@ -80,6 +80,8 @@ class VoiceConfig:
     llm_base_url: str = ""
     llm_model: str = "Qwen/Qwen3-4B-Instruct-2507"
     llm_api_key: str = "local"
+    ollama_base_url: str = ""
+    ollama_model: str = "qwen2.5:7b"
     tts_url: str = ""
     tts_sample_rate: int = 24_000
     tts_voice: str = ""
@@ -93,6 +95,7 @@ class VoiceConfig:
     min_speech_ms: int = 160
     pre_roll_ms: int = 256
     barge_in_frames: int = 2
+    barge_in_grace_ms: int = 250
     persona: str = "assistant"
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     welcome_message: str = PERSONA_PRESETS["assistant"]["welcome"]
@@ -106,6 +109,7 @@ class VoiceConfig:
             self.mode = "auto"
         self.asr_url = self.asr_url or _build_url("ws", "127.0.0.1", 18302, "/ws/asr")
         self.llm_base_url = self.llm_base_url or _build_url("http", "127.0.0.1", 18301, "/v1")
+        self.ollama_base_url = self.ollama_base_url or _build_url("http", "127.0.0.1", 11434, "/v1")
         self.tts_url = self.tts_url or _build_url("ws", "127.0.0.1", 18202, "/v1/audio/stream")
         self.refresh_vad_model()
         self.fast_silence_ms = min(self.fast_silence_ms, self.silence_ms)

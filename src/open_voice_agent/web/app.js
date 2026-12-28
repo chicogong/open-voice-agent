@@ -38,6 +38,7 @@
   let serverState = "idle";
   let playbackSpeed = 1.15;
   let ttsSampleRate = 24000;
+  let activeTurnId = 0;
   let micRms = 0;
   let playRms = 0;
   let smoothAmp = 0.08;
@@ -182,9 +183,17 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     if (Math.abs(this.speed - 1.0) < 0.02) return this._popSrc();
     if (this.wsolaPos >= this.wsolaLen) {
       const hopIn = Math.max(64, Math.round(this.wsolaHalf * this.speed));
-      if (this.avail < this.wsolaWin) return this._popSrc();
-      for (let i = 0; i < this.wsolaWin; i++) this.wsolaBuf[i] = this.ring[(this.rIdx + i) % this.cap];
-      const adv = Math.min(hopIn, this.avail);
+      const search = 48;
+      if (this.avail < this.wsolaWin + search) return this._popSrc();
+      // WSOLA ±48-sample cross-correlation phase alignment for smooth 1.15x-1.35x speech
+      let bestOff = 0, bestCorr = -1e9;
+      for (let off = 0; off <= search; off += 4) {
+        let corr = 0;
+        for (let j = 0; j < 64; j += 2) corr += this.wsolaOut[this.wsolaHalf + j] * this.ring[(this.rIdx + off + j) % this.cap];
+        if (corr > bestCorr) { bestCorr = corr; bestOff = off; }
+      }
+      for (let i = 0; i < this.wsolaWin; i++) this.wsolaBuf[i] = this.ring[(this.rIdx + bestOff + i) % this.cap];
+      const adv = Math.min(hopIn + bestOff, this.avail);
       this.rIdx = (this.rIdx + adv) % this.cap;
       this.avail -= adv;
       for (let i = 0; i < this.wsolaHalf; i++) {
@@ -402,8 +411,12 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
     };
     ws.onmessage = async (ev) => {
       if (ev.data instanceof ArrayBuffer) {
+        if (ev.data.byteLength <= 4) return;
+        const chunkTurnId = new DataView(ev.data).getUint32(0, true);
+        if (chunkTurnId < activeTurnId) return;
+        const pcmBuf = ev.data.slice(4);
         if (!playNode) await ensureAudio().catch(() => {});
-        if (playNode) playNode.port.postMessage({ pcm: ev.data }, [ev.data]);
+        if (playNode) playNode.port.postMessage({ pcm: pcmBuf }, [pcmBuf]);
         return;
       }
       let msg;
@@ -416,7 +429,7 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
     switch (msg.type) {
       case "ready":
       case "session_ready":
-        ttsSampleRate = msg.tts_sample_rate || 24000;
+        ttsSampleRate = msg.sample_rate || msg.tts_sample_rate || 24000;
         playbackSpeed = msg.playback_speed || 1.15;
         if (playNode) {
           playNode.port.postMessage({ cmd: "rate", value: ttsSampleRate });
@@ -475,6 +488,7 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
         activeAiEl = null;
         break;
       case "interrupt":
+        if (typeof msg.turn_id === "number") activeTurnId = Math.max(activeTurnId, msg.turn_id);
         if (playNode) playNode.port.postMessage({ cmd: "flush" });
         activeAiEl = null;
         break;

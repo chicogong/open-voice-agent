@@ -324,8 +324,39 @@ def test_macos_say_tts_live_synthesis() -> None:
 
 
 def test_frontend_ws_event_contract() -> None:
-    """Verify web/app.js handles every core WebSocket event type emitted by session.py."""
+    """Verify web/app.js handles every core WebSocket event type emitted by session.py and strips 4-byte turn_id header."""
     app_js = (Path(__file__).resolve().parents[1] / "src/open_voice_agent/web/app.js").read_text(encoding="utf-8")
     for evt in ("ready", "state", "transcript", "assistant_delta", "assistant_done", "tool_event", "latency", "interrupt", "audio_end", "error"):
         assert f'case "{evt}":' in app_js, f"Missing WS handler for {evt} in app.js"
+    assert "getUint32(0, true)" in app_js
+    assert "ev.data.slice(4)" in app_js
+
+
+def test_local_llm_routing_and_mode_hot_swap(tmp_path: Path) -> None:
+    from open_voice_agent.backends import build_llm_backend
+
+    cfg = VoiceConfig(log_dir=str(tmp_path), mode="remote")
+    remote_llm = build_llm_backend(cfg, mode="remote")
+    local_llm = build_llm_backend(cfg, mode="local-onnx")
+    assert "18301" in remote_llm._endpoint
+    assert "11434" in local_llm._endpoint
+
+    async def _run() -> None:
+        events: list[dict[str, Any]] = []
+
+        async def _send_json(p: dict[str, Any]) -> None:
+            events.append(p)
+
+        async def _send_bytes(_b: bytes) -> None:
+            return None
+
+        sess = VoiceSession(cfg, _send_json, _send_bytes, resolved_mode="remote")
+        assert sess._mode == "remote"
+        await sess.update_config(mode="local-lite")
+        assert sess._mode == "local-lite"
+        assert "11434" in sess._llm._endpoint
+        await sess.close()
+
+    asyncio.run(_run())
+
 

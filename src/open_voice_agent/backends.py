@@ -7,6 +7,7 @@ import contextlib
 import os
 import shutil
 import tempfile
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ import numpy as np
 
 from .asr import StreamingAsr
 from .config import VoiceConfig
+from .llm import StreamingLlm
 from .tts import StreamingTts
 
 PartialCallback = Callable[[str], Awaitable[None]]
@@ -76,6 +78,7 @@ class LocalSherpaAsr:
         self._rec: Any = None
         self._stream: Any = None
         self._last = ""
+        self._lock = threading.Lock()
 
     def _ensure(self) -> Any:
         if self._rec is None:
@@ -93,11 +96,12 @@ class LocalSherpaAsr:
         return self._rec
 
     def _decode_sync(self, pcm_16k: bytes) -> str:
-        rec = self._ensure()
-        self._stream.accept_waveform(16_000, np.frombuffer(pcm_16k, dtype=np.int16).astype(np.float32) / 32768.0)
-        while rec.is_ready(self._stream):
-            rec.decode_stream(self._stream)
-        return str(rec.get_result(self._stream)).strip()
+        with self._lock:
+            rec = self._ensure()
+            self._stream.accept_waveform(16_000, np.frombuffer(pcm_16k, dtype=np.int16).astype(np.float32) / 32768.0)
+            while rec.is_ready(self._stream):
+                rec.decode_stream(self._stream)
+            return str(rec.get_result(self._stream)).strip()
 
     async def send_audio(self, pcm_16k: bytes) -> None:
         if not pcm_16k:
@@ -109,20 +113,22 @@ class LocalSherpaAsr:
                 await self._on_partial(text)
 
     def _finish_sync(self) -> str:
-        if self._rec is None or self._stream is None:
-            return self._last
-        self._stream.accept_waveform(16_000, np.zeros(4800, dtype=np.float32))
-        self._stream.input_finished()
-        while self._rec.is_ready(self._stream):
-            self._rec.decode_stream(self._stream)
-        return str(self._rec.get_result(self._stream)).strip() or self._last
+        with self._lock:
+            if self._rec is None or self._stream is None:
+                return self._last
+            self._stream.accept_waveform(16_000, np.zeros(4800, dtype=np.float32))
+            self._stream.input_finished()
+            while self._rec.is_ready(self._stream):
+                self._rec.decode_stream(self._stream)
+            return str(self._rec.get_result(self._stream)).strip() or self._last
 
     async def finish(self) -> str:
         return await asyncio.to_thread(self._finish_sync)
 
     async def reset(self) -> None:
-        self._last = ""
-        self._stream = self._rec.create_stream() if self._rec is not None else None
+        with self._lock:
+            self._last = ""
+            self._stream = self._rec.create_stream() if self._rec is not None else None
 
     async def close(self) -> None:
         self._stream, self._last = None, ""
@@ -233,6 +239,18 @@ class MacOsSayTts:
 
     async def close(self) -> None:
         return None
+
+
+def build_llm_backend(config: VoiceConfig, *, mode: str) -> StreamingLlm:
+    if mode.startswith("local-"):
+        return StreamingLlm(
+            config.ollama_base_url, config.ollama_model, "ollama",
+            temperature=config.llm_temperature, max_tokens=config.llm_max_tokens,
+        )
+    return StreamingLlm(
+        config.llm_base_url, config.llm_model, config.llm_api_key,
+        temperature=config.llm_temperature, max_tokens=config.llm_max_tokens,
+    )
 
 
 def build_asr_backend(config: VoiceConfig, *, mode: str, on_partial: PartialCallback | None = None) -> StreamingAsr | LocalSherpaAsr:
