@@ -155,6 +155,12 @@ def resolve_auto_mode(
 
 def format_doctor_report(hw: HardwareProfile, *, active_mode: str, ports: dict[str, bool]) -> str:
     st = hw.recommended_stack
+    if ports.get("remote_llm") and ports.get("remote_tts"):
+        hint = "Ready! Run: ova --mode auto"
+    elif active_mode.startswith("local-") and not ports.get("ollama"):
+        hint = "Start Ollama first: ollama serve && ollama pull qwen2.5:7b" if hw.runtimes.get("ollama") else "Install Ollama or configure OVA_LLM_BASE_URL for LLM replies"
+    else:
+        hint = f"Ready! Run: ova --mode {active_mode}"
     return "\n".join([
         "Open Voice Agent — Hardware & Mode Doctor",
         f"  Device     : {hw.chip} ({hw.os_name}/{hw.arch}, {hw.cpu_cores} cores, {hw.ram_gb} GB RAM)",
@@ -163,4 +169,5 @@ def format_doctor_report(hw: HardwareProfile, *, active_mode: str, ports: dict[s
         f"  Stack      : ASR={st['asr']} | LLM={st['llm']} | TTS={st['tts']} ({st['est_local_ram_gb']})",
         "  Runtimes   : " + ", ".join(f"{k}={'yes' if v else 'no'}" for k, v in hw.runtimes.items()),
         "  Ports      : " + ", ".join(f"{k}={'UP' if v else 'down'}" for k, v in ports.items()),
+        f"  Next Step  : {hint}",
     ])

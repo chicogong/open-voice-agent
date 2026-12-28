@@ -40,6 +40,16 @@ def is_noise_utterance(text: str) -> bool:
     return not core or core in _FILLER_NOISE
 
 
+def format_user_error(exc: Exception, *, mode: str) -> str:
+    msg = str(exc)
+    lower = msg.lower()
+    if any(k in lower for k in ("11434", "ollama")) or (mode.startswith("local-") and "cannot connect" in lower):
+        return "本地 Ollama (11434) 未启动：请在终端运行 ollama serve，或在右上角控制台(⌘K)切换模式。"
+    if any(k in lower for k in ("18301", "18202", "18302", "cannot connect", "connection refused")):
+        return "远端推理服务未连通：请检查隧道或网络，或在控制台(⌘K)切换至 local-onnx / local-lite 本地模式。"
+    return msg
+
+
 class VoiceSession:
     """Single-session streaming orchestrator with task/round telemetry, local tools, and instant barge-in."""
 
@@ -490,7 +500,7 @@ class VoiceSession:
             self._telemetry.log_event("error", round_id=tid, stage="turn", message=str(exc))
             self._telemetry.record_round_summary(round_id=tid, user_text=user_text, assistant_text="".join(reply_parts).strip(), asr_ms=asr_ms, llm_ttft_ms=llm_ms, tts_ttfa_ms=tts_ms, e2e_ttfa_ms=total_ms, tools_used=tools_used, mode=self._mode, rss_mb=get_process_rss_mb(), error=str(exc))
             if tid == self._turn_id:
-                await self._send_json({"type": "error", "message": str(exc)})
+                await self._send_json({"type": "error", "message": format_user_error(exc, mode=self._mode)})
         finally:
             if tid == self._turn_id:
                 await self._set_state("listening" if self._speech_active else "idle")
