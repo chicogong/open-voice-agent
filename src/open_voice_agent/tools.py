@@ -31,6 +31,12 @@ _TOOL_SPECS: tuple[tuple[str, str, dict[str, Any], list[str]], ...] = (
 )
 
 
+def format_local_datetime(now: datetime.datetime | None = None) -> str:
+    dt = now if now is not None else datetime.datetime.now().astimezone()
+    wd = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[dt.weekday()]
+    return f"{dt.strftime('%Y年%m月%d日')} {wd} {dt.strftime('%H点%M分')}"
+
+
 def _to_int(val: Any, default: int, lo: int, hi: int) -> int:
     try:
         return max(lo, min(hi, int(val))) if val is not None else default
@@ -105,9 +111,7 @@ class AssistantToolbox:
 
     async def execute(self, name: str, args: dict[str, Any]) -> str:
         if name == "get_current_time":
-            now = datetime.datetime.now().astimezone()
-            wd = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[now.weekday()]
-            return f"现在是 {now.strftime('%Y年%m月%d日')} {wd} {now.strftime('%H点%M分')}。"
+            return f"现在是 {format_local_datetime()}。"
         if name == "calculate":
             return f"计算结果是 {safe_calculate(str(args.get('expression', '')))}。"
         if name == "save_note":
