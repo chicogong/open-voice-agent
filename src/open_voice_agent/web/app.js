@@ -32,6 +32,7 @@
   let reconnectTimer = null;
   let reconnectDelay = 1500;
   let audioCtx = null;
+  let audioInitPromise = null;
   let micStream = null;
   let micNode = null;
   let playNode = null;
@@ -359,24 +360,36 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
 
   // --- Audio Pipeline ---
   async function ensureAudio() {
-    if (audioCtx) {
+    if (audioCtx && playNode) {
       if (audioCtx.state === "suspended") await audioCtx.resume();
       return;
     }
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const blob = new Blob([WORKLET_CODE], { type: "application/javascript" });
-    const url = URL.createObjectURL(blob);
-    await audioCtx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-
-    playNode = new AudioWorkletNode(audioCtx, "pcm-stream-player");
-    playNode.connect(audioCtx.destination);
-    playNode.port.postMessage({ cmd: "rate", value: ttsSampleRate });
-    playNode.port.postMessage({ cmd: "speed", value: playbackSpeed });
-    playNode.port.onmessage = (e) => {
-      if (typeof e.data.rms === "number") playRms = e.data.rms;
-      if (e.data.event === "audio_end" && serverState === "speaking") setState(callActive ? "listening" : "idle");
-    };
+    if (audioInitPromise) return audioInitPromise;
+    audioInitPromise = (async () => {
+      const ctx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      audioCtx = ctx;
+      const blob = new Blob([WORKLET_CODE], { type: "application/javascript" });
+      const url = URL.createObjectURL(blob);
+      try {
+        await ctx.audioWorklet.addModule(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      playNode = new AudioWorkletNode(ctx, "pcm-stream-player");
+      playNode.connect(ctx.destination);
+      playNode.port.postMessage({ cmd: "rate", value: ttsSampleRate });
+      playNode.port.postMessage({ cmd: "speed", value: playbackSpeed });
+      playNode.port.onmessage = (e) => {
+        if (typeof e.data.rms === "number") playRms = e.data.rms;
+        if (e.data.event === "audio_end" && serverState === "speaking") setState(callActive ? "listening" : "idle");
+      };
+      if (ctx.state === "suspended") await ctx.resume();
+    })();
+    try {
+      await audioInitPromise;
+    } finally {
+      audioInitPromise = null;
+    }
   }
 
   async function toggleCall() {
@@ -542,10 +555,10 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
     else showToast("连接尚未就绪");
   }
 
-  async function sendText(text) {
+  function sendText(text) {
     const clean = text.trim();
     if (!clean) return;
-    await ensureAudio().catch(() => {});
+    void ensureAudio().catch(() => {});
     activeAiEl = null;
     sendJson({ type: "text", text: clean });
   }
@@ -656,7 +669,7 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
     else toggleCall();
   });
   el.interruptBtn.addEventListener("click", () => sendJson({ type: "interrupt" }));
-  el.welcomeBtn.addEventListener("click", async () => { await ensureAudio().catch(() => {}); sendJson({ type: "welcome" }); });
+  el.welcomeBtn.addEventListener("click", () => { void ensureAudio().catch(() => {}); sendJson({ type: "welcome" }); });
   el.clearBtn.addEventListener("click", () => {
     sendJson({ type: "clear" });
     if (playNode) playNode.port.postMessage({ cmd: "flush" });
