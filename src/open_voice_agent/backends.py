@@ -141,8 +141,20 @@ def default_onnx_threads() -> int:
     return min(6, max(2, (os.cpu_count() or 4) // 2))
 
 
+_KOKORO_CACHE_LOCK = threading.Lock()
+_KOKORO_ENGINE_CACHE: dict[tuple[str, int], tuple[Any, threading.Lock, int]] = {}
+_KOKORO_WARMED_KEYS: set[tuple[str, int]] = set()
+
+
+def clear_kokoro_cache() -> None:
+    """Clear process-wide Kokoro ONNX engine cache (primarily for tests)."""
+    with _KOKORO_CACHE_LOCK:
+        _KOKORO_ENGINE_CACHE.clear()
+        _KOKORO_WARMED_KEYS.clear()
+
+
 class LocalKokoroTts:
-    """Offline 24 kHz multi-lingual TTS using local Sherpa-ONNX Kokoro int8."""
+    """Offline 24 kHz multi-lingual TTS using a shared process-wide Sherpa-ONNX Kokoro int8 engine."""
 
     def __init__(self, model_dir: Path, *, voice: str = "kokoro_zh_f1", speed: float = 1.05, num_threads: int | None = None) -> None:
         self._model_dir = model_dir
@@ -154,6 +166,9 @@ class LocalKokoroTts:
         self._warmed = False
         self._lock = threading.Lock()
 
+    def _cache_key(self) -> tuple[str, int]:
+        return (str(self._model_dir.resolve()), self._num_threads)
+
     @property
     def voice(self) -> str:
         return self._voice
@@ -163,12 +178,21 @@ class LocalKokoroTts:
         self._voice = v if v in KOKORO_VOICE_MAP else "kokoro_zh_f1"
 
     def _ensure(self) -> Any:
-        if self._engine is None:
+        if self._engine is not None:
+            return self._engine
+        key = self._cache_key()
+        with _KOKORO_CACHE_LOCK:
+            cached = _KOKORO_ENGINE_CACHE.get(key)
+            if cached is not None:
+                self._engine, self._lock, self.sample_rate = cached
+                self._warmed = key in _KOKORO_WARMED_KEYS
+                return self._engine
+
             import sherpa_onnx
 
             m = self._model_dir
             lex = ",".join(str(p) for p in (m / "lexicon-us-en.txt", m / "lexicon-zh.txt") if p.exists())
-            self._engine = sherpa_onnx.OfflineTts(
+            engine = sherpa_onnx.OfflineTts(
                 sherpa_onnx.OfflineTtsConfig(
                     model=sherpa_onnx.OfflineTtsModelConfig(
                         kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(
@@ -180,23 +204,34 @@ class LocalKokoroTts:
                     )
                 )
             )
-            self.sample_rate = int(getattr(self._engine, "sample_rate", 24_000))
-        return self._engine
+            sr = int(getattr(engine, "sample_rate", 24_000))
+            lock = threading.Lock()
+            _KOKORO_ENGINE_CACHE[key] = (engine, lock, sr)
+            self._engine, self._lock, self.sample_rate = engine, lock, sr
+            return self._engine
 
     def _warmup_sync(self) -> None:
+        key = self._cache_key()
+        if self._warmed or key in _KOKORO_WARMED_KEYS:
+            self._ensure()
+            self._warmed = True
+            return
+        engine = self._ensure()
         with self._lock:
-            engine = self._ensure()
-            if not self._warmed:
+            if key not in _KOKORO_WARMED_KEYS:
                 with contextlib.suppress(Exception):
                     engine.generate("好", sid=KOKORO_VOICE_MAP.get(self._voice, 45), speed=self._speed)
-                self._warmed = True
+                with _KOKORO_CACHE_LOCK:
+                    _KOKORO_WARMED_KEYS.add(key)
+            self._warmed = True
 
     async def warmup(self) -> None:
         await asyncio.to_thread(self._warmup_sync)
 
     def _synth_sync(self, text: str) -> bytes:
+        engine = self._ensure()
         with self._lock:
-            audio = self._ensure().generate(text, sid=KOKORO_VOICE_MAP.get(self._voice, 45), speed=self._speed)
+            audio = engine.generate(text, sid=KOKORO_VOICE_MAP.get(self._voice, 45), speed=self._speed)
         return np.clip(np.asarray(audio.samples, dtype=np.float32) * 32767.0, -32768.0, 32767.0).astype(np.int16).tobytes()
 
     async def synthesize_stream(self, task_id: str, text_chunks: AsyncIterator[str]) -> AsyncIterator[bytes]:

@@ -85,6 +85,14 @@ class SentenceChunker:
         return None
 
 
+_WARMED_LLM_KEYS: set[tuple[str, str]] = set()
+
+
+def clear_llm_warmup_cache() -> None:
+    """Clear process-wide LLM warmup deduplication cache (primarily for tests)."""
+    _WARMED_LLM_KEYS.clear()
+
+
 class StreamingLlm:
     """Minimal aiohttp SSE client for any OpenAI-compatible /chat/completions endpoint."""
 
@@ -167,8 +175,11 @@ class StreamingLlm:
                 parsed = {}
             yield LlmChunk(kind="tool_call", tool_id=e["id"] or f"call_{idx}", tool_name=e["name"].strip(), tool_args=parsed)
 
-    async def warmup(self) -> None:
-        """Best-effort 1-token prewarm so local Ollama loads weights before round 1."""
+    async def warmup(self, *, force: bool = False) -> None:
+        """Best-effort 1-token prewarm (deduplicated per endpoint+model) so local Ollama loads weights before round 1."""
+        key = (self._endpoint, self._model)
+        if not force and key in _WARMED_LLM_KEYS:
+            return
         session = await self._ensure_session()
         headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {self._api_key}"} if self._api_key else {})}
         payload: dict[str, Any] = {
@@ -186,6 +197,8 @@ class StreamingLlm:
                 timeout=aiohttp.ClientTimeout(total=15.0, sock_connect=2.0),
             ) as resp:
                 await resp.read()
+                if getattr(resp, "status", 200) < 400:
+                    _WARMED_LLM_KEYS.add(key)
 
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:
