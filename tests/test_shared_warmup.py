@@ -13,7 +13,14 @@ import pytest
 from aiohttp.test_utils import make_mocked_request
 
 from open_voice_agent import server as srv
-from open_voice_agent.backends import LocalKokoroTts, LocalSherpaAsr, clear_asr_cache, clear_kokoro_cache
+from open_voice_agent.backends import (
+    LocalKokoroTts,
+    LocalSherpaAsr,
+    clear_asr_cache,
+    clear_kokoro_cache,
+    pick_ollama_model,
+    resolve_ollama_model,
+)
 from open_voice_agent.config import VoiceConfig
 from open_voice_agent.llm import StreamingLlm, clear_llm_warmup_cache
 
@@ -139,8 +146,13 @@ def test_server_on_startup_prewarms_local_stack_and_exposes_health_warmed(monkey
         async def close(self) -> None:
             calls.append("llm_close")
 
+    async def _fake_resolve(_base: str, _pref: str) -> str:
+        calls.append("resolve_ollama")
+        return "qwen3:4b-instruct"
+
     monkeypatch.setattr(srv, "_probe_services_sync", lambda _cfg: {"remote_asr": False, "remote_llm": False, "remote_tts": False, "ollama": True})
     monkeypatch.setattr(srv, "inspect_local_models", lambda _d: {"models_dir": str(tmp_path), "silero_vad": True, "x_asr": True, "kokoro": True})
+    monkeypatch.setattr(srv, "resolve_ollama_model", _fake_resolve)
     monkeypatch.setattr(srv, "build_asr_backend", lambda _cfg, *, mode, on_partial=None: _FakeAsr())
     monkeypatch.setattr(srv, "build_tts_backend", lambda _cfg, *, mode: _FakeTts())
     monkeypatch.setattr(srv, "build_llm_backend", lambda _cfg, *, mode: _FakeLlm())
@@ -157,6 +169,8 @@ def test_server_on_startup_prewarms_local_stack_and_exposes_health_warmed(monkey
             assert resp.status == 200
             data = json.loads(resp.text or "{}")
             assert data["warmed"] is True
+            assert data["model"] == "qwen3:4b-instruct"
+            assert data["ollama_model"] == "qwen3:4b-instruct"
         finally:
             await app.cleanup()
 
@@ -197,3 +211,73 @@ def test_sherpa_asr_shares_cached_recognizer_with_isolated_streams(monkeypatch: 
 
     asyncio.run(_run())
     clear_asr_cache()
+
+
+def test_pick_ollama_model_preferences_and_fallback() -> None:
+    assert pick_ollama_model("qwen2.5:7b", ["qwen2.5:7b", "qwen3:4b-instruct"]) == "qwen2.5:7b"
+    assert pick_ollama_model("qwen3", ["qwen3:latest", "llama3.2:3b"]) == "qwen3:latest"
+    assert pick_ollama_model("qwen2.5:7b", ["nomic-embed-text:latest", "qwen3:4b-instruct"]) == "qwen3:4b-instruct"
+    assert pick_ollama_model("qwen2.5:7b", ["nomic-embed-text:latest", "mistral:7b"]) == "mistral:7b"
+    assert pick_ollama_model("qwen2.5:7b", []) == "qwen2.5:7b"
+
+
+def test_resolve_ollama_model_parses_tags_and_handles_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    import aiohttp
+
+    seen_urls: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, status: int, payload: dict[str, Any]) -> None:
+            self.status = status
+            self._payload = payload
+
+        async def json(self, *, content_type: Any = None) -> dict[str, Any]:
+            del content_type
+            return self._payload
+
+        async def __aenter__(self) -> _FakeResp:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+    class _FakeSession:
+        def __init__(self, **kw: Any) -> None:
+            del kw
+
+        def get(self, url: str) -> _FakeResp:
+            seen_urls.append(url)
+            return _FakeResp(200, {"models": [{"name": "bge-m3-embed:latest"}, {"name": "qwen3:4b-instruct"}]})
+
+        async def __aenter__(self) -> _FakeSession:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(aiohttp, "ClientSession", _FakeSession)
+
+    async def _run() -> None:
+        base = VoiceConfig().ollama_base_url
+        picked = await resolve_ollama_model(base, "qwen2.5:7b")
+        assert picked == "qwen3:4b-instruct"
+        assert seen_urls and seen_urls[0].endswith("/api/tags") and "/v1/api/tags" not in seen_urls[0]
+
+    asyncio.run(_run())
+
+    class _FailSession:
+        def __init__(self, **kw: Any) -> None:
+            del kw
+
+        def get(self, url: str) -> Any:
+            del url
+            raise OSError("offline")
+
+        async def __aenter__(self) -> _FailSession:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(aiohttp, "ClientSession", _FailSession)
+    assert asyncio.run(resolve_ollama_model(VoiceConfig().ollama_base_url, "qwen2.5:7b")) == "qwen2.5:7b"

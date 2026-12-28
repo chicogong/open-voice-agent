@@ -14,7 +14,13 @@ from urllib.parse import urlparse
 import aiohttp
 from aiohttp import web
 
-from .backends import build_asr_backend, build_llm_backend, build_tts_backend, inspect_local_models
+from .backends import (
+    build_asr_backend,
+    build_llm_backend,
+    build_tts_backend,
+    inspect_local_models,
+    resolve_ollama_model,
+)
 from .config import PERSONA_PRESETS, SUPPORTED_MODES, VOICE_PRESETS, VoiceConfig
 from .hardware import (
     HardwareProfile,
@@ -142,7 +148,9 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
         return web.json_response({
             "status": "ok", "version": "2.0.0", "mode": state["mode"], "requested_mode": cfg.mode,
             "tier": hw.tier, "chip": hw.chip, "ram_gb": hw.ram_gb, "rss_mb": get_process_rss_mb(),
-            "model": cfg.llm_model, "tts_sample_rate": cfg.tts_sample_rate, "tts_voice": cfg.tts_voice,
+            "model": cfg.ollama_model if str(state["mode"]).startswith("local-") else cfg.llm_model,
+            "ollama_model": cfg.ollama_model,
+            "tts_sample_rate": cfg.tts_sample_rate, "tts_voice": cfg.tts_voice,
             "persona": cfg.persona, "enable_tools": cfg.enable_tools,
             "vad_onnx": bool(cfg.vad_model_path and Path(cfg.vad_model_path).exists()),
             "local_models": state["local_models"], "active_task_id": latest.task_id if latest else "",
@@ -245,6 +253,15 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
                         await session.clear_history()
                     elif t == "welcome":
                         await session.handle_welcome()
+                    elif t == "playback_start":
+                        raw_rid = data.get("round_id", data.get("turn_id", session.turn_id))
+                        raw_idx = data.get("text_idx", 0)
+                        raw_ms = data.get("playback_start_ms")
+                        await session.handle_playback_start(
+                            int(raw_rid) if isinstance(raw_rid, (int, float)) else session.turn_id,
+                            text_idx=int(raw_idx) if isinstance(raw_idx, (int, float)) else 0,
+                            client_offset_ms=float(raw_ms) if isinstance(raw_ms, (int, float)) else None,
+                        )
                     elif t == "config":
                         await session.update_config(
                             voice=str(data["voice"]) if "voice" in data else None,
@@ -282,6 +299,8 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
         tts_obj: Any = None
         llm_obj: Any = None
         try:
+            if state["ports"].get("ollama"):
+                cfg.ollama_model = await resolve_ollama_model(cfg.ollama_base_url, cfg.ollama_model)
             if mode_now == "local-onnx" and state["local_models"].get("x_asr"):
                 asr_obj = build_asr_backend(cfg, mode=mode_now, on_partial=None)
                 if callable(asr_warm := getattr(asr_obj, "warmup", None)):

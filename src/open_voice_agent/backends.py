@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 import numpy as np
 
 from .asr import StreamingAsr
@@ -323,6 +324,60 @@ class MacOsSayTts:
 
     async def close(self) -> None:
         return None
+
+
+OLLAMA_MODEL_PREFERENCES: tuple[str, ...] = (
+    "qwen3:4b-instruct",
+    "qwen3:4b",
+    "qwen2.5:7b",
+    "qwen2.5:3b",
+    "qwen3",
+    "qwen2.5",
+    "llama3.2",
+    "llama3.1",
+    "gemma3",
+    "gemma2",
+)
+
+
+def pick_ollama_model(preferred: str, installed: list[str]) -> str:
+    """Select the best available Ollama chat model, falling back when preferred is not pulled."""
+    clean = [m.strip() for m in installed if m and m.strip()]
+    if not clean:
+        return preferred
+    if preferred in clean:
+        return preferred
+    if f"{preferred}:latest" in clean:
+        return f"{preferred}:latest"
+    chat_models = [m for m in clean if not any(tok in m.lower() for tok in ("embed", "rerank"))] or clean
+    for cand in OLLAMA_MODEL_PREFERENCES:
+        if cand in chat_models:
+            return cand
+    for cand in OLLAMA_MODEL_PREFERENCES:
+        for model in chat_models:
+            if model.lower().startswith(cand):
+                return model
+    return chat_models[0]
+
+
+async def resolve_ollama_model(base_url: str, preferred: str, *, timeout_s: float = 1.5) -> str:
+    """Probe Ollama /api/tags and fall back to an installed chat model if preferred is missing."""
+    root = base_url.rstrip("/")
+    if root.endswith("/v1"):
+        root = root[:-3]
+    tags_url = f"{root}/api/tags"
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout_s)) as session, session.get(tags_url) as resp:
+            if resp.status != 200:
+                return preferred
+            data = await resp.json(content_type=None)
+    except (aiohttp.ClientError, OSError, TimeoutError, ValueError):
+        return preferred
+    raw_models = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(raw_models, list):
+        return preferred
+    names = [str(m.get("name", "")).strip() for m in raw_models if isinstance(m, dict) and m.get("name")]
+    return pick_ollama_model(preferred, names)
 
 
 def build_llm_backend(config: VoiceConfig, *, mode: str) -> StreamingLlm:

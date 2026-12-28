@@ -101,8 +101,16 @@ class VoiceConfig:
     welcome_message: str = PERSONA_PRESETS["assistant"]["welcome"]
     max_history_turns: int = 16
     asr_finish_timeout_s: float = 2.0
+    svad_veto_wait_ms: int = 200
+    asr_context_timeout_ms: int = 150
+    asr_hotwords: tuple[str, ...] = ()
     llm_temperature: float = 0.4
     llm_max_tokens: int = 220
+    first_clause_short_cut: bool = True
+    first_clause_min_chars: int = 2
+    first_clause_max_chars: int = 14
+    next_clause_soft_chars: int = 24
+    tts_clause_queue_size: int = 16
 
     def __post_init__(self) -> None:
         if self.mode not in SUPPORTED_MODES:
@@ -115,6 +123,10 @@ class VoiceConfig:
         self.fast_silence_ms = min(self.fast_silence_ms, self.silence_ms)
         self.hold_silence_ms = max(self.hold_silence_ms, self.silence_ms)
         self.playback_speed = max(0.8, min(1.6, float(self.playback_speed)))
+        self.first_clause_min_chars = max(1, int(self.first_clause_min_chars))
+        self.first_clause_max_chars = max(self.first_clause_min_chars, int(self.first_clause_max_chars))
+        self.next_clause_soft_chars = max(4, int(self.next_clause_soft_chars))
+        self.tts_clause_queue_size = max(1, int(self.tts_clause_queue_size))
 
     def refresh_vad_model(self) -> None:
         if not self.vad_model_path or not Path(self.vad_model_path).exists():
@@ -128,6 +140,11 @@ class VoiceConfig:
             "silence_ms": self.silence_ms, "fast_silence_ms": self.fast_silence_ms, "hold_silence_ms": self.hold_silence_ms,
             "vad_threshold": self.vad_threshold, "barge_in_frames": self.barge_in_frames,
             "llm_temperature": self.llm_temperature, "llm_max_tokens": self.llm_max_tokens,
+            "first_clause_short_cut": self.first_clause_short_cut,
+            "first_clause_min_chars": self.first_clause_min_chars,
+            "first_clause_max_chars": self.first_clause_max_chars,
+            "next_clause_soft_chars": self.next_clause_soft_chars,
+            "tts_clause_queue_size": self.tts_clause_queue_size,
         }
 
     def save_user_config(self, path: Path | None = None) -> Path:
@@ -190,4 +207,12 @@ class VoiceConfig:
             persona=persona if persona in PERSONA_PRESETS else "assistant",
             system_prompt=str(_env_or("OVA_SYSTEM_PROMPT", "system_prompt", preset["prompt"])),
             welcome_message=str(_env_or("OVA_WELCOME_MESSAGE", "welcome_message", preset["welcome"])),
+            first_clause_short_cut=(
+                v if isinstance(v := _env_or("OVA_FIRST_CLAUSE_SHORT_CUT", "first_clause_short_cut", True), bool)
+                else str(v).strip().lower() not in {"0", "false", "no", "off"}
+            ),
+            first_clause_min_chars=int(_env_or("OVA_FIRST_CLAUSE_MIN_CHARS", "first_clause_min_chars", 2)),
+            first_clause_max_chars=int(_env_or("OVA_FIRST_CLAUSE_MAX_CHARS", "first_clause_max_chars", 14)),
+            next_clause_soft_chars=int(_env_or("OVA_NEXT_CLAUSE_SOFT_CHARS", "next_clause_soft_chars", 24)),
+            tts_clause_queue_size=int(_env_or("OVA_TTS_CLAUSE_QUEUE_SIZE", "tts_clause_queue_size", 16)),
         )
