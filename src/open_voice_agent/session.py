@@ -20,7 +20,7 @@ from .config import PERSONA_PRESETS, VOICE_PRESETS, VoiceConfig
 from .hardware import HardwareProfile, detect_hardware, get_process_rss_mb
 from .llm import LlmChunk, SentenceChunker
 from .telemetry import SessionTelemetry
-from .tools import AssistantToolbox
+from .tools import AssistantToolbox, format_local_datetime
 from .vad import FRAME_MS, SileroVad
 
 logger = logging.getLogger(__name__)
@@ -383,9 +383,16 @@ class VoiceSession:
             if delta:
                 yield LlmChunk(kind="text", text=delta)
 
+    def _build_system_prompt(self) -> str:
+        return (
+            f"{self.config.system_prompt}\n"
+            f"当前本机实时时间：{format_local_datetime()}。"
+            "当用户询问现在几点、今天日期或星期时，必须严格以此实时时间为准，不得猜测或编造。"
+        )
+
     async def _run_turn(self, tid: int, user_text: str, *, asr_ms: float, t_origin: float) -> None:
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": self.config.system_prompt},
+            {"role": "system", "content": self._build_system_prompt()},
             *self._history[-(self.config.max_history_turns * 2) :],
             {"role": "user", "content": user_text},
         ]

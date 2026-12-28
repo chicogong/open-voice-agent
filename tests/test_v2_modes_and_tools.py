@@ -25,7 +25,7 @@ from open_voice_agent.optimizer import optimize_config
 from open_voice_agent.server import create_app
 from open_voice_agent.session import VoiceSession
 from open_voice_agent.telemetry import SessionTelemetry, list_session_logs, load_latest_log
-from open_voice_agent.tools import AssistantToolbox, safe_calculate
+from open_voice_agent.tools import AssistantToolbox, format_local_datetime, safe_calculate
 
 
 def test_hardware_tier_classification() -> None:
@@ -424,6 +424,71 @@ def test_review_round_100_hardening(tmp_path: Path) -> None:
     gentle = optimize_config("更温柔", config=saved_cfg, hw=hw)
     assert gentle["preset"] == "轻松聊天搭子"
 
+def test_session_injects_live_local_clock_in_system_prompt(tmp_path: Path) -> None:
+    import datetime
 
+    fixed = datetime.datetime(2026, 12, 28, 11, 16, tzinfo=datetime.timezone(datetime.timedelta(hours=8)))
+    assert format_local_datetime(fixed) == "2026年12月28日 周一 11点16分"
 
+    async def _run() -> None:
+        captured_messages: list[list[dict[str, Any]]] = []
 
+        class CaptureLlm:
+            async def stream_chat_with_tools(
+                self,
+                messages: list[dict[str, Any]],
+                *,
+                tools: list[dict[str, Any]] | None = None,
+            ) -> AsyncIterator[LlmChunk]:
+                del tools
+                captured_messages.append(list(messages))
+                yield LlmChunk(kind="text", text="好的。")
+
+            async def close(self) -> None:
+                return None
+
+        class DummyTts:
+            sample_rate = 24_000
+
+            async def synthesize_stream(self, task_id: str, text_chunks: AsyncIterator[str]) -> AsyncIterator[bytes]:
+                del task_id
+                async for _ in text_chunks:
+                    yield b"\x00\x01" * 120
+
+            async def close(self) -> None:
+                return None
+
+        class DummyAsr:
+            async def send_audio(self, pcm: bytes) -> None:
+                del pcm
+
+            async def finish(self) -> str:
+                return ""
+
+            async def reset(self) -> None:
+                return None
+
+            async def close(self) -> None:
+                return None
+
+        cfg = VoiceConfig(log_dir=str(tmp_path), mode="local-lite", enable_tools=False)
+
+        async def _noop_json(_p: dict[str, Any]) -> None:
+            return None
+
+        async def _noop_bytes(_b: bytes) -> None:
+            return None
+
+        sess = VoiceSession(cfg, _noop_json, _noop_bytes, asr=DummyAsr(), llm=CaptureLlm(), tts=DummyTts())
+        await sess.start()
+        await sess.handle_text("现在几点了")
+        await asyncio.sleep(0.1)
+        await sess.close()
+
+        assert captured_messages
+        sys_msg = captured_messages[0][0]
+        assert sys_msg["role"] == "system"
+        assert "当前本机实时时间：" in sys_msg["content"]
+        assert format_local_datetime()[:10] in sys_msg["content"]
+
+    asyncio.run(_run())
