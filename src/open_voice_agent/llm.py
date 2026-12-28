@@ -73,6 +73,8 @@ class SentenceChunker:
             if ch == "." and 0 < i < len(buf) - 1 and buf[i - 1].isdigit() and buf[i + 1].isdigit():
                 continue
             if not self._emitted:
+                if i >= self._first_max:
+                    break
                 if ch in _FIRST_CLAUSE_BREAK and i + 1 >= self._first_min:
                     return i + 1
             elif (ch in _SENTENCE_BREAK and i + 1 >= 4) or (ch in _SOFT_BREAK and i + 1 >= self._next_soft):
