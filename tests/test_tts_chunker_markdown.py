@@ -172,3 +172,22 @@ def test_e2e_voice_session_streaming_chunker_and_backpressure() -> None:
         ]
 
     asyncio.run(_run())
+
+
+def test_streaming_markdown_link_no_url_leak_and_preserves_label() -> None:
+    """Streaming [label](url) in small SSE chunks must keep label and never leak URL fragments."""
+    samples = [
+        ("详情请看[架构文档](https://example.test/docs/v2)了解完整设计。", "架构文档"),
+        ("行内代码 `pip install turnpilot` 和链接 [仓库](https://example.test/repo) 都在这里。", "仓库"),
+    ]
+    for text, expected_label in samples:
+        chunker = SentenceChunker()
+        out: list[str] = []
+        for i in range(0, len(text), 4):
+            out.extend(chunker.feed(text[i : i + 4]))
+        if tail := chunker.flush():
+            out.append(tail)
+        joined = " ".join(out)
+        assert expected_label in joined, f"Missing label {expected_label!r} in {joined!r}"
+        assert "example.test" not in joined, f"URL leaked in {joined!r}"
+        assert "http" not in joined.lower(), f"Scheme leaked in {joined!r}"

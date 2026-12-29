@@ -20,7 +20,8 @@ _ABBREV_WORDS = frozenset({
 })
 _TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+(?:\s*:?-{3,}:?\s*\|?)?\s*$")
 _FENCE_RE = re.compile(r"^\s*(?:`{3,}|~{3,})")
-_UNCLOSED_MD_LINK_RE = re.compile(r"\[[^\]]+\]\([^)]*$")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_UNCLOSED_MD_LINK_RE = re.compile(r"\[[^\]]{1,40}(?:\](?:\([^)]*)?)?$")
 _CLEAN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?:`{3,}|~{3,})[\s\S]*?(?:`{3,}|~{3,})"), ""),
     (re.compile(r"(?m)^\s*\|?(?:\s*:?-{3,}:?\s*\|)+(?:\s*:?-{3,}:?\s*\|?)?\s*$"), ""),
@@ -136,6 +137,13 @@ class SentenceChunker:
                 nl = self._buf.find("\n")
                 if nl == -1:
                     if final:
+                        if _FENCE_RE.match(self._buf):
+                            rest = _FENCE_RE.sub("", self._buf, count=1).strip()
+                            self._buf = rest
+                            self._in_code = False
+                            if rest:
+                                continue
+                            return
                         self._buf = ""
                         self._in_code = False
                     return
@@ -214,6 +222,10 @@ class SentenceChunker:
                     return
                 if _UNCLOSED_MD_LINK_RE.search(self._buf):
                     return
+
+            # Collapse completed Markdown links [label](url) -> label before cutting so URLs never leak
+            if "](" in self._buf:
+                self._buf = _MD_LINK_RE.sub(r"\1", self._buf)
 
             # 6. Standard dual-track clause cutting
             cut = self._find_cut(final=final)
