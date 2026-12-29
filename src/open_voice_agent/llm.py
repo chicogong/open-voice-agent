@@ -22,6 +22,8 @@ _TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+(?:\s*:?-{3,}:?\s*\|?)
 _FENCE_RE = re.compile(r"^\s*(?:`{3,}|~{3,})")
 _UNCLOSED_MD_LINK_RE = re.compile(r"\[[^\]]+\]\([^)]*$")
 _CLEAN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?:`{3,}|~{3,})[\s\S]*?(?:`{3,}|~{3,})"), ""),
+    (re.compile(r"(?m)^\s*\|?(?:\s*:?-{3,}:?\s*\|)+(?:\s*:?-{3,}:?\s*\|?)?\s*$"), ""),
     (re.compile(r"\[([^\]]+)\]\([^)]+\)"), r"\1"),
     (re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE), ""),
     (re.compile(r"（[^）]{1,16}）|\([^)]{1,20}\)|【[^】]{1,16}】|\[[^\]]{1,20}\]"), ""),
@@ -58,9 +60,13 @@ def _is_table_line(line: str) -> bool:
     return stripped.count("|") >= 2 and (stripped.startswith("|") or stripped.endswith("|"))
 
 
+def _is_ascii_alnum(ch: str) -> bool:
+    return ch.isascii() and ch.isalnum()
+
+
 def _is_abbreviation_dot(buf: str, dot_idx: int) -> bool:
     start = dot_idx - 1
-    while start >= 0 and (buf[start].isalpha() or buf[start] == "."):
+    while start >= 0 and ((buf[start].isascii() and buf[start].isalpha()) or buf[start] == "."):
         start -= 1
     token = buf[start + 1 : dot_idx].lower()
     if not token:
@@ -68,7 +74,7 @@ def _is_abbreviation_dot(buf: str, dot_idx: int) -> bool:
     if token in _ABBREV_WORDS:
         return True
     # Single-letter initials like "U.S." or "J."
-    return len(token) == 1 and token.isalpha() and (start < 0 or not buf[start].isalnum())
+    return len(token) == 1 and token.isascii() and token.isalpha() and (start < 0 or not _is_ascii_alnum(buf[start]))
 
 
 class SentenceChunker:
@@ -239,12 +245,12 @@ class SentenceChunker:
         use_first_short = self._first_short_cut and not self._emitted
         for i, ch in enumerate(buf):
             if ch == ".":
-                # Decimal / version lookahead: hold trailing dot after digit until next delta
-                if i > 0 and buf[i - 1].isdigit():
+                # Decimal / version / domain lookahead (3.14, v2.0.1, api.example.test)
+                if i > 0 and _is_ascii_alnum(buf[i - 1]):
                     if i == len(buf) - 1:
-                        if not final:
+                        if not final and buf[i - 1].isdigit():
                             return None
-                    elif buf[i + 1].isdigit():
+                    elif _is_ascii_alnum(buf[i + 1]):
                         continue
                 # Ellipsis lookahead: hold trailing dot after another dot
                 if i > 0 and buf[i - 1] == "." and i == len(buf) - 1 and not final:
@@ -260,11 +266,13 @@ class SentenceChunker:
             elif (ch in _SENTENCE_BREAK and i + 1 >= 4) or (ch in _SOFT_BREAK and i + 1 >= self._next_soft):
                 return i + 1
         if use_first_short and len(buf) >= self._first_max:
-            # Never force-cut right after a trailing digit+dot or unclosed markdown link
-            if not final and buf.endswith(".") and len(buf) >= 2 and buf[-2].isdigit():
-                return None
             sp = buf.rfind(" ", self._first_min, self._first_max + 1)
-            return sp + 1 if sp >= self._first_min else self._first_max
+            if sp >= self._first_min:
+                return sp + 1
+            tail_ch = buf[self._first_max - 1]
+            if not final and (tail_ch.isdigit() or tail_ch == ".") and len(buf) < self._first_max + 12:
+                return None
+            return self._first_max
         return None
 
 
