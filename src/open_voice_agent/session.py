@@ -603,6 +603,7 @@ class VoiceSession:
             chunker = SentenceChunker(
                 first_min_chars=self.config.first_clause_min_chars,
                 first_max_chars=self.config.first_clause_max_chars,
+                first_max_cjk_chars=self.config.local_first_clause_max_cjk_chars if self._mode == "local-onnx" else None,
                 next_soft_chars=self.config.next_clause_soft_chars,
                 first_short_cut=self.config.first_clause_short_cut,
             )

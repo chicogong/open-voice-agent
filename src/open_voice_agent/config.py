@@ -109,6 +109,7 @@ class VoiceConfig:
     first_clause_short_cut: bool = True
     first_clause_min_chars: int = 2
     first_clause_max_chars: int = 14
+    local_first_clause_max_cjk_chars: int = 6
     next_clause_soft_chars: int = 24
     tts_clause_queue_size: int = 16
 
@@ -125,6 +126,7 @@ class VoiceConfig:
         self.playback_speed = max(0.8, min(1.6, float(self.playback_speed)))
         self.first_clause_min_chars = max(1, int(self.first_clause_min_chars))
         self.first_clause_max_chars = max(self.first_clause_min_chars, int(self.first_clause_max_chars))
+        self.local_first_clause_max_cjk_chars = max(3, int(self.local_first_clause_max_cjk_chars))
         self.next_clause_soft_chars = max(4, int(self.next_clause_soft_chars))
         self.tts_clause_queue_size = max(1, int(self.tts_clause_queue_size))
 
@@ -143,6 +145,7 @@ class VoiceConfig:
             "first_clause_short_cut": self.first_clause_short_cut,
             "first_clause_min_chars": self.first_clause_min_chars,
             "first_clause_max_chars": self.first_clause_max_chars,
+            "local_first_clause_max_cjk_chars": self.local_first_clause_max_cjk_chars,
             "next_clause_soft_chars": self.next_clause_soft_chars,
             "tts_clause_queue_size": self.tts_clause_queue_size,
         }
@@ -213,6 +216,7 @@ class VoiceConfig:
             ),
             first_clause_min_chars=int(_env_or("OVA_FIRST_CLAUSE_MIN_CHARS", "first_clause_min_chars", 2)),
             first_clause_max_chars=int(_env_or("OVA_FIRST_CLAUSE_MAX_CHARS", "first_clause_max_chars", 14)),
+            local_first_clause_max_cjk_chars=int(_env_or("OVA_LOCAL_FIRST_CLAUSE_MAX_CJK_CHARS", "local_first_clause_max_cjk_chars", 6)),
             next_clause_soft_chars=int(_env_or("OVA_NEXT_CLAUSE_SOFT_CHARS", "next_clause_soft_chars", 24)),
             tts_clause_queue_size=int(_env_or("OVA_TTS_CLAUSE_QUEUE_SIZE", "tts_clause_queue_size", 16)),
         )

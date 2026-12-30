@@ -65,6 +65,11 @@ def _is_ascii_alnum(ch: str) -> bool:
     return ch.isascii() and ch.isalnum()
 
 
+def _is_cjk_char(ch: str) -> bool:
+    o = ord(ch)
+    return 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF or 0xF900 <= o <= 0xFAFF
+
+
 def _is_abbreviation_dot(buf: str, dot_idx: int) -> bool:
     start = dot_idx - 1
     while start >= 0 and ((buf[start].isascii() and buf[start].isalpha()) or buf[start] == "."):
@@ -95,6 +100,7 @@ class SentenceChunker:
         *,
         first_min_chars: int = 2,
         first_max_chars: int = 14,
+        first_max_cjk_chars: int | None = None,
         next_soft_chars: int = 24,
         first_short_cut: bool = True,
         table_placeholder: str = "可以在对话中查看表格内容。",
@@ -102,6 +108,7 @@ class SentenceChunker:
     ) -> None:
         self._first_min = max(1, first_min_chars)
         self._first_max = max(self._first_min, first_max_chars)
+        self._first_max_cjk = max(self._first_min, int(first_max_cjk_chars)) if first_max_cjk_chars is not None else None
         self._next_soft = max(4, next_soft_chars)
         self._first_short_cut = bool(first_short_cut)
         self._table_placeholder = table_placeholder
@@ -255,7 +262,10 @@ class SentenceChunker:
     def _find_cut(self, *, final: bool = False) -> int | None:
         buf = self._buf
         use_first_short = self._first_short_cut and not self._emitted
+        cjk_count = 0
         for i, ch in enumerate(buf):
+            if _is_cjk_char(ch):
+                cjk_count += 1
             if ch == ".":
                 # Decimal / version / domain lookahead (3.14, v2.0.1, api.example.test)
                 if i > 0 and _is_ascii_alnum(buf[i - 1]):
@@ -274,6 +284,13 @@ class SentenceChunker:
                 if i >= self._first_max:
                     break
                 if ch in _FIRST_CLAUSE_BREAK and i + 1 >= self._first_min:
+                    return i + 1
+                if self._first_max_cjk is not None and cjk_count >= self._first_max_cjk:
+                    # Prefer immediate following punctuation if already buffered, else cut cleanly at CJK boundary
+                    if i + 1 < len(buf) and buf[i + 1] in _FIRST_CLAUSE_BREAK:
+                        return i + 2
+                    if not final and (ch.isdigit() or ch == "."):
+                        return None
                     return i + 1
             elif (ch in _SENTENCE_BREAK and i + 1 >= 4) or (ch in _SOFT_BREAK and i + 1 >= self._next_soft):
                 return i + 1
