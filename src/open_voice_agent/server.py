@@ -143,12 +143,16 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
     async def handle_index(_req: web.Request) -> web.FileResponse:
         return web.FileResponse(WEB_DIR / "index.html")
 
+    async def handle_favicon(_req: web.Request) -> web.Response:
+        svg = '<svg xmlns="http' + '://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" fill="#38bdf8"/><circle cx="16" cy="16" r="6" fill="#0f172a"/></svg>'
+        return web.Response(text=svg, content_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
     async def handle_health(_req: web.Request) -> web.Response:
         latest: VoiceSession | None = state.get("latest_session")
         return web.json_response({
             "status": "ok", "version": "2.0.0", "mode": state["mode"], "requested_mode": cfg.mode,
             "tier": hw.tier, "chip": hw.chip, "ram_gb": hw.ram_gb, "rss_mb": get_process_rss_mb(),
-            "model": cfg.ollama_model if str(state["mode"]).startswith("local-") else cfg.llm_model,
+            "model": cfg.active_model(state["mode"]),
             "ollama_model": cfg.ollama_model,
             "tts_sample_rate": cfg.tts_sample_rate, "tts_voice": cfg.tts_voice,
             "persona": cfg.persona, "enable_tools": cfg.enable_tools,
@@ -280,7 +284,7 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
         return ws
 
     for method, path, fn in [
-        ("GET", "/", handle_index), ("GET", "/health", handle_health),
+        ("GET", "/", handle_index), ("GET", "/favicon.ico", handle_favicon), ("GET", "/health", handle_health),
         ("GET", "/api/hardware", handle_hardware), ("GET", "/api/config", handle_get_config),
         ("POST", "/api/config", handle_post_config), ("POST", "/api/ai-optimize", handle_ai_optimize),
         ("GET", "/api/logs/latest", handle_latest_logs), ("GET", "/api/logs", handle_list_logs),
@@ -300,7 +304,10 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
         llm_obj: Any = None
         try:
             if state["ports"].get("ollama"):
-                cfg.ollama_model = await resolve_ollama_model(cfg.ollama_base_url, cfg.ollama_model)
+                resolved_om = await resolve_ollama_model(cfg.ollama_base_url, cfg.ollama_model)
+                if cfg.ollama_model_explicit and resolved_om != cfg.ollama_model:
+                    print(f"[Open Voice Agent v2] Warning: requested local model '{cfg.ollama_model}' not found in Ollama; falling back to '{resolved_om}'")
+                cfg.ollama_model = resolved_om
             if mode_now == "local-onnx" and state["local_models"].get("x_asr"):
                 asr_obj = build_asr_backend(cfg, mode=mode_now, on_partial=None)
                 if callable(asr_warm := getattr(asr_obj, "warmup", None)):
@@ -359,6 +366,8 @@ def main(argv: list[str] | None = None) -> None:
             setattr(cfg, attr, val)
     if args.model:
         cfg.llm_model = args.model
+        cfg.ollama_model = args.model
+        cfg.ollama_model_explicit = True
     if args.no_tools:
         cfg.enable_tools = False
     cfg.refresh_vad_model()

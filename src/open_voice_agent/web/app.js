@@ -102,6 +102,8 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.rIdx = 0; this.wIdx = 0; this.avail = 0;
     this.started = false;
     this.playing = false;
+    this.currentTurnId = 0;
+    this.reportedTurnId = -1;
     this.drainWait = 0;
     this.dcX = 0; this.dcY = 0;
     this.agcGain = 1.0;
@@ -126,6 +128,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     if (d.cmd === "flush" || d.type === "clear") {
       this.rIdx = this.wIdx = this.avail = 0;
       this.started = this.playing = false;
+      this.currentTurnId = 0;
       this.drainWait = 0; this.wsolaPos = 480; this.wsolaLen = 0;
       this.wsolaOut.fill(0); this.dcX = 0; this.dcY = 0;
       this.silRun = 0; this.lastS = 0; this.resPhase = 0;
@@ -137,6 +140,7 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
       if (d.sampleRate) this.srcRate = Number(d.sampleRate);
       this._pushFloat(d.samples);
     } else if (d.pcm) {
+      if (typeof d.turnId === "number" && d.turnId > 0) this.currentTurnId = d.turnId;
       this._pushPcm(new Int16Array(d.pcm));
     }
   }
@@ -167,6 +171,10 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.drainWait = 0;
     if (!this.started && this.avail >= Math.floor(this.srcRate * 0.06)) {
       this.started = true; this.playing = true; this.fadeIn = 240;
+      if (this.currentTurnId > 0 && this.currentTurnId !== this.reportedTurnId) {
+        this.reportedTurnId = this.currentTurnId;
+        this.port.postMessage({ event: "playback_start", turnId: this.currentTurnId });
+      }
     }
   }
   _pushFloat(f32) {
@@ -381,6 +389,9 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
       playNode.port.postMessage({ cmd: "speed", value: playbackSpeed });
       playNode.port.onmessage = (e) => {
         if (typeof e.data.rms === "number") playRms = e.data.rms;
+        if (e.data.event === "playback_start" && typeof e.data.turnId === "number") {
+          sendJson({ type: "playback_start", round_id: e.data.turnId, text_idx: 0 });
+        }
         if (e.data.event === "audio_end" && serverState === "speaking") setState(callActive ? "listening" : "idle");
       };
       if (ctx.state === "suspended") await ctx.resume();
@@ -457,7 +468,7 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
         if (chunkTurnId < activeTurnId) return;
         const pcmBuf = ev.data.slice(4);
         if (!playNode) await ensureAudio().catch(() => {});
-        if (playNode) playNode.port.postMessage({ pcm: pcmBuf }, [pcmBuf]);
+        if (playNode) playNode.port.postMessage({ pcm: pcmBuf, turnId: chunkTurnId }, [pcmBuf]);
         return;
       }
       let msg;
@@ -488,6 +499,8 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
           if (!draftUserEl) draftUserEl = addMessage("user", msg.text || "", { draft: true });
           else setMsgText(draftUserEl, msg.text || "");
           scrollChat();
+        } else if (msg.clear) {
+          if (draftUserEl) { draftUserEl.remove(); draftUserEl = null; }
         } else {
           if (draftUserEl) { setMsgText(draftUserEl, msg.text || ""); draftUserEl.classList.remove("draft"); draftUserEl = null; }
           else if (msg.text) addMessage("user", msg.text);
@@ -522,7 +535,12 @@ registerProcessor("pcm-stream-player", PcmStreamPlayer);
         if (activeAiEl && !activeAiEl.querySelector(".msg-meta")) {
           const meta = document.createElement("div");
           meta.className = "msg-meta";
-          meta.textContent = `首包 ${Math.round(fa || 0)}ms · LLM ${Math.round(msg.llm_ms || 0)}ms · 总计 ${Math.round(msg.total_ms || 0)}ms`;
+          const parts = [];
+          if (msg.asr_ms > 0) parts.push(`ASR ${Math.round(msg.asr_ms)}ms`);
+          parts.push(`首句 ${Math.round(msg.first_sentence_ms ?? msg.llm_ms ?? 0)}ms`);
+          parts.push(`TTS ${Math.round(msg.tts_ms || 0)}ms`);
+          parts.push(`端到端 ${Math.round(msg.total_ms || 0)}ms`);
+          meta.textContent = parts.join(" · ");
           activeAiEl.appendChild(meta);
         }
         break;
