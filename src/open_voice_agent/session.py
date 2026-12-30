@@ -243,7 +243,7 @@ class VoiceSession:
             "silence_ms": self.config.silence_ms, "vad_threshold": self.config.vad_threshold,
             "barge_in_frames": self.config.barge_in_frames, "playback_speed": self.config.playback_speed,
             "enable_tools": self.config.enable_tools, "tools": self._toolbox.tool_names if self.config.enable_tools else [],
-            "voices": LOCAL_VOICE_PRESETS if self._mode == "local-onnx" else VOICE_PRESETS,
+            "voices": LOCAL_VOICE_PRESETS if self._mode in {"local-onnx", "local-mlx"} else VOICE_PRESETS,
             "personas": [{"id": pid, "label": info["label"]} for pid, info in PERSONA_PRESETS.items()],
         })
         await self._set_state("idle")

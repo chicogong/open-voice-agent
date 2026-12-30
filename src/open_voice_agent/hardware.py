@@ -139,6 +139,21 @@ def get_resource_snapshot(*, hw: HardwareProfile | None = None, mode: str = "rem
     return {"mode": mode, "tier": p.tier, "chip": p.chip, "ram_gb": p.ram_gb, "cpu_cores": p.cpu_cores, "process_rss_mb": get_process_rss_mb()}
 
 
+def resolve_profile_mode(profile: str, hw: HardwareProfile, *, local_onnx_ready: bool = False) -> str:
+    """Resolve a CLI/config profile (e.g. `local`) to a concrete runtime mode without remote fallback."""
+    norm = profile.strip().lower()
+    if norm in {"local-mlx", "local-onnx", "local-lite", "remote", "auto"}:
+        return norm
+    if norm == "local":
+        is_as = hw.os_name == "Darwin" and hw.arch in {"arm64", "aarch64"}
+        if is_as and hw.runtimes.get("mlx_audio") and hw.tier in {"standard", "pro"}:
+            return "local-mlx"
+        if local_onnx_ready and hw.tier in {"standard", "pro"}:
+            return "local-onnx"
+        return "local-lite"
+    return "auto"
+
+
 def resolve_auto_mode(
     requested: str, hw: HardwareProfile, *, remote_llm_up: bool, remote_tts_up: bool, ollama_up: bool, local_onnx_ready: bool = False
 ) -> str:
@@ -153,14 +168,16 @@ def resolve_auto_mode(
     return "local-lite" if (ollama_up or hw.runtimes.get("macos_say")) else "remote"
 
 
-def format_doctor_report(hw: HardwareProfile, *, active_mode: str, ports: dict[str, bool]) -> str:
+def format_doctor_report(
+    hw: HardwareProfile, *, active_mode: str, ports: dict[str, bool], ollama_model: str = "qwen3:4b-instruct"
+) -> str:
     st = hw.recommended_stack
     if ports.get("remote_llm") and ports.get("remote_tts"):
-        hint = "Ready! Run: ova --mode auto"
+        hint = "Ready! Run: ova --mode auto (or ova --profile local for pure offline)"
     elif active_mode.startswith("local-") and not ports.get("ollama"):
-        hint = "Start Ollama first: ollama serve && ollama pull qwen2.5:7b" if hw.runtimes.get("ollama") else "Install Ollama or configure OVA_LLM_BASE_URL for LLM replies"
+        hint = f"Start Ollama first: ollama serve && ollama pull {ollama_model}" if hw.runtimes.get("ollama") else "Install Ollama or configure OVA_LLM_BASE_URL for LLM replies"
     else:
-        hint = f"Ready! Run: ova --mode {active_mode}"
+        hint = f"Ready! Run: ova --profile local (active mode={active_mode})"
     return "\n".join([
         "Open Voice Agent — Hardware & Mode Doctor",
         f"  Device     : {hw.chip} ({hw.os_name}/{hw.arch}, {hw.cpu_cores} cores, {hw.ram_gb} GB RAM)",

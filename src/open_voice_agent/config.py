@@ -44,6 +44,8 @@ VOICE_PRESETS: list[dict[str, str]] = [
 ]
 
 SUPPORTED_MODES: tuple[str, ...] = ("auto", "remote", "local-onnx", "local-lite", "local-mlx", "hybrid")
+SUPPORTED_PROFILES: tuple[str, ...] = ("auto", "local", "local-mlx", "local-onnx", "local-lite", "remote")
+DEFAULT_LOCAL_OLLAMA_MODEL = "qwen3:4b-instruct"
 
 
 def default_user_config_path() -> Path:
@@ -73,6 +75,7 @@ class VoiceConfig:
     host: str = "127.0.0.1"
     port: int = 8766
     mode: str = "auto"
+    profile: str = ""
     enable_tools: bool = True
     models_dir: str = ""
     log_dir: str = ""
@@ -117,6 +120,9 @@ class VoiceConfig:
     tts_clause_queue_size: int = 16
 
     def __post_init__(self) -> None:
+        self.profile = self.profile.strip().lower()
+        if self.profile and self.profile not in SUPPORTED_PROFILES:
+            self.profile = ""
         if self.mode not in SUPPORTED_MODES:
             self.mode = "auto"
         self.asr_url = self.asr_url or _build_url("ws", "127.0.0.1", 18302, "/ws/asr")
@@ -138,7 +144,7 @@ class VoiceConfig:
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
-            "mode": self.mode, "enable_tools": self.enable_tools, "llm_model": self.llm_model,
+            "mode": self.mode, "profile": self.profile, "enable_tools": self.enable_tools, "llm_model": self.llm_model,
             "tts_voice": self.tts_voice, "tts_sample_rate": self.tts_sample_rate, "playback_speed": self.playback_speed,
             "mlx_tts_model": self.mlx_tts_model,
             "persona": self.persona, "system_prompt": self.system_prompt, "welcome_message": self.welcome_message,
@@ -186,10 +192,14 @@ class VoiceConfig:
         sil = int(_env_or("OVA_SILENCE_MS", "silence_ms", 320))
         enable_raw = _env_or("OVA_ENABLE_TOOLS", "enable_tools", True)
         enable_tools = enable_raw if isinstance(enable_raw, bool) else str(enable_raw).strip().lower() not in {"0", "false", "no", "off"}
+        profile_raw = str(_env_or("OVA_PROFILE", "profile", "")).strip().lower()
+        mode_env = os.getenv("OVA_MODE")
+        raw_mode = mode_env if mode_env else ("auto" if os.getenv("OVA_PROFILE") else _env_or("OVA_MODE", "mode", "auto"))
         return cls(
             host=os.getenv("OVA_HOST") or "127.0.0.1",
             port=int(os.getenv("OVA_PORT") or "8766"),
-            mode=str(_env_or("OVA_MODE", "mode", "auto")).strip().lower(),
+            mode=str(raw_mode).strip().lower(),
+            profile=profile_raw if profile_raw in SUPPORTED_PROFILES else "",
             enable_tools=enable_tools,
             models_dir=os.getenv("OVA_MODELS_DIR") or "",
             log_dir=os.getenv("OVA_LOG_DIR") or "",
