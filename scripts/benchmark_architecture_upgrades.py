@@ -126,7 +126,7 @@ def run_chunker_benchmark() -> dict[str, Any]:
     base_leaks = new_leaks = 0
     for text in md_cases:
         b = BaselineSentenceChunker()
-        b_out: list[str] = []
+        b_out = []
         for i in range(0, len(text), 4):
             b_out.extend(b.feed(text[i : i + 4]))
         b_out.extend(b.flush())
@@ -134,7 +134,7 @@ def run_chunker_benchmark() -> dict[str, Any]:
             base_leaks += 1
 
         n = SentenceChunker()
-        n_out: list[str] = []
+        n_out = []
         for i in range(0, len(text), 4):
             n_out.extend(n.feed(text[i : i + 4]))
         if tail := n.flush():
@@ -320,7 +320,7 @@ async def run_runtime_benchmark() -> dict[str, Any]:
         rounds = snap.get("rounds", [])
         if rounds:
             round_id = int(rounds[-1]["round_id"])
-            await sess_ok.handle_playback_start(round_id=round_id, text_idx=0, playback_start_ms=12.5)
+            await sess_ok.handle_playback_start(round_id=round_id, text_idx=0, client_offset_ms=12.5)
         snap_after = telemetry.get_snapshot()
         latest_round = snap_after["rounds"][-1] if snap_after.get("rounds") else {}
         textidx_stages_covered = sum(1 for k in stage_keys if latest_round.get(k) is not None)
