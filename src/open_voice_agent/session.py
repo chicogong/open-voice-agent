@@ -119,7 +119,7 @@ class VoiceSession:
         self._toolbox = toolbox or AssistantToolbox(hw_profile=self._hw, active_mode=self._mode, on_timer=self._on_timer_fired)
         self._telemetry = telemetry or SessionTelemetry(
             log_dir=Path(config.log_dir).expanduser() if config.log_dir else None,
-            meta={"mode": self._mode, "tier": self._hw.tier, "chip": self._hw.chip, "ram_gb": self._hw.ram_gb, "model": config.llm_model, "persona": config.persona, "voice": config.tts_voice, "rss_mb": get_process_rss_mb()},
+            meta={"mode": self._mode, "tier": self._hw.tier, "chip": self._hw.chip, "ram_gb": self._hw.ram_gb, "model": config.active_model(self._mode), "persona": config.persona, "voice": config.tts_voice, "rss_mb": get_process_rss_mb()},
         )
 
         self._state: SessionState = "idle"
@@ -239,7 +239,7 @@ class VoiceSession:
             "type": "ready", "task_id": self.task_id, "log_path": str(self._telemetry.log_path),
             "mode": self._mode, "tier": self._hw.tier, "chip": self._hw.chip, "ram_gb": self._hw.ram_gb,
             "rss_mb": get_process_rss_mb(), "sample_rate": getattr(self._tts, "sample_rate", self.config.tts_sample_rate),
-            "model": self.config.llm_model, "voice": self.config.tts_voice, "persona": self.config.persona,
+            "model": self.config.active_model(self._mode), "voice": self.config.tts_voice, "persona": self.config.persona,
             "silence_ms": self.config.silence_ms, "vad_threshold": self.config.vad_threshold,
             "barge_in_frames": self.config.barge_in_frames, "playback_speed": self.config.playback_speed,
             "enable_tools": self.config.enable_tools, "tools": self._toolbox.tool_names if self.config.enable_tools else [],
@@ -281,7 +281,8 @@ class VoiceSession:
 
     async def interrupt(self, *, reason: str = "manual_or_barge_in") -> None:
         interrupted_round, was_busy = self._turn_id, self._is_ai_busy()
-        self._turn_id += 1
+        if was_busy:
+            self._turn_id += 1
         self._playback_until = 0.0
         self._playback_started_at = 0.0
         task, self._active_task = self._active_task, None
@@ -338,7 +339,8 @@ class VoiceSession:
                 setter(self.config.tts_voice)
             changed["voice"] = self.config.tts_voice
         if persona is not None and persona in PERSONA_PRESETS and persona != self.config.persona:
-            await self.interrupt(reason="persona_switch")
+            if self._is_ai_busy():
+                await self.interrupt(reason="persona_switch")
             preset = PERSONA_PRESETS[persona]
             self.config.persona, self.config.system_prompt, self.config.welcome_message = persona, preset["prompt"], preset["welcome"]
             self._history.clear()
@@ -367,7 +369,7 @@ class VoiceSession:
         if changed:
             self._telemetry.log_event("config_change", **changed)
         await self._send_json({
-            "type": "config_updated", "task_id": self.task_id, "mode": self._mode,
+            "type": "config_updated", "task_id": self.task_id, "mode": self._mode, "model": self.config.active_model(self._mode),
             "sample_rate": getattr(self._tts, "sample_rate", self.config.tts_sample_rate),
             "voice": self.config.tts_voice, "persona": self.config.persona,
             "silence_ms": self.config.silence_ms, "vad_threshold": self.config.vad_threshold,
@@ -603,6 +605,7 @@ class VoiceSession:
             chunker = SentenceChunker(
                 first_min_chars=self.config.first_clause_min_chars,
                 first_max_chars=self.config.first_clause_max_chars,
+                first_max_cjk_chars=self.config.local_first_clause_max_cjk_chars if self._mode == "local-onnx" else None,
                 next_soft_chars=self.config.next_clause_soft_chars,
                 first_short_cut=self.config.first_clause_short_cut,
             )
@@ -771,14 +774,28 @@ class VoiceSession:
             producer.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await producer
-            self._telemetry.record_round_summary(round_id=tid, user_text=user_text, assistant_text="".join(reply_parts).strip(), asr_ms=asr_ms, llm_ttft_ms=llm_ms, tts_ttfa_ms=tts_ms, e2e_ttfa_ms=total_ms, interrupted=True, tools_used=tools_used, mode=self._mode, rss_mb=get_process_rss_mb())
+            self._telemetry.record_round_summary(
+                round_id=tid, user_text=user_text, assistant_text="".join(reply_parts).strip(),
+                asr_ms=asr_ms, llm_ttft_ms=llm_ms, tts_ttfa_ms=tts_ms, e2e_ttfa_ms=total_ms,
+                interrupted=True, tools_used=tools_used, mode=self._mode, rss_mb=get_process_rss_mb(),
+                first_sentence_ms=first_sentence_ms, tn_first_ms=tn_first_ms,
+                first_audio_ms=first_audio_ms, playback_start_ms=self._round_playback_ms.get(tid),
+                sentence_count=sentence_count,
+            )
             raise
         except _UPSTREAM_ERRORS as exc:
             producer.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await producer
             self._telemetry.log_event("error", round_id=tid, stage="turn", message=str(exc))
-            self._telemetry.record_round_summary(round_id=tid, user_text=user_text, assistant_text="".join(reply_parts).strip(), asr_ms=asr_ms, llm_ttft_ms=llm_ms, tts_ttfa_ms=tts_ms, e2e_ttfa_ms=total_ms, tools_used=tools_used, mode=self._mode, rss_mb=get_process_rss_mb(), error=str(exc))
+            self._telemetry.record_round_summary(
+                round_id=tid, user_text=user_text, assistant_text="".join(reply_parts).strip(),
+                asr_ms=asr_ms, llm_ttft_ms=llm_ms, tts_ttfa_ms=tts_ms, e2e_ttfa_ms=total_ms,
+                tools_used=tools_used, mode=self._mode, rss_mb=get_process_rss_mb(), error=str(exc),
+                first_sentence_ms=first_sentence_ms, tn_first_ms=tn_first_ms,
+                first_audio_ms=first_audio_ms, playback_start_ms=self._round_playback_ms.get(tid),
+                sentence_count=sentence_count,
+            )
             if tid == self._turn_id:
                 await self._send_json({"type": "error", "message": format_user_error(exc, mode=self._mode)})
         finally:

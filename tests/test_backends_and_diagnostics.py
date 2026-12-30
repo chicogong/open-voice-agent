@@ -122,7 +122,7 @@ def test_local_kokoro_tts_voice_warmup_and_chunking(tmp_path: Path) -> None:
         chunks = [c async for c in tts.synthesize_stream("t1", _clauses())]
         assert len(chunks) == 2  # 3000 samples * 2 bytes = 6000 bytes -> 4800 + 1200
         assert sum(len(c) for c in chunks) == 6000
-        assert [c[0] for c in eng.calls] == ["好", "你好世界"]
+        assert [c[0] for c in eng.calls] == ["你好，我在。", "你好世界"]
         await tts.close()
 
     asyncio.run(_run())
@@ -229,7 +229,7 @@ def test_kokoro_warmup_runs_one_shot_synthesis_and_llm_background_warmup(tmp_pat
     async def _run() -> None:
         await tts.warmup()
         await tts.warmup()
-        assert generated == ["好"]
+        assert generated == ["你好，我在。"]
 
         async def _noop_json(_p: dict[str, Any]) -> None:
             return None
