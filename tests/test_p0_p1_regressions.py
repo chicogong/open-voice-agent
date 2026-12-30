@@ -137,7 +137,8 @@ def test_persona_switch_round_continuity_and_interrupted_metrics(tmp_path: Path)
         rounds = tel.get_snapshot()["rounds"]
         assert [r["round_id"] for r in rounds] == [1, 2]
 
-        # Round 3: interrupt mid-flight after first audio chunk -> must keep sentence_count & timings
+        # Round 3: clear Round 2 playback timer before starting next turn, then interrupt mid-flight
+        sess._playback_until = 0.0
         tts.delay_second = 0.5
         await sess.handle_text("长回复")
         for _ in range(40):

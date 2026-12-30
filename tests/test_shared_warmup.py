@@ -58,7 +58,7 @@ def test_kokoro_shares_cached_engine_and_warms_once(monkeypatch: pytest.MonkeyPa
         await tts2.warmup()
 
         assert len(created) == 1, "Second LocalKokoroTts instance must reuse cached ONNX engine"
-        assert generated == ["好"], "Warmup must run only once across sessions"
+        assert generated == ["你好，我在。"], "Warmup must run only once across sessions"
         assert tts1._engine is tts2._engine
         assert tts1._lock is tts2._lock
 
