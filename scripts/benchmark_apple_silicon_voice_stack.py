@@ -225,6 +225,18 @@ def generate_offline_wav_sample(
     return out_wav, len(samples) / float(sample_rate)
 
 
+def _run_subprocess_with_peak_rss(cmd: list[str]) -> tuple[int, float | None]:
+    """Run a subprocess and return (returncode, child_peak_rss_mb) via os.wait4."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if hasattr(os, "wait4"):
+        _, status, rusage = os.wait4(proc.pid, 0)
+        rc = os.waitstatus_to_exitcode(status)
+        proc.returncode = rc
+        divisor = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
+        return rc, round(rusage.ru_maxrss / divisor, 2)
+    return proc.wait(), None
+
+
 def bench_macos_say_tts(
     label: str,
     text: str,
@@ -233,37 +245,24 @@ def bench_macos_say_tts(
     sample_rate: int = 24_000,
     runs: int = 3,
 ) -> StageResult:
-    """Measure zero-download macOS `say` + `afconvert` TTS first-audio latency."""
+    """Measure zero-download macOS `say` + `afconvert` TTS first-audio latency and child peak RSS."""
     if not (shutil.which("say") and shutil.which("afconvert")):
         return StageResult(stage=f"tts:{label}", backend="macos-say", status="skipped", detail="say/afconvert unavailable")
 
-    rss_before = current_rss_mb()
     latencies_ms: list[float] = []
     durations_s: list[float] = []
+    child_peaks_mb: list[float] = []
     with tempfile.TemporaryDirectory(prefix="ova_bench_say_") as tmpdir:
         tmp = Path(tmpdir)
         for i in range(max(1, runs)):
             aiff = tmp / f"out_{i}.aiff"
             wav = tmp / f"out_{i}.wav"
             t0 = time.perf_counter()
-            r1 = subprocess.run(
-                ["say", "-v", voice, "-r", "210", "-o", str(aiff), "--", text],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-            if r1.returncode != 0 or not aiff.exists():
-                subprocess.run(
-                    ["say", "-r", "210", "-o", str(aiff), "--", text],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False,
-                )
-            subprocess.run(
-                ["afconvert", "-f", "WAVE", "-d", f"LEI16@{sample_rate}", "-c", "1", str(aiff), str(wav)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
+            rc1, rss1 = _run_subprocess_with_peak_rss(["say", "-v", voice, "-r", "210", "-o", str(aiff), "--", text])
+            if rc1 != 0 or not aiff.exists():
+                _, rss1 = _run_subprocess_with_peak_rss(["say", "-r", "210", "-o", str(aiff), "--", text])
+            _, rss2 = _run_subprocess_with_peak_rss(
+                ["afconvert", "-f", "WAVE", "-d", f"LEI16@{sample_rate}", "-c", "1", str(aiff), str(wav)]
             )
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             if wav.exists():
@@ -271,6 +270,9 @@ def bench_macos_say_tts(
                 if dur_s > 0:
                     latencies_ms.append(elapsed_ms)
                     durations_s.append(dur_s)
+                    peaks = [p for p in (rss1, rss2) if p is not None]
+                    if peaks:
+                        child_peaks_mb.append(max(peaks))
 
     if not latencies_ms:
         return StageResult(
@@ -283,6 +285,7 @@ def bench_macos_say_tts(
     med_ms = round(statistics.median(latencies_ms), 2)
     med_dur = statistics.median(durations_s) if durations_s else 0.0
     rtf = round((med_ms / 1000.0) / med_dur, 4) if med_dur > 0 else None
+    child_peak = round(max(child_peaks_mb), 2) if child_peaks_mb else None
     return StageResult(
         stage=f"tts:{label}",
         backend=f"macos-say ({voice})",
@@ -291,10 +294,10 @@ def bench_macos_say_tts(
         first_output_ms=med_ms,
         total_ms=med_ms,
         rtf=rtf,
-        rss_before_mb=rss_before,
-        rss_after_mb=current_rss_mb(),
-        peak_rss_mb=peak_rss_mb(),
-        detail=f"runs={runs}, audio={med_dur:.2f}s, chars={len(text)}",
+        rss_before_mb=None,
+        rss_after_mb=None,
+        peak_rss_mb=child_peak,
+        detail=f"runs={runs}, audio={med_dur:.2f}s, chars={len(text)}, child_peak_rss={child_peak}MiB",
     )
 
 
@@ -329,22 +332,28 @@ def bench_silero_vad(models_dir: Path | None, wav_path: Path) -> StageResult:
     pcm, sr, dur_s = read_wav_pcm16_mono(wav_path)
     audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
     frame_size = 512 if sr == 16_000 else 256
+    context_size = 64 if sr == 16_000 else 32
     input_names = {i.name for i in sess.get_inputs()}
+    is_v5 = "state" in input_names
     state = np.zeros((2, 1, 128), dtype=np.float32)
+    v5_buf = np.zeros((1, context_size + frame_size), dtype=np.float32)
+    h = np.zeros((2, 1, 64), dtype=np.float32)
+    c = np.zeros((2, 1, 64), dtype=np.float32)
     sr_arr = np.array(sr, dtype=np.int64)
 
     frame_times_ms: list[float] = []
     speech_frames = 0
     t_all0 = time.perf_counter()
     for offset in range(0, len(audio) - frame_size + 1, frame_size):
-        chunk = audio[offset : offset + frame_size].reshape(1, frame_size)
+        frame = audio[offset : offset + frame_size]
         t_f0 = time.perf_counter()
-        if "state" in input_names:
-            out, state = sess.run(None, {"input": chunk, "state": state, "sr": sr_arr})
+        if is_v5:
+            # Mirror SileroVad._infer_prob: 64-sample context prefix + 512 new samples (576 @ 16 kHz)
+            v5_buf[0, :context_size] = v5_buf[0, frame_size:]
+            v5_buf[0, context_size:] = frame
+            out, state = sess.run(None, {"input": v5_buf, "state": state, "sr": sr_arr})
         else:
-            h = np.zeros((2, 1, 64), dtype=np.float32)
-            c = np.zeros((2, 1, 64), dtype=np.float32)
-            out, _, _ = sess.run(None, {"input": chunk, "h": h, "c": c, "sr": sr_arr})
+            out, h, c = sess.run(None, {"input": frame.reshape(1, frame_size), "h": h, "c": c, "sr": sr_arr})
         frame_times_ms.append((time.perf_counter() - t_f0) * 1000.0)
         if float(np.asarray(out).reshape(-1)[0]) >= 0.5:
             speech_frames += 1
@@ -352,6 +361,7 @@ def bench_silero_vad(models_dir: Path | None, wav_path: Path) -> StageResult:
     total_ms = round((time.perf_counter() - t_all0) * 1000.0, 2)
     p50_ms = round(statistics.median(frame_times_ms), 3) if frame_times_ms else 0.0
     rtf = round((total_ms / 1000.0) / dur_s, 5) if dur_s > 0 else None
+    win_samples = (context_size + frame_size) if is_v5 else frame_size
     return StageResult(
         stage="vad",
         backend="silero-vad-onnx",
@@ -363,7 +373,7 @@ def bench_silero_vad(models_dir: Path | None, wav_path: Path) -> StageResult:
         rss_before_mb=rss_before,
         rss_after_mb=current_rss_mb(),
         peak_rss_mb=peak_rss_mb(),
-        detail=f"frames={len(frame_times_ms)}, speech_frames={speech_frames}, p50_frame={p50_ms}ms",
+        detail=f"frames={len(frame_times_ms)}, speech_frames={speech_frames}, window={win_samples}, p50_frame={p50_ms}ms",
     )
 
 
