@@ -171,10 +171,10 @@ class PcmStreamPlayer extends AudioWorkletProcessor {
     this.drainWait = 0;
     if (!this.started && this.avail >= Math.floor(this.srcRate * 0.06)) {
       this.started = true; this.playing = true; this.fadeIn = 240;
-      if (this.currentTurnId > 0 && this.currentTurnId !== this.reportedTurnId) {
-        this.reportedTurnId = this.currentTurnId;
-        this.port.postMessage({ event: "playback_start", turnId: this.currentTurnId });
-      }
+    }
+    if (this.started && this.avail > 0 && this.currentTurnId > 0 && this.currentTurnId !== this.reportedTurnId) {
+      this.reportedTurnId = this.currentTurnId;
+      this.port.postMessage({ event: "playback_start", turnId: this.currentTurnId });
     }
   }
   _pushFloat(f32) {

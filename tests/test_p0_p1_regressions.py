@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
+import re
+import shutil
+import subprocess
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -172,3 +176,75 @@ def test_favicon_and_active_model_and_frontend_playback_start() -> None:
 
     pkg = importlib.import_module("open_voice_agent")
     assert pkg.__version__ == "2.0.0"
+
+
+def test_frontend_pcm_stream_player_reports_playback_start_per_turn() -> None:
+    app_js = (Path(__file__).resolve().parents[1] / "src" / "open_voice_agent" / "web" / "app.js").read_text(encoding="utf-8")
+    m = re.search(r"const WORKLET_CODE = `([\s\S]*?)`;", app_js)
+    assert m is not None, "WORKLET_CODE not found in app.js"
+    worklet_code = m.group(1)
+
+    node = shutil.which("node")
+    if not node:
+        assert "this.started && this.avail > 0 && this.currentTurnId > 0 && this.currentTurnId !== this.reportedTurnId" in worklet_code
+        return
+
+    harness = """
+const vm = require("vm");
+const workletCode = process.env.WORKLET_CODE;
+const processors = {};
+const events = [];
+class AudioWorkletProcessor {
+  constructor() {
+    this.port = {
+      onmessage: null,
+      postMessage: (msg) => events.push(msg),
+    };
+  }
+}
+const ctx = {
+  sampleRate: 48000,
+  AudioWorkletProcessor,
+  registerProcessor: (name, cls) => { processors[name] = cls; },
+  Float32Array,
+  Int16Array,
+  Math,
+  Number,
+};
+vm.runInNewContext(workletCode, ctx);
+const Player = processors["pcm-stream-player"];
+const player = new Player();
+
+function makeTone(samples) {
+  const arr = new Int16Array(samples);
+  for (let i = 0; i < samples; i++) arr[i] = Math.round(Math.sin(i * 0.1) * 12000);
+  return arr.buffer;
+}
+
+// Turn 1: push >= 60ms (1440 samples @ 24kHz) -> emits playback_start for turn 1 once
+player.onMessage({ pcm: makeTone(1600), turnId: 1 });
+// Additional chunk in Turn 1 -> must NOT emit duplicate playback_start
+player.onMessage({ pcm: makeTone(800), turnId: 1 });
+// Simulate rapid Turn 2 arriving < 0.9s later while player.started is still true
+player.onMessage({ pcm: makeTone(800), turnId: 2 });
+// Additional chunk in Turn 2 -> must NOT emit duplicate playback_start
+player.onMessage({ pcm: makeTone(800), turnId: 2 });
+// Flush and start Turn 3 (requires >= 60ms prebuffer again)
+player.onMessage({ cmd: "flush" });
+player.onMessage({ pcm: makeTone(400), turnId: 3 });
+player.onMessage({ pcm: makeTone(1200), turnId: 3 });
+
+const starts = events.filter((e) => e && e.event === "playback_start").map((e) => e.turnId);
+process.stdout.write(JSON.stringify({ starts, started: player.started }));
+"""
+    proc = subprocess.run(  # noqa: S603
+        [node, "-e", harness],
+        env={"WORKLET_CODE": worklet_code},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout)
+    assert out["starts"] == [1, 2, 3]
+    assert out["started"] is True
+
