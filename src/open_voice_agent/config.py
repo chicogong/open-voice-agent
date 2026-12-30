@@ -86,6 +86,10 @@ class VoiceConfig:
     tts_sample_rate: int = 24_000
     tts_voice: str = ""
     playback_speed: float = 1.15
+    mlx_tts_model: str = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit"
+    mlx_ref_audio: str = ""
+    mlx_ref_text: str = ""
+    mlx_asr_model: str = ""
     vad_model_path: str = ""
     input_sample_rate: int = 16_000
     vad_threshold: float = 0.5
@@ -136,6 +140,7 @@ class VoiceConfig:
         return {
             "mode": self.mode, "enable_tools": self.enable_tools, "llm_model": self.llm_model,
             "tts_voice": self.tts_voice, "tts_sample_rate": self.tts_sample_rate, "playback_speed": self.playback_speed,
+            "mlx_tts_model": self.mlx_tts_model,
             "persona": self.persona, "system_prompt": self.system_prompt, "welcome_message": self.welcome_message,
             "silence_ms": self.silence_ms, "fast_silence_ms": self.fast_silence_ms, "hold_silence_ms": self.hold_silence_ms,
             "vad_threshold": self.vad_threshold, "barge_in_frames": self.barge_in_frames,
@@ -198,6 +203,10 @@ class VoiceConfig:
             tts_sample_rate=int(_env_or("OVA_TTS_SAMPLE_RATE", "tts_sample_rate", 24000)),
             tts_voice=str(_env_or("OVA_TTS_VOICE", "tts_voice", "")),
             playback_speed=float(_env_or("OVA_PLAYBACK_SPEED", "playback_speed", 1.15)),
+            mlx_tts_model=str(_env_or("OVA_MLX_TTS_MODEL", "mlx_tts_model", "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit")),
+            mlx_ref_audio=str(_env_or("OVA_MLX_REF_AUDIO", "mlx_ref_audio", "")),
+            mlx_ref_text=str(_env_or("OVA_MLX_REF_TEXT", "mlx_ref_text", "")),
+            mlx_asr_model=str(_env_or("OVA_MLX_ASR_MODEL", "mlx_asr_model", "")),
             vad_model_path=os.getenv("OVA_VAD_MODEL") or "",
             vad_threshold=float(_env_or("OVA_VAD_THRESHOLD", "vad_threshold", 0.5)),
             silence_ms=sil,

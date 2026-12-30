@@ -1,9 +1,11 @@
-"""Pluggable local ASR/TTS backends: Sherpa-ONNX x-asr, Kokoro int8, and macOS Say."""
+"""Pluggable local ASR/TTS backends: Sherpa-ONNX x-asr, Kokoro int8, MLX-Audio, and macOS Say."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib.util
+import inspect
 import os
 import shutil
 import tempfile
@@ -28,6 +30,7 @@ LOCAL_VOICE_PRESETS: list[dict[str, str]] = [
     {"id": "kokoro_zh_f2", "label": "Kokoro 中文女声 2"},
     {"id": "kokoro_zh_m1", "label": "Kokoro 中文男声"},
     {"id": "kokoro_en_f1", "label": "Kokoro English"},
+    {"id": "Vivian", "label": "MLX Qwen3 Vivian"},
 ]
 
 
@@ -277,6 +280,195 @@ class LocalKokoroTts:
         return None
 
 
+_MLX_TTS_CACHE_LOCK = threading.Lock()
+_MLX_TTS_ENGINE_CACHE: dict[str, tuple[Any, threading.Lock]] = {}
+_MLX_WARMED_MODELS: set[str] = set()
+
+
+def clear_mlx_cache() -> None:
+    """Clear process-wide MLX-Audio TTS model cache (primarily for tests)."""
+    with _MLX_TTS_CACHE_LOCK:
+        _MLX_TTS_ENGINE_CACHE.clear()
+        _MLX_WARMED_MODELS.clear()
+
+
+def _normalize_mlx_voice(voice: str) -> str:
+    v = voice.strip()
+    if not v or v.startswith("kokoro_"):
+        return "Vivian"
+    if v == "zh_ref_studio_vivian":
+        return "Vivian"
+    return v
+
+
+def _resample_float32_mono(samples: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size == 0 or src_sr <= 0 or src_sr == dst_sr:
+        return arr
+    if importlib.util.find_spec("soxr") is not None:
+        import soxr
+
+        return np.asarray(soxr.resample(arr, src_sr, dst_sr, quality="MQ"), dtype=np.float32)
+    out_len = max(1, round(arr.size * dst_sr / float(src_sr)))
+    x_old = np.linspace(0.0, 1.0, arr.size, endpoint=False)
+    x_new = np.linspace(0.0, 1.0, out_len, endpoint=False)
+    return np.asarray(np.interp(x_new, x_old, arr), dtype=np.float32)
+
+
+class LocalMlxTts:
+    """Apple Silicon local MLX TTS supporting streaming Qwen3-TTS / VoxCPM2 via mlx-audio."""
+
+    def __init__(
+        self,
+        model_id: str = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit",
+        *,
+        voice: str = "Vivian",
+        speed: float = 1.0,
+        sample_rate: int = 24_000,
+        ref_audio: str = "",
+        ref_text: str = "",
+    ) -> None:
+        self._model_id = model_id.strip() or "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit"
+        self._voice = _normalize_mlx_voice(voice)
+        self._speed = max(0.5, min(2.0, float(speed)))
+        self.sample_rate = sample_rate
+        self._ref_audio = ref_audio.strip()
+        self._ref_text = ref_text.strip()
+        self._model: Any = None
+        self._lock = threading.Lock()
+        self._warmed = False
+
+    @property
+    def voice(self) -> str:
+        return self._voice
+
+    def set_voice(self, voice: str) -> None:
+        self._voice = _normalize_mlx_voice(voice)
+
+    def _ensure(self) -> Any:
+        if self._model is not None:
+            return self._model
+        with _MLX_TTS_CACHE_LOCK:
+            cached = _MLX_TTS_ENGINE_CACHE.get(self._model_id)
+            if cached is not None:
+                self._model, self._lock = cached
+                self._warmed = self._model_id in _MLX_WARMED_MODELS
+                return self._model
+
+            from mlx_audio.tts.utils import load_model
+
+            model = load_model(self._model_id)
+            lock = threading.Lock()
+            _MLX_TTS_ENGINE_CACHE[self._model_id] = (model, lock)
+            self._model, self._lock = model, lock
+            return self._model
+
+    def _build_gen_kwargs(self, model: Any, *, stream: bool = True) -> dict[str, Any]:
+        sig = inspect.signature(model.generate)
+        params = sig.parameters
+        kwargs: dict[str, Any] = {}
+        ref_path = Path(self._ref_audio).expanduser() if self._ref_audio else None
+        if ref_path is not None and ref_path.exists() and "ref_audio" in params:
+            kwargs["ref_audio"] = str(ref_path)
+            if self._ref_text and "ref_text" in params:
+                kwargs["ref_text"] = self._ref_text
+        elif "voice" in params and self._voice:
+            kwargs["voice"] = self._voice
+        if "speed" in params:
+            kwargs["speed"] = self._speed
+        if "verbose" in params:
+            kwargs["verbose"] = False
+        if stream and "stream" in params:
+            kwargs["stream"] = True
+            if "streaming_interval" in params:
+                kwargs["streaming_interval"] = 0.45
+        return kwargs
+
+    def _result_to_pcm16(self, model: Any, res: Any) -> bytes:
+        audio = getattr(res, "audio", res)
+        if audio is None:
+            return b""
+        arr = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if arr.size == 0:
+            return b""
+        src_sr = int(getattr(res, "sample_rate", 0) or getattr(model, "sample_rate", self.sample_rate))
+        if src_sr != self.sample_rate:
+            arr = _resample_float32_mono(arr, src_sr, self.sample_rate)
+        pcm = np.clip(arr * 32767.0, -32768.0, 32767.0).astype(np.int16).tobytes()
+        return pcm[: len(pcm) - (len(pcm) % 2)]
+
+    def _warmup_sync(self) -> None:
+        if self._warmed or self._model_id in _MLX_WARMED_MODELS:
+            self._ensure()
+            self._warmed = True
+            return
+        model = self._ensure()
+        with self._lock:
+            if self._model_id not in _MLX_WARMED_MODELS:
+                with contextlib.suppress(OSError, RuntimeError, ValueError):
+                    gen = model.generate("好", **self._build_gen_kwargs(model, stream=False))
+                    if hasattr(gen, "__iter__"):
+                        for _ in gen:
+                            pass
+                with _MLX_TTS_CACHE_LOCK:
+                    _MLX_WARMED_MODELS.add(self._model_id)
+            self._warmed = True
+
+    async def warmup(self) -> None:
+        await asyncio.to_thread(self._warmup_sync)
+
+    async def _stream_clause(self, text: str) -> AsyncIterator[bytes]:
+        loop = asyncio.get_running_loop()
+        q: asyncio.Queue[bytes | BaseException | None] = asyncio.Queue()
+        stop = threading.Event()
+
+        def _worker() -> None:
+            try:
+                model = self._ensure()
+                kwargs = self._build_gen_kwargs(model, stream=True)
+                with self._lock:
+                    gen = model.generate(text, **kwargs)
+                    results = gen if hasattr(gen, "__iter__") else [gen]
+                    for item in results:
+                        if stop.is_set():
+                            break
+                        pcm = self._result_to_pcm16(model, item)
+                        if pcm:
+                            loop.call_soon_threadsafe(q.put_nowait, pcm)
+            except (OSError, RuntimeError, ValueError, TypeError, ImportError) as exc:
+                loop.call_soon_threadsafe(q.put_nowait, exc)
+            finally:
+                loop.call_soon_threadsafe(q.put_nowait, None)
+
+        fut = asyncio.to_thread(_worker)
+        worker_task = asyncio.ensure_future(fut)
+        try:
+            while True:
+                item = await q.get()
+                if item is None:
+                    break
+                if isinstance(item, BaseException):
+                    raise item
+                for i in range(0, len(item), 4800):
+                    yield item[i : i + 4800]
+        finally:
+            stop.set()
+            with contextlib.suppress(asyncio.CancelledError, OSError, RuntimeError, ValueError, TypeError, ImportError):
+                await worker_task
+
+    async def synthesize_stream(self, task_id: str, text_chunks: AsyncIterator[str]) -> AsyncIterator[bytes]:
+        del task_id
+        async for clause in text_chunks:
+            text = clause.strip()
+            if not text:
+                continue
+            async for frame in self._stream_clause(text):
+                yield frame
+
+    async def close(self) -> None:
+        return None
+
+
 class MacOsSayTts:
     """Zero-download local TTS on macOS using native `say` + `afconvert` -> 24 kHz PCM16LE."""
 
@@ -393,14 +585,27 @@ def build_llm_backend(config: VoiceConfig, *, mode: str) -> StreamingLlm:
 
 
 def build_asr_backend(config: VoiceConfig, *, mode: str, on_partial: PartialCallback | None = None) -> StreamingAsr | LocalSherpaAsr:
-    if mode in {"local-onnx", "hybrid"}:
+    if mode in {"local-onnx", "local-mlx", "hybrid"}:
         models = inspect_local_models(config.models_dir)
         if models["x_asr"]:
             return LocalSherpaAsr(Path(models["models_dir"]) / "x-asr", on_partial=on_partial)
     return StreamingAsr(config.asr_url, finish_timeout_s=config.asr_finish_timeout_s, on_partial=on_partial)
 
 
-def build_tts_backend(config: VoiceConfig, *, mode: str) -> StreamingTts | LocalKokoroTts | MacOsSayTts:
+def build_tts_backend(config: VoiceConfig, *, mode: str) -> StreamingTts | LocalKokoroTts | MacOsSayTts | LocalMlxTts:
+    if mode == "local-mlx":
+        if importlib.util.find_spec("mlx_audio") is not None:
+            return LocalMlxTts(
+                config.mlx_tts_model,
+                voice=config.tts_voice,
+                speed=min(1.3, max(0.8, config.playback_speed)),
+                sample_rate=config.tts_sample_rate,
+                ref_audio=config.mlx_ref_audio,
+                ref_text=config.mlx_ref_text,
+            )
+        models = inspect_local_models(config.models_dir)
+        if models["kokoro"]:
+            return LocalKokoroTts(Path(models["models_dir"]) / "kokoro", voice=config.tts_voice if config.tts_voice in KOKORO_VOICE_MAP else "kokoro_zh_f1")
     if mode == "local-onnx":
         models = inspect_local_models(config.models_dir)
         if models["kokoro"]:

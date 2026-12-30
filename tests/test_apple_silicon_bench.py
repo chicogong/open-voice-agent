@@ -107,3 +107,44 @@ def test_subprocess_peak_rss_measures_child_not_parent() -> None:
     assert rc == 0
     if hasattr(sys, "platform") and sys.platform == "darwin":
         assert child_rss is not None and child_rss > 0.0
+
+
+def test_bench_mlx_tts_measures_streaming_first_chunk() -> None:
+    import numpy as np
+
+    mod = _load_bench_module()
+
+    class _FakeModel:
+        sample_rate = 24_000
+
+        def generate(self, _text: str, *, voice: str = "Vivian", stream: bool = False, streaming_interval: float = 0.45, verbose: bool = False) -> Any:
+            del voice, streaming_interval, verbose
+            if stream:
+                yield types.SimpleNamespace(audio=np.zeros(4800, dtype=np.float32), sample_rate=24_000)
+                yield types.SimpleNamespace(audio=np.zeros(4800, dtype=np.float32), sample_rate=24_000)
+            else:
+                yield types.SimpleNamespace(audio=np.zeros(2400, dtype=np.float32), sample_rate=24_000)
+
+    fake_utils = types.SimpleNamespace(load_model=lambda _mid: _FakeModel())
+    fake_tts_pkg = types.SimpleNamespace(utils=fake_utils)
+    fake_root = types.SimpleNamespace(tts=fake_tts_pkg)
+    old_mods = {k: sys.modules.get(k) for k in ("mlx_audio", "mlx_audio.tts", "mlx_audio.tts.utils")}
+    old_has = mod._has_module
+    try:
+        sys.modules["mlx_audio"] = fake_root  # type: ignore[assignment]
+        sys.modules["mlx_audio.tts"] = fake_tts_pkg  # type: ignore[assignment]
+        sys.modules["mlx_audio.tts.utils"] = fake_utils  # type: ignore[assignment]
+        mod._has_module = lambda name: True if name in {"mlx_audio", "numpy"} else old_has(name)
+        res = mod.bench_mlx_tts("mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit", voice="Vivian")
+    finally:
+        mod._has_module = old_has
+        for k, prev in old_mods.items():
+            if prev is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = prev
+
+    assert len(res) == 3
+    assert all(r.status == "ok" for r in res)
+    assert res[0].stage == "tts:mlx_zh_6c"
+    assert "chunks=2" in res[0].detail
