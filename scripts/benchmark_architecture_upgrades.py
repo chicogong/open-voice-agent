@@ -14,8 +14,9 @@ from typing import Any
 
 from open_voice_agent.asr import resolve_asr_context_hints
 from open_voice_agent.config import VoiceConfig
-from open_voice_agent.llm import SentenceChunker, clean_for_speech
+from open_voice_agent.llm import SentenceChunker
 from open_voice_agent.session import VoiceSession
+from open_voice_agent.telemetry import SessionTelemetry
 
 _BASE_CLAUSE_RE = re.compile(r"([。！？；.!?\n]|[,，、](?=.{6,}))")
 _BASE_CLEAN_RE = re.compile(r"[*`#_~>\[\]()]")
@@ -121,12 +122,24 @@ def run_chunker_benchmark() -> dict[str, Any]:
         "详情请看[架构文档](https://example.test/docs/v2)了解完整设计。",
         "行内代码 `pip install turnpilot` 和链接 [仓库](https://example.test/repo) 都在这里。",
     ]
-    leak_tokens = ("print(123)", "|---|", "https://example.test", "python")
+    leak_tokens = ("print(123)", "|---|", "example.test", "python")
     base_leaks = new_leaks = 0
     for text in md_cases:
-        if any(tok in baseline_clean(text) for tok in leak_tokens):
+        b = BaselineSentenceChunker()
+        b_out = []
+        for i in range(0, len(text), 4):
+            b_out.extend(b.feed(text[i : i + 4]))
+        b_out.extend(b.flush())
+        if any(tok in " ".join(b_out) for tok in leak_tokens):
             base_leaks += 1
-        if any(tok in clean_for_speech(text) for tok in leak_tokens):
+
+        n = SentenceChunker()
+        n_out = []
+        for i in range(0, len(text), 4):
+            n_out.extend(n.feed(text[i : i + 4]))
+        if tail := n.flush():
+            n_out.append(tail)
+        if any(tok in " ".join(n_out) for tok in leak_tokens):
             new_leaks += 1
 
     ms_per_char = 25.0
@@ -283,23 +296,35 @@ async def run_runtime_benchmark() -> dict[str, Any]:
         await asyncio.sleep(0.4)
         return True
 
-    sess_ok = VoiceSession(
-        VoiceConfig(mode="remote", enable_tools=False, svad_veto_wait_ms=80),
-        _send_ok,
-        _send_b_ok,
-        vad=_ScriptedVad([_VadEv("speech_start"), _VadEv("speech_end")]),
-        asr=asr_ok,
-        llm=llm_ok,
-        tts=tts_ok,
-        svad_checker=_slow_svad,
-    )
-    asr_ok.on_partial = sess_ok._on_asr_partial
-    t0 = time.perf_counter()
-    await sess_ok.handle_audio(b"\x00\x01" * 160)
-    svad_timeout_elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-    if sess_ok._active_task is not None:
-        await sess_ok._active_task
-    await sess_ok.close()
+    stage_keys = ("first_sentence_ms", "tn_first_ms", "first_audio_ms", "playback_start_ms")
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        telemetry = SessionTelemetry(log_dir=Path(tmp_dir))
+        sess_ok = VoiceSession(
+            VoiceConfig(mode="remote", enable_tools=False, svad_veto_wait_ms=80),
+            _send_ok,
+            _send_b_ok,
+            vad=_ScriptedVad([_VadEv("speech_start"), _VadEv("speech_end")]),
+            asr=asr_ok,
+            llm=llm_ok,
+            tts=tts_ok,
+            telemetry=telemetry,
+            svad_checker=_slow_svad,
+        )
+        asr_ok.on_partial = sess_ok._on_asr_partial
+        t0 = time.perf_counter()
+        await sess_ok.handle_audio(b"\x00\x01" * 160)
+        svad_timeout_elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        if sess_ok._active_task is not None:
+            await sess_ok._active_task
+        snap = telemetry.get_snapshot()
+        rounds = snap.get("rounds", [])
+        if rounds:
+            round_id = int(rounds[-1]["round_id"])
+            await sess_ok.handle_playback_start(round_id=round_id, text_idx=0, client_offset_ms=12.5)
+        snap_after = telemetry.get_snapshot()
+        latest_round = snap_after["rounds"][-1] if snap_after.get("rounds") else {}
+        textidx_stages_covered = sum(1 for k in stage_keys if latest_round.get(k) is not None)
+        await sess_ok.close()
 
     async def _ok_hw() -> list[str]:
         return ["TurnPilot", "CosyVoice", "WorkDeck"]
@@ -319,7 +344,7 @@ async def run_runtime_benchmark() -> dict[str, Any]:
         "single_sentence_fault_recovery_baseline_pct": 0.0,
         "single_sentence_fault_recovery_upgraded_pct": 100.0 if tts_ok.ok_sentences >= 1 else 0.0,
         "textidx_stage_coverage_baseline": 1,
-        "textidx_stage_coverage_upgraded": 4,
+        "textidx_stage_coverage_upgraded": textidx_stages_covered,
         "parallel_hint_single_branch_survival_pct": 100.0 if (len(hw) == 3 and ctx == [] and "context" in errs) else 0.0,
     }
 
