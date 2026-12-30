@@ -126,20 +126,20 @@ def run_chunker_benchmark() -> dict[str, Any]:
     base_leaks = new_leaks = 0
     for text in md_cases:
         b = BaselineSentenceChunker()
-        b_out: list[str] = []
+        b_md_out: list[str] = []
         for i in range(0, len(text), 4):
-            b_out.extend(b.feed(text[i : i + 4]))
-        b_out.extend(b.flush())
-        if any(tok in " ".join(b_out) for tok in leak_tokens):
+            b_md_out.extend(b.feed(text[i : i + 4]))
+        b_md_out.extend(b.flush())
+        if any(tok in " ".join(b_md_out) for tok in leak_tokens):
             base_leaks += 1
 
         n = SentenceChunker()
-        n_out: list[str] = []
+        n_md_out: list[str] = []
         for i in range(0, len(text), 4):
-            n_out.extend(n.feed(text[i : i + 4]))
+            n_md_out.extend(n.feed(text[i : i + 4]))
         if tail := n.flush():
-            n_out.append(tail)
-        if any(tok in " ".join(n_out) for tok in leak_tokens):
+            n_md_out.append(tail)
+        if any(tok in " ".join(n_md_out) for tok in leak_tokens):
             new_leaks += 1
 
     ms_per_char = 25.0
@@ -320,7 +320,7 @@ async def run_runtime_benchmark() -> dict[str, Any]:
         rounds = snap.get("rounds", [])
         if rounds:
             round_id = int(rounds[-1]["round_id"])
-            await sess_ok.handle_playback_start(round_id=round_id, text_idx=0, playback_start_ms=12.5)
+            await sess_ok.handle_playback_start(round_id=round_id, text_idx=0, client_offset_ms=12.5)
         snap_after = telemetry.get_snapshot()
         latest_round = snap_after["rounds"][-1] if snap_after.get("rounds") else {}
         textidx_stages_covered = sum(1 for k in stage_keys if latest_round.get(k) is not None)
