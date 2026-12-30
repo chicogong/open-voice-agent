@@ -7,7 +7,7 @@ name = "open-voice-agent"
 version = "2.0.0"
 description = "Minimal, low-latency streaming voice agent (Silero VAD -> Streaming ASR -> Streaming LLM -> Streaming TTS)."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.10",

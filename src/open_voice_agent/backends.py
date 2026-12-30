@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import importlib.util
 import inspect
 import os
@@ -185,6 +186,43 @@ def clear_kokoro_cache() -> None:
         _KOKORO_WARMED_KEYS.clear()
 
 
+def sanitize_kokoro_lexicon(lexicon_path: Path, tokens_path: Path) -> Path:
+    """Filter out lexicon entries referencing unknown tokens (e.g. '呣 ❓' in kokoro-v1.1-zh)."""
+    if not lexicon_path.exists() or not tokens_path.exists():
+        return lexicon_path
+    try:
+        valid_tokens = {
+            parts[0]
+            for line in tokens_path.read_text(encoding="utf-8").splitlines()
+            if (parts := line.strip().split())
+        }
+        if not valid_tokens:
+            return lexicon_path
+        st = lexicon_path.stat()
+        key = f"{lexicon_path.resolve()}:{st.st_size}:{st.st_mtime_ns}:{tokens_path.stat().st_size}"
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+        cached = Path(tempfile.gettempdir()) / f"ova_kokoro_{digest}_{lexicon_path.name}"
+        if cached.exists():
+            return cached
+        raw_lines = lexicon_path.read_text(encoding="utf-8").splitlines()
+        clean_lines: list[str] = []
+        removed = 0
+        for line in raw_lines:
+            parts = line.strip().split()
+            if len(parts) >= 2 and any(tok not in valid_tokens for tok in parts[1:]):
+                removed += 1
+                continue
+            clean_lines.append(line)
+        if removed == 0:
+            return lexicon_path
+        tmp = cached.with_suffix(".tmp")
+        tmp.write_text("\n".join(clean_lines) + "\n", encoding="utf-8")
+        os.replace(tmp, cached)
+        return cached
+    except OSError:
+        return lexicon_path
+
+
 class LocalKokoroTts:
     """Offline 24 kHz multi-lingual TTS using a shared process-wide Sherpa-ONNX Kokoro int8 engine."""
 
@@ -223,7 +261,12 @@ class LocalKokoroTts:
             import sherpa_onnx
 
             m = self._model_dir
-            lex = ",".join(str(p) for p in (m / "lexicon-us-en.txt", m / "lexicon-zh.txt") if p.exists())
+            tokens_file = m / "tokens.txt"
+            lex = ",".join(
+                str(sanitize_kokoro_lexicon(p, tokens_file))
+                for p in (m / "lexicon-us-en.txt", m / "lexicon-zh.txt")
+                if p.exists()
+            )
             engine = sherpa_onnx.OfflineTts(
                 sherpa_onnx.OfflineTtsConfig(
                     model=sherpa_onnx.OfflineTtsModelConfig(
@@ -252,7 +295,7 @@ class LocalKokoroTts:
         with self._lock:
             if key not in _KOKORO_WARMED_KEYS:
                 with contextlib.suppress(Exception):
-                    engine.generate("好", sid=KOKORO_VOICE_MAP.get(self._voice, 45), speed=self._speed)
+                    engine.generate("你好，我在。", sid=KOKORO_VOICE_MAP.get(self._voice, 45), speed=self._speed)
                 with _KOKORO_CACHE_LOCK:
                     _KOKORO_WARMED_KEYS.add(key)
             self._warmed = True

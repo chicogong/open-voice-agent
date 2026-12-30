@@ -99,6 +99,20 @@ def test_cli_profile_local_doctor_and_model_routing(monkeypatch: pytest.MonkeyPa
     assert captured_cfg
     assert captured_cfg[0].mode == "local-mlx"
     assert captured_cfg[0].ollama_model == "qwen3.5:9b"
+    assert captured_cfg[0].ollama_model_explicit is True
+
+    # --profile local --model qwen2.5:7b must NOT be overwritten inside create_app()
+    captured_cfg.clear()
+    main(["--profile", "local", "--model", "qwen2.5:7b", "--models-dir", str(tmp_path), "--log-dir", str(tmp_path)])
+    assert captured_cfg[0].ollama_model == "qwen2.5:7b"
+    assert captured_cfg[0].ollama_model_explicit is True
+    app_explicit = create_app(captured_cfg[0])
+    assert app_explicit[srv.CONFIG_KEY].ollama_model == "qwen2.5:7b"
+
+    # Lazy export of apply_profile from package root
+    import open_voice_agent as ova_pkg
+
+    assert ova_pkg.apply_profile is apply_profile
 
 
 def test_create_app_profile_local_prewarms_mlx_and_exposes_local_voices(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

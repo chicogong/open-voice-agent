@@ -85,6 +85,7 @@ class VoiceConfig:
     llm_api_key: str = "local"
     ollama_base_url: str = ""
     ollama_model: str = "qwen2.5:7b"
+    ollama_model_explicit: bool = False
     tts_url: str = ""
     tts_sample_rate: int = 24_000
     tts_voice: str = ""
@@ -116,6 +117,7 @@ class VoiceConfig:
     first_clause_short_cut: bool = True
     first_clause_min_chars: int = 2
     first_clause_max_chars: int = 14
+    local_first_clause_max_cjk_chars: int = 6
     next_clause_soft_chars: int = 24
     tts_clause_queue_size: int = 16
 
@@ -135,8 +137,12 @@ class VoiceConfig:
         self.playback_speed = max(0.8, min(1.6, float(self.playback_speed)))
         self.first_clause_min_chars = max(1, int(self.first_clause_min_chars))
         self.first_clause_max_chars = max(self.first_clause_min_chars, int(self.first_clause_max_chars))
+        self.local_first_clause_max_cjk_chars = max(3, int(self.local_first_clause_max_cjk_chars))
         self.next_clause_soft_chars = max(4, int(self.next_clause_soft_chars))
         self.tts_clause_queue_size = max(1, int(self.tts_clause_queue_size))
+
+    def active_model(self, mode: str) -> str:
+        return self.ollama_model if str(mode).startswith("local-") else self.llm_model
 
     def refresh_vad_model(self) -> None:
         if not self.vad_model_path or not Path(self.vad_model_path).exists():
@@ -154,6 +160,7 @@ class VoiceConfig:
             "first_clause_short_cut": self.first_clause_short_cut,
             "first_clause_min_chars": self.first_clause_min_chars,
             "first_clause_max_chars": self.first_clause_max_chars,
+            "local_first_clause_max_cjk_chars": self.local_first_clause_max_cjk_chars,
             "next_clause_soft_chars": self.next_clause_soft_chars,
             "tts_clause_queue_size": self.tts_clause_queue_size,
         }
@@ -209,6 +216,7 @@ class VoiceConfig:
             llm_api_key=os.getenv("OVA_LLM_API_KEY") or "local",
             ollama_base_url=os.getenv("OVA_OLLAMA_BASE_URL") or "",
             ollama_model=os.getenv("OVA_OLLAMA_MODEL") or "qwen2.5:7b",
+            ollama_model_explicit=bool(os.getenv("OVA_OLLAMA_MODEL")),
             tts_url=os.getenv("OVA_TTS_URL") or "",
             tts_sample_rate=int(_env_or("OVA_TTS_SAMPLE_RATE", "tts_sample_rate", 24000)),
             tts_voice=str(_env_or("OVA_TTS_VOICE", "tts_voice", "")),
@@ -232,6 +240,7 @@ class VoiceConfig:
             ),
             first_clause_min_chars=int(_env_or("OVA_FIRST_CLAUSE_MIN_CHARS", "first_clause_min_chars", 2)),
             first_clause_max_chars=int(_env_or("OVA_FIRST_CLAUSE_MAX_CHARS", "first_clause_max_chars", 14)),
+            local_first_clause_max_cjk_chars=int(_env_or("OVA_LOCAL_FIRST_CLAUSE_MAX_CJK_CHARS", "local_first_clause_max_cjk_chars", 6)),
             next_clause_soft_chars=int(_env_or("OVA_NEXT_CLAUSE_SOFT_CHARS", "next_clause_soft_chars", 24)),
             tts_clause_queue_size=int(_env_or("OVA_TTS_CLAUSE_QUEUE_SIZE", "tts_clause_queue_size", 16)),
         )
