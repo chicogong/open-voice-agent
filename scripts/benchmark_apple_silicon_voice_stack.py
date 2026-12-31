@@ -657,8 +657,104 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--say-runs", type=int, default=3, help="Iterations for macOS Say baseline (default: 3)")
     parser.add_argument("--include-ollama", action="store_true", help="Also probe local Ollama chat latency")
     parser.add_argument("--ollama-model", default="qwen3:4b-instruct", help="Ollama model name")
+    parser.add_argument("--include-mlx", action="store_true", help="Also benchmark Apple Silicon mlx-audio TTS")
+    parser.add_argument(
+        "--mlx-tts-model",
+        default="mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit",
+        help="Hugging Face repo or local path for mlx-audio TTS",
+    )
+    parser.add_argument("--mlx-tts-voice", default="Vivian", help="Speaker name for mlx-audio CustomVoice models")
     parser.add_argument("--json-out", default="", help="Optional path to write JSON benchmark report")
     return parser.parse_args(argv)
+
+
+def bench_mlx_tts(
+    model_id: str = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit",
+    *,
+    voice: str = "Vivian",
+) -> list[StageResult]:
+    """Measure mlx-audio TTS load, warm-up, first streaming chunk latency, total latency, and Peak RSS."""
+    if not (_has_module("mlx_audio") and _has_module("numpy")):
+        return [
+            StageResult(
+                stage="tts:mlx",
+                backend=f"mlx-audio ({model_id.split('/')[-1]})",
+                status="skipped",
+                detail="mlx_audio/numpy not installed in current Python",
+            )
+        ]
+
+    import inspect
+
+    import numpy as np
+    from mlx_audio.tts.utils import load_model
+
+    rss_before = current_rss_mb()
+    t_load0 = time.perf_counter()
+    model = load_model(model_id)
+    params = inspect.signature(model.generate).parameters
+    warm_kw: dict[str, Any] = {}
+    if "voice" in params and voice:
+        warm_kw["voice"] = voice
+    if "verbose" in params:
+        warm_kw["verbose"] = False
+    if "stream" in params:
+        warm_kw["stream"] = False
+    for _ in model.generate("好", **warm_kw):
+        pass
+    load_ms = round((time.perf_counter() - t_load0) * 1000.0, 2)
+
+    cases = [
+        ("mlx_zh_6c", DEFAULT_ZH_FIRST_CLAUSE_SHORT),
+        ("mlx_zh_12c", DEFAULT_ZH_FIRST_CLAUSE_LONG),
+        ("mlx_en", DEFAULT_EN_FIRST_CLAUSE),
+    ]
+    results: list[StageResult] = []
+    short_name = model_id.split("/")[-1]
+    for label, text in cases:
+        r_before = current_rss_mb()
+        gen_kw: dict[str, Any] = {}
+        if "voice" in params and voice:
+            gen_kw["voice"] = voice
+        if "verbose" in params:
+            gen_kw["verbose"] = False
+        if "stream" in params:
+            gen_kw["stream"] = True
+            if "streaming_interval" in params:
+                gen_kw["streaming_interval"] = 0.45
+
+        t0 = time.perf_counter()
+        first_chunk_ms: float | None = None
+        total_samples = 0
+        sr = int(getattr(model, "sample_rate", 24_000))
+        chunks = 0
+        for item in model.generate(text, **gen_kw):
+            arr = np.asarray(getattr(item, "audio", item), dtype=np.float32).reshape(-1)
+            sr = int(getattr(item, "sample_rate", sr) or sr)
+            if arr.size > 0:
+                chunks += 1
+                total_samples += arr.size
+                if first_chunk_ms is None:
+                    first_chunk_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        dur_s = total_samples / float(sr) if sr > 0 else 0.0
+        rtf = round((total_ms / 1000.0) / dur_s, 4) if dur_s > 0 else None
+        results.append(
+            StageResult(
+                stage=f"tts:{label}",
+                backend=f"mlx-audio ({short_name})",
+                status="ok",
+                load_ms=load_ms if not results else 0.0,
+                first_output_ms=first_chunk_ms or total_ms,
+                total_ms=total_ms,
+                rtf=rtf,
+                rss_before_mb=rss_before if not results else r_before,
+                rss_after_mb=current_rss_mb(),
+                peak_rss_mb=peak_rss_mb(),
+                detail=f"chars={len(text)}, audio={dur_s:.2f}s, chunks={chunks}, sr={sr}",
+            )
+        )
+    return results
 
 
 def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
@@ -679,6 +775,9 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         results.append(bench_macos_say_tts("say_zh_6c", DEFAULT_ZH_FIRST_CLAUSE_SHORT, voice="Tingting", runs=args.say_runs))
         results.append(bench_macos_say_tts("say_zh_12c", DEFAULT_ZH_FIRST_CLAUSE_LONG, voice="Tingting", runs=args.say_runs))
         results.append(bench_macos_say_tts("say_en", DEFAULT_EN_FIRST_CLAUSE, voice="Samantha", runs=args.say_runs))
+
+        if args.include_mlx:
+            results.extend(bench_mlx_tts(args.mlx_tts_model, voice=args.mlx_tts_voice))
 
         if args.include_ollama:
             results.append(bench_ollama_llm(args.ollama_model))

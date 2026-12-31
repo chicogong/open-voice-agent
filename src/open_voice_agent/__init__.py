@@ -7,11 +7,11 @@ from typing import TYPE_CHECKING, Any
 from .config import VoiceConfig
 
 if TYPE_CHECKING:
-    from .server import create_app
+    from .server import apply_profile, create_app
     from .session import VoiceSession
 
 __version__ = "2.0.0"
-__all__ = ["VoiceConfig", "VoiceSession", "__version__", "create_app"]
+__all__ = ["VoiceConfig", "VoiceSession", "__version__", "apply_profile", "create_app"]
 
 
 def __getattr__(name: str) -> Any:
@@ -19,6 +19,10 @@ def __getattr__(name: str) -> Any:
         from .server import create_app
 
         return create_app
+    if name == "apply_profile":
+        from .server import apply_profile
+
+        return apply_profile
     if name == "VoiceSession":
         from .session import VoiceSession
 

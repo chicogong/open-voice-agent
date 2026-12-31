@@ -44,6 +44,8 @@ VOICE_PRESETS: list[dict[str, str]] = [
 ]
 
 SUPPORTED_MODES: tuple[str, ...] = ("auto", "remote", "local-onnx", "local-lite", "local-mlx", "hybrid")
+SUPPORTED_PROFILES: tuple[str, ...] = ("auto", "local", "local-mlx", "local-onnx", "local-lite", "remote")
+DEFAULT_LOCAL_OLLAMA_MODEL = "qwen3:4b-instruct"
 
 
 def default_user_config_path() -> Path:
@@ -73,6 +75,7 @@ class VoiceConfig:
     host: str = "127.0.0.1"
     port: int = 8766
     mode: str = "auto"
+    profile: str = ""
     enable_tools: bool = True
     models_dir: str = ""
     log_dir: str = ""
@@ -87,6 +90,10 @@ class VoiceConfig:
     tts_sample_rate: int = 24_000
     tts_voice: str = ""
     playback_speed: float = 1.15
+    mlx_tts_model: str = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit"
+    mlx_ref_audio: str = ""
+    mlx_ref_text: str = ""
+    mlx_asr_model: str = ""
     vad_model_path: str = ""
     input_sample_rate: int = 16_000
     vad_threshold: float = 0.5
@@ -115,6 +122,9 @@ class VoiceConfig:
     tts_clause_queue_size: int = 16
 
     def __post_init__(self) -> None:
+        self.profile = self.profile.strip().lower()
+        if self.profile and self.profile not in SUPPORTED_PROFILES:
+            self.profile = ""
         if self.mode not in SUPPORTED_MODES:
             self.mode = "auto"
         self.asr_url = self.asr_url or _build_url("ws", "127.0.0.1", 18302, "/ws/asr")
@@ -140,8 +150,9 @@ class VoiceConfig:
 
     def to_public_dict(self) -> dict[str, Any]:
         return {
-            "mode": self.mode, "enable_tools": self.enable_tools, "llm_model": self.llm_model,
+            "mode": self.mode, "profile": self.profile, "enable_tools": self.enable_tools, "llm_model": self.llm_model,
             "tts_voice": self.tts_voice, "tts_sample_rate": self.tts_sample_rate, "playback_speed": self.playback_speed,
+            "mlx_tts_model": self.mlx_tts_model,
             "persona": self.persona, "system_prompt": self.system_prompt, "welcome_message": self.welcome_message,
             "silence_ms": self.silence_ms, "fast_silence_ms": self.fast_silence_ms, "hold_silence_ms": self.hold_silence_ms,
             "vad_threshold": self.vad_threshold, "barge_in_frames": self.barge_in_frames,
@@ -188,10 +199,14 @@ class VoiceConfig:
         sil = int(_env_or("OVA_SILENCE_MS", "silence_ms", 320))
         enable_raw = _env_or("OVA_ENABLE_TOOLS", "enable_tools", True)
         enable_tools = enable_raw if isinstance(enable_raw, bool) else str(enable_raw).strip().lower() not in {"0", "false", "no", "off"}
+        profile_raw = str(_env_or("OVA_PROFILE", "profile", "")).strip().lower()
+        mode_env = os.getenv("OVA_MODE")
+        raw_mode = mode_env if mode_env else ("auto" if os.getenv("OVA_PROFILE") else _env_or("OVA_MODE", "mode", "auto"))
         return cls(
             host=os.getenv("OVA_HOST") or "127.0.0.1",
             port=int(os.getenv("OVA_PORT") or "8766"),
-            mode=str(_env_or("OVA_MODE", "mode", "auto")).strip().lower(),
+            mode=str(raw_mode).strip().lower(),
+            profile=profile_raw if profile_raw in SUPPORTED_PROFILES else "",
             enable_tools=enable_tools,
             models_dir=os.getenv("OVA_MODELS_DIR") or "",
             log_dir=os.getenv("OVA_LOG_DIR") or "",
@@ -206,6 +221,10 @@ class VoiceConfig:
             tts_sample_rate=int(_env_or("OVA_TTS_SAMPLE_RATE", "tts_sample_rate", 24000)),
             tts_voice=str(_env_or("OVA_TTS_VOICE", "tts_voice", "")),
             playback_speed=float(_env_or("OVA_PLAYBACK_SPEED", "playback_speed", 1.15)),
+            mlx_tts_model=str(_env_or("OVA_MLX_TTS_MODEL", "mlx_tts_model", "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit")),
+            mlx_ref_audio=str(_env_or("OVA_MLX_REF_AUDIO", "mlx_ref_audio", "")),
+            mlx_ref_text=str(_env_or("OVA_MLX_REF_TEXT", "mlx_ref_text", "")),
+            mlx_asr_model=str(_env_or("OVA_MLX_ASR_MODEL", "mlx_asr_model", "")),
             vad_model_path=os.getenv("OVA_VAD_MODEL") or "",
             vad_threshold=float(_env_or("OVA_VAD_THRESHOLD", "vad_threshold", 0.5)),
             silence_ms=sil,

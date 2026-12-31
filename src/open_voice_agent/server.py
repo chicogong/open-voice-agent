@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -15,13 +16,21 @@ import aiohttp
 from aiohttp import web
 
 from .backends import (
+    LOCAL_VOICE_PRESETS,
     build_asr_backend,
     build_llm_backend,
     build_tts_backend,
     inspect_local_models,
     resolve_ollama_model,
 )
-from .config import PERSONA_PRESETS, SUPPORTED_MODES, VOICE_PRESETS, VoiceConfig
+from .config import (
+    DEFAULT_LOCAL_OLLAMA_MODEL,
+    PERSONA_PRESETS,
+    SUPPORTED_MODES,
+    SUPPORTED_PROFILES,
+    VOICE_PRESETS,
+    VoiceConfig,
+)
 from .hardware import (
     HardwareProfile,
     detect_hardware,
@@ -30,6 +39,7 @@ from .hardware import (
     probe_tcp,
     probe_tcp_async,
     resolve_auto_mode,
+    resolve_profile_mode,
 )
 from .optimizer import optimize_config
 from .session import VoiceSession
@@ -79,11 +89,47 @@ def _resolve_mode(cfg: VoiceConfig, hw: HardwareProfile, ports: dict[str, bool],
     )
 
 
+def apply_profile(
+    cfg: VoiceConfig,
+    profile: str = "",
+    *,
+    hw: HardwareProfile | None = None,
+    local_models: dict[str, Any] | None = None,
+    explicit_mode: bool = False,
+    explicit_ollama_model: bool | None = None,
+) -> str:
+    """Apply a user-friendly preset profile (such as `local`) to VoiceConfig."""
+    active_profile = (profile or cfg.profile).strip().lower()
+    if not active_profile or active_profile == "auto":
+        return cfg.mode
+    profile_hw = hw or detect_hardware()
+    models = local_models if local_models is not None else inspect_local_models(cfg.models_dir)
+    local_onnx_ready = bool(models.get("x_asr") and models.get("kokoro"))
+    target_mode = resolve_profile_mode(active_profile, profile_hw, local_onnx_ready=local_onnx_ready)
+    if active_profile in SUPPORTED_PROFILES:
+        cfg.profile = active_profile
+    if not explicit_mode:
+        cfg.mode = target_mode
+    if active_profile == "local" or cfg.mode.startswith("local-"):
+        has_env_ollama = (
+            cfg.ollama_model_explicit or bool(os.getenv("OVA_OLLAMA_MODEL"))
+            if explicit_ollama_model is None
+            else explicit_ollama_model
+        )
+        if not has_env_ollama and cfg.ollama_model == "qwen2.5:7b":
+            cfg.ollama_model = DEFAULT_LOCAL_OLLAMA_MODEL
+        if cfg.mode == "local-mlx" and not cfg.tts_voice:
+            cfg.tts_voice = "Vivian"
+    return cfg.mode
+
+
 def create_app(config: VoiceConfig | None = None) -> web.Application:
     cfg = config or VoiceConfig.from_env()
     cfg.refresh_vad_model()
     hw = detect_hardware()
     ports_init, models_init = _probe_services_sync(cfg), inspect_local_models(cfg.models_dir)
+    if cfg.profile:
+        apply_profile(cfg, cfg.profile, hw=hw, local_models=models_init, explicit_mode=(cfg.mode != "auto"))
     state: dict[str, Any] = {
         "mode": _resolve_mode(cfg, hw, ports_init, models_init),
         "ports": ports_init,
@@ -151,9 +197,10 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
         latest: VoiceSession | None = state.get("latest_session")
         return web.json_response({
             "status": "ok", "version": "2.0.0", "mode": state["mode"], "requested_mode": cfg.mode,
+            "profile": cfg.profile,
             "tier": hw.tier, "chip": hw.chip, "ram_gb": hw.ram_gb, "rss_mb": get_process_rss_mb(),
             "model": cfg.active_model(state["mode"]),
-            "ollama_model": cfg.ollama_model,
+            "ollama_model": cfg.ollama_model, "mlx_tts_model": cfg.mlx_tts_model,
             "tts_sample_rate": cfg.tts_sample_rate, "tts_voice": cfg.tts_voice,
             "persona": cfg.persona, "enable_tools": cfg.enable_tools,
             "vad_onnx": bool(cfg.vad_model_path and Path(cfg.vad_model_path).exists()),
@@ -173,7 +220,9 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
     async def handle_get_config(_req: web.Request) -> web.Response:
         return web.json_response({
             "config": cfg.to_public_dict(), "active_mode": state["mode"],
-            "supported_modes": list(SUPPORTED_MODES), "voices": VOICE_PRESETS,
+            "supported_modes": list(SUPPORTED_MODES),
+            "supported_profiles": list(SUPPORTED_PROFILES),
+            "voices": LOCAL_VOICE_PRESETS if str(state["mode"]) in {"local-onnx", "local-mlx"} else VOICE_PRESETS,
             "personas": [{"id": pid, "label": info["label"]} for pid, info in PERSONA_PRESETS.items()],
         })
 
@@ -308,11 +357,13 @@ def create_app(config: VoiceConfig | None = None) -> web.Application:
                 if cfg.ollama_model_explicit and resolved_om != cfg.ollama_model:
                     print(f"[Open Voice Agent v2] Warning: requested local model '{cfg.ollama_model}' not found in Ollama; falling back to '{resolved_om}'")
                 cfg.ollama_model = resolved_om
-            if mode_now == "local-onnx" and state["local_models"].get("x_asr"):
+            if mode_now in {"local-onnx", "local-mlx"} and state["local_models"].get("x_asr"):
                 asr_obj = build_asr_backend(cfg, mode=mode_now, on_partial=None)
                 if callable(asr_warm := getattr(asr_obj, "warmup", None)):
                     tasks.append(asyncio.create_task(asr_warm()))
-            if mode_now == "local-onnx" and state["local_models"].get("kokoro"):
+            if (mode_now == "local-onnx" and state["local_models"].get("kokoro")) or (
+                mode_now == "local-mlx" and (hw.runtimes.get("mlx_audio") or state["local_models"].get("kokoro"))
+            ):
                 tts_obj = build_tts_backend(cfg, mode=mode_now)
                 if callable(tts_warm := getattr(tts_obj, "warmup", None)):
                     tasks.append(asyncio.create_task(tts_warm()))
@@ -351,6 +402,7 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Open Voice Agent v2 — Adaptive Multi-Mode Voice Studio")
     p.add_argument("--host", default=None)
     p.add_argument("--port", type=int, default=None)
+    p.add_argument("--profile", choices=SUPPORTED_PROFILES, default=None, help="Preset profile (e.g. `local` for pure offline Apple Silicon MLX/ONNX)")
     p.add_argument("--model", default=None)
     p.add_argument("--mode", choices=SUPPORTED_MODES, default=None)
     p.add_argument("--silence-ms", type=int, default=None)
@@ -361,7 +413,7 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
 
     cfg = VoiceConfig.from_env()
-    for attr in ("host", "port", "silence_ms", "mode", "models_dir", "log_dir"):
+    for attr in ("host", "port", "silence_ms", "models_dir", "log_dir"):
         if (val := getattr(args, attr)) is not None:
             setattr(cfg, attr, val)
     if args.model:
@@ -373,12 +425,18 @@ def main(argv: list[str] | None = None) -> None:
     cfg.refresh_vad_model()
 
     hw = detect_hardware()
-    ports, models = _probe_services_sync(cfg), inspect_local_models(cfg.models_dir)
+    models = inspect_local_models(cfg.models_dir)
+    if args.profile or cfg.profile:
+        apply_profile(cfg, args.profile or cfg.profile, hw=hw, local_models=models, explicit_mode=args.mode is not None)
+    if args.mode is not None:
+        cfg.mode = args.mode
+    ports = _probe_services_sync(cfg)
     mode = _resolve_mode(cfg, hw, ports, models)
     if args.doctor:
-        print(format_doctor_report(hw, active_mode=mode, ports=ports))
+        print(format_doctor_report(hw, active_mode=mode, ports=ports, ollama_model=cfg.ollama_model))
+        print(f"  Profile    : {cfg.profile or 'default'} | Ollama={cfg.ollama_model} | MLX TTS={cfg.mlx_tts_model}")
         print(f"  Local ONNX : dir={models['models_dir'] or 'none'} vad={models['silero_vad']} x_asr={models['x_asr']} kokoro={models['kokoro']}")
         return
 
-    print(f"[Open Voice Agent v2] {hw.chip} ({hw.ram_gb}GB · {hw.tier.upper()}) | mode={mode} | vad_onnx={bool(cfg.vad_model_path)} | tools={'on' if cfg.enable_tools else 'off'} | rss={get_process_rss_mb()}MB")
+    print(f"[Open Voice Agent v2] {hw.chip} ({hw.ram_gb}GB · {hw.tier.upper()}) | profile={cfg.profile or 'default'} | mode={mode} | vad_onnx={bool(cfg.vad_model_path)} | tools={'on' if cfg.enable_tools else 'off'} | rss={get_process_rss_mb()}MB")
     web.run_app(create_app(cfg), host=cfg.host, port=cfg.port, print=print)

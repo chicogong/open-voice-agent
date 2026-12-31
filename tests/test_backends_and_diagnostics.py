@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -13,11 +14,13 @@ import pytest
 from open_voice_agent import backends
 from open_voice_agent.backends import (
     LocalKokoroTts,
+    LocalMlxTts,
     LocalSherpaAsr,
     MacOsSayTts,
     _strip_wav_header,
     build_asr_backend,
     build_tts_backend,
+    clear_mlx_cache,
 )
 from open_voice_agent.config import VoiceConfig
 from open_voice_agent.hardware import detect_hardware, format_doctor_report
@@ -260,3 +263,109 @@ def test_download_models_script_dry_run(tmp_path: Path, capsys: pytest.CaptureFi
     assert "[plan] vad" in out
     assert "[plan] x-asr" in out
     assert "[plan] kokoro" in out
+
+
+def test_local_mlx_tts_streaming_resample_cache_and_routing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import types
+
+    clear_mlx_cache()
+    loads: list[str] = []
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class _FakeQwenMlxModel:
+        sample_rate = 48_000
+
+        def generate(
+            self,
+            text: str,
+            *,
+            voice: str | None = None,
+            speed: float = 1.0,
+            stream: bool = False,
+            streaming_interval: float = 0.45,
+            verbose: bool = False,
+            ref_audio: str | None = None,
+            ref_text: str | None = None,
+        ) -> Any:
+            calls.append(
+                (
+                    text,
+                    {
+                        "voice": voice,
+                        "speed": speed,
+                        "stream": stream,
+                        "streaming_interval": streaming_interval,
+                        "verbose": verbose,
+                        "ref_audio": ref_audio,
+                        "ref_text": ref_text,
+                    },
+                )
+            )
+            # 4800 samples @ 48kHz -> resamples cleanly to 2400 samples @ 24kHz (= 4800 bytes)
+            yield types.SimpleNamespace(audio=np.full(4800, 0.25, dtype=np.float32), sample_rate=48_000)
+
+    def _fake_load_model(model_id: str) -> _FakeQwenMlxModel:
+        loads.append(model_id)
+        return _FakeQwenMlxModel()
+
+    fake_utils = types.SimpleNamespace(load_model=_fake_load_model)
+    fake_tts_pkg = types.SimpleNamespace(utils=fake_utils)
+    fake_root_pkg = types.SimpleNamespace(tts=fake_tts_pkg)
+    monkeypatch.setitem(sys.modules, "mlx_audio", fake_root_pkg)
+    monkeypatch.setitem(sys.modules, "mlx_audio.tts", fake_tts_pkg)
+    monkeypatch.setitem(sys.modules, "mlx_audio.tts.utils", fake_utils)
+
+    orig_find_spec = backends.importlib.util.find_spec
+    monkeypatch.setattr(
+        backends.importlib.util,
+        "find_spec",
+        lambda name: object() if name == "mlx_audio" else orig_find_spec(name),
+    )
+
+    ref_wav = tmp_path / "ref.wav"
+    ref_wav.write_bytes(b"RIFF")
+
+    async def _run() -> None:
+        cfg = VoiceConfig(
+            mode="local-mlx",
+            tts_voice="zh_ref_studio_vivian",
+            mlx_tts_model="mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit",
+        )
+        tts = build_tts_backend(cfg, mode="local-mlx")
+        assert isinstance(tts, LocalMlxTts)
+        assert tts.voice == "Vivian"
+        await tts.warmup()
+
+        tts2 = LocalMlxTts("mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit", voice="Serena")
+        await tts2.warmup()
+        assert len(loads) == 1  # shared cache + single warmup
+
+        async def _clauses() -> AsyncIterator[str]:
+            yield "第一句"
+
+        chunks = [c async for c in tts2.synthesize_stream("t-mlx", _clauses())]
+        assert sum(len(c) for c in chunks) == 4800  # 24kHz * 0.1s * 2 bytes
+        assert calls[-1][1]["stream"] is True
+        assert calls[-1][1]["voice"] == "Serena"
+
+        # Cloning path uses ref_audio + ref_text instead of preset voice
+        tts_clone = LocalMlxTts(
+            "mlx-community/VoxCPM2-4bit",
+            ref_audio=str(ref_wav),
+            ref_text="这是参考录音。",
+        )
+        tts_clone._model = _FakeQwenMlxModel()
+        clone_chunks = [c async for c in tts_clone.synthesize_stream("t-clone", _clauses())]
+        assert len(clone_chunks) == 1
+        assert calls[-1][1]["ref_audio"] == str(ref_wav)
+        assert calls[-1][1]["ref_text"] == "这是参考录音。"
+        assert calls[-1][1]["voice"] is None
+
+    asyncio.run(_run())
+    clear_mlx_cache()
+
+    # Verify build_asr_backend routes local-mlx to x-asr when available
+    (tmp_path / "x-asr").mkdir()
+    (tmp_path / "x-asr" / "encoder.int8.onnx").write_bytes(b"0")
+    (tmp_path / "x-asr" / "tokens.txt").write_text("a\n", encoding="utf-8")
+    assert isinstance(build_asr_backend(VoiceConfig(models_dir=str(tmp_path)), mode="local-mlx"), LocalSherpaAsr)
