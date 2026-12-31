@@ -369,3 +369,74 @@ def test_local_mlx_tts_streaming_resample_cache_and_routing(monkeypatch: pytest.
     (tmp_path / "x-asr" / "encoder.int8.onnx").write_bytes(b"0")
     (tmp_path / "x-asr" / "tokens.txt").write_text("a\n", encoding="utf-8")
     assert isinstance(build_asr_backend(VoiceConfig(models_dir=str(tmp_path)), mode="local-mlx"), LocalSherpaAsr)
+
+
+def test_local_mlx_tts_cancel_does_not_block_and_neutral_playback_speed(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time
+    import types
+
+    clear_mlx_cache()
+    orig_find_spec = backends.importlib.util.find_spec
+    monkeypatch.setattr(
+        backends.importlib.util,
+        "find_spec",
+        lambda name: object() if name == "mlx_audio" else orig_find_spec(name),
+    )
+
+    # P2: build_tts_backend keeps MLX synthesis at neutral 1.0x so web/app.js WSOLA is the single speed control
+    cfg = VoiceConfig(mode="local-mlx", playback_speed=1.35)
+    built = build_tts_backend(cfg, mode="local-mlx")
+    assert isinstance(built, LocalMlxTts)
+    assert built._speed == 1.0
+
+    # P1: cancelling an in-flight MLX stream returns immediately instead of waiting in finally
+    started_second_chunk = threading.Event()
+    release_worker = threading.Event()
+    worker_exited = threading.Event()
+    seen_speeds: list[float] = []
+
+    class _SlowMlxModel:
+        sample_rate = 24_000
+
+        def generate(self, _text: str, *, speed: float = 1.0, stream: bool = False, verbose: bool = False) -> Any:
+            del stream, verbose
+            seen_speeds.append(speed)
+            try:
+                yield types.SimpleNamespace(audio=np.full(2400, 0.2, dtype=np.float32), sample_rate=24_000)
+                started_second_chunk.set()
+                release_worker.wait(timeout=2.0)
+                yield types.SimpleNamespace(audio=np.full(2400, 0.2, dtype=np.float32), sample_rate=24_000)
+            finally:
+                worker_exited.set()
+
+    built._model = _SlowMlxModel()
+
+    async def _run() -> None:
+        got_first = asyncio.Event()
+
+        async def _clauses() -> AsyncIterator[str]:
+            yield "这是一段会被打断的语音。"
+
+        async def _consume() -> None:
+            async for _chunk in built.synthesize_stream("t-cancel", _clauses()):
+                got_first.set()
+
+        task = asyncio.create_task(_consume())
+        await asyncio.wait_for(got_first.wait(), timeout=1.0)
+        assert await asyncio.to_thread(started_second_chunk.wait, 1.0)
+
+        t0 = time.perf_counter()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 0.2, f"cancellation blocked for {elapsed:.3f}s waiting on MLX worker"
+
+        # Worker finishes cleanly once unblocked
+        release_worker.set()
+        assert await asyncio.to_thread(worker_exited.wait, 1.0)
+
+    asyncio.run(_run())
+    assert seen_speeds == [1.0]
+    clear_mlx_cache()
