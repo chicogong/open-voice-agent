@@ -465,39 +465,63 @@ class LocalMlxTts:
         q: asyncio.Queue[bytes | BaseException | None] = asyncio.Queue()
         stop = threading.Event()
 
+        def _enqueue(val: bytes | BaseException | None) -> None:
+            with contextlib.suppress(RuntimeError):
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(q.put_nowait, val)
+
         def _worker() -> None:
             try:
+                if stop.is_set():
+                    return
                 model = self._ensure()
                 kwargs = self._build_gen_kwargs(model, stream=True)
                 with self._lock:
+                    if stop.is_set():
+                        return
                     gen = model.generate(text, **kwargs)
                     results = gen if hasattr(gen, "__iter__") else [gen]
-                    for item in results:
-                        if stop.is_set():
-                            break
-                        pcm = self._result_to_pcm16(model, item)
-                        if pcm:
-                            loop.call_soon_threadsafe(q.put_nowait, pcm)
+                    try:
+                        for item in results:
+                            if stop.is_set():
+                                break
+                            pcm = self._result_to_pcm16(model, item)
+                            if pcm and not stop.is_set():
+                                _enqueue(pcm)
+                    finally:
+                        close_fn = getattr(gen, "close", None)
+                        if callable(close_fn):
+                            with contextlib.suppress(Exception):
+                                close_fn()
             except (OSError, RuntimeError, ValueError, TypeError, ImportError) as exc:
-                loop.call_soon_threadsafe(q.put_nowait, exc)
+                if not stop.is_set():
+                    _enqueue(exc)
             finally:
-                loop.call_soon_threadsafe(q.put_nowait, None)
+                _enqueue(None)
 
         fut = asyncio.to_thread(_worker)
         worker_task = asyncio.ensure_future(fut)
+        completed = False
         try:
             while True:
                 item = await q.get()
                 if item is None:
+                    completed = True
                     break
                 if isinstance(item, BaseException):
+                    completed = True
                     raise item
                 for i in range(0, len(item), 4800):
                     yield item[i : i + 4800]
         finally:
             stop.set()
-            with contextlib.suppress(asyncio.CancelledError, OSError, RuntimeError, ValueError, TypeError, ImportError):
-                await worker_task
+            if completed or worker_task.done():
+                with contextlib.suppress(asyncio.CancelledError, OSError, RuntimeError, ValueError, TypeError, ImportError):
+                    await worker_task
+            else:
+                # Detach in-flight worker so barge-in / interrupt returns immediately;
+                # self._lock serializes any subsequent MLX inference safely.
+                worker_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
 
     async def synthesize_stream(self, task_id: str, text_chunks: AsyncIterator[str]) -> AsyncIterator[bytes]:
         del task_id
@@ -638,10 +662,12 @@ def build_asr_backend(config: VoiceConfig, *, mode: str, on_partial: PartialCall
 def build_tts_backend(config: VoiceConfig, *, mode: str) -> StreamingTts | LocalKokoroTts | MacOsSayTts | LocalMlxTts:
     if mode == "local-mlx":
         if importlib.util.find_spec("mlx_audio") is not None:
+            # Keep MLX synthesis at neutral 1.0x; web/app.js WSOLA applies config.playback_speed
+            # dynamically on session start and update_config() without double-scaling.
             return LocalMlxTts(
                 config.mlx_tts_model,
                 voice=config.tts_voice,
-                speed=min(1.3, max(0.8, config.playback_speed)),
+                speed=1.0,
                 sample_rate=config.tts_sample_rate,
                 ref_audio=config.mlx_ref_audio,
                 ref_text=config.mlx_ref_text,
